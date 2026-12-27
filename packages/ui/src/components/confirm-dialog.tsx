@@ -305,17 +305,16 @@ function Listed({ list }: { list: ConfirmList }) {
           {list.items.length.toLocaleString("en")}
         </span>
       </h3>
-      <ul className="max-h-[132px] overflow-y-auto rounded-lg py-1 shadow-[inset_0_0_0_1px_var(--border)]">
+      <ul className="grid max-h-[132px] auto-rows-[22px] grid-cols-[fit-content(40%)_minmax(0,1fr)_fit-content(25%)] gap-x-2 overflow-y-auto rounded-lg px-2 py-1 shadow-[inset_0_0_0_1px_var(--border)]">
         {list.items.map((item) => (
-          <li key={item.key} className="flex h-[22px] items-center gap-2 px-2">
-            <span className="w-[88px] shrink-0 truncate text-quiet">
-              {item.kind}
-            </span>
-            <span className="min-w-0 flex-1 truncate">{item.name}</span>
+          <li
+            key={item.key}
+            className="col-span-full grid grid-cols-subgrid items-center"
+          >
+            <span className="min-w-20 truncate text-quiet">{item.kind}</span>
+            <span className="truncate">{item.name}</span>
             {item.detail && (
-              <span className="min-w-0 shrink-[2] truncate text-support">
-                {item.detail}
-              </span>
+              <span className="truncate text-support">{item.detail}</span>
             )}
           </li>
         ))}

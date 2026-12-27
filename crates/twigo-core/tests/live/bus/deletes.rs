@@ -3,21 +3,27 @@
 //! cluster than it was planned on, a read-only context whose write never
 //! reaches the server, and a Reveal that shows a value only as it runs.
 
+use std::collections::BTreeSet;
 use std::time::Duration;
 
 use k8s_openapi::api::apps::v1::{Deployment, ReplicaSet};
 use k8s_openapi::api::core::v1::{ConfigMap, Namespace, Pod, Secret};
+use k8s_openapi::apiextensions_apiserver::pkg::apis::apiextensions::v1::CustomResourceDefinition;
 use kube::Api;
-use kube::api::{DeleteParams, ListParams, PostParams};
+use kube::api::{ApiResource, DeleteParams, DynamicObject, ListParams, PostParams};
+use kube::core::GroupVersionKind;
 use serde_json::json;
 use tokio::sync::mpsc;
+use twigo_core::testing::TestCore;
 use twigo_ipc::{
-    ErrorKind, Friction, Gvr, Mode, ObjectParts, ObjectQuery, OpenObject, OperationEvent,
+    Ack, ErrorKind, Friction, Gvr, Mode, ObjectParts, ObjectQuery, OpenObject, OperationEvent,
     PlanRequest,
 };
+use twigo_kube::testing::unique;
 
 use super::{
-    Cluster, WAIT, audit, core, kubectl, line, plan_delete, protect, reference, run, target,
+    Cluster, WAIT, audit, core, create, eventually, kubectl, line, plan_delete, protect, reference,
+    run, target,
 };
 
 #[tokio::test]
@@ -732,4 +738,236 @@ async fn a_delete_lists_what_goes_with_it_and_several_ask_for_the_context_s_name
     .unwrap();
     cluster.delete(&first).await;
     cluster.delete(&second).await;
+}
+
+async fn held(cluster: &Cluster, namespace: &str) -> BTreeSet<(String, String)> {
+    async fn of<K>(api: Api<K>, kind: &str) -> Vec<(String, String)>
+    where
+        K: kube::Resource + Clone + serde::de::DeserializeOwned + std::fmt::Debug,
+    {
+        let listed = api.list(&ListParams::default()).await.unwrap();
+        let names = listed
+            .items
+            .iter()
+            .map(|object| object.meta().name.clone().unwrap());
+        names.map(|name| (kind.to_owned(), name)).collect()
+    }
+    let admin = || cluster.admin.clone();
+    [
+        of::<ConfigMap>(Api::namespaced(admin(), namespace), "ConfigMap").await,
+        of::<Secret>(Api::namespaced(admin(), namespace), "Secret").await,
+        of::<Deployment>(Api::namespaced(admin(), namespace), "Deployment").await,
+        of::<ReplicaSet>(Api::namespaced(admin(), namespace), "ReplicaSet").await,
+        of::<Pod>(Api::namespaced(admin(), namespace), "Pod").await,
+    ]
+    .concat()
+    .into_iter()
+    .collect()
+}
+
+#[tokio::test]
+#[ignore = "needs TWIGO_TEST_KUBECONFIG"]
+async fn a_custom_objects_delete_lists_what_the_collector_then_takes() {
+    let cluster = Cluster::connect().await;
+    let namespace = cluster.namespace("owns").await;
+    let group = format!("o{}.example.com", unique());
+    let crds = Api::<CustomResourceDefinition>::all(cluster.admin.clone());
+    create(
+        &crds,
+        json!({
+            "metadata": { "name": format!("widgets.{group}") },
+            "spec": {
+                "group": group,
+                "scope": "Namespaced",
+                "names": { "plural": "widgets", "singular": "widget", "kind": "Widget" },
+                "versions": [{
+                    "name": "v1",
+                    "served": true,
+                    "storage": true,
+                    "schema": { "openAPIV3Schema": { "type": "object" } },
+                }],
+            },
+        }),
+    )
+    .await;
+    let resource = ApiResource::from_gvk_with_plural(
+        &GroupVersionKind::gvk(&group, "v1", "Widget"),
+        "widgets",
+    );
+    let widgets =
+        Api::<DynamicObject>::namespaced_with(cluster.admin.clone(), &namespace, &resource);
+    let widget: DynamicObject = serde_json::from_value(json!({
+        "apiVersion": format!("{group}/v1"),
+        "kind": "Widget",
+        "metadata": { "name": "w" },
+    }))
+    .unwrap();
+    eventually("the CRD takes a widget", || async {
+        widgets
+            .create(&PostParams::default(), &widget)
+            .await
+            .is_ok()
+    })
+    .await;
+    let owner = json!([{
+        "apiVersion": format!("{group}/v1"),
+        "kind": "Widget",
+        "name": "w",
+        "uid": Cluster::uid(&widgets, "w").await,
+    }]);
+    create(
+        &Api::<ConfigMap>::namespaced(cluster.admin.clone(), &namespace),
+        json!({ "metadata": { "name": "settings", "ownerReferences": owner } }),
+    )
+    .await;
+    cluster.config_map(&namespace, "beside").await;
+    create(
+        &Api::<Secret>::namespaced(cluster.admin.clone(), &namespace),
+        json!({ "metadata": { "name": "token", "ownerReferences": owner } }),
+    )
+    .await;
+    create(
+        &Api::<Deployment>::namespaced(cluster.admin.clone(), &namespace),
+        json!({
+            "metadata": { "name": "web", "ownerReferences": owner },
+            "spec": {
+                "selector": { "matchLabels": { "app": "web" } },
+                "template": {
+                    "metadata": { "labels": { "app": "web" } },
+                    "spec": {
+                        "nodeName": "kwok-node-4",
+                        "containers": [{ "name": "app", "image": "fake" }],
+                    },
+                },
+            },
+        }),
+    )
+    .await;
+    eventually("the deployment has its pod", || async {
+        held(&cluster, &namespace)
+            .await
+            .iter()
+            .any(|(kind, _)| kind == "Pod")
+    })
+    .await;
+
+    let dir = tempfile::tempdir().unwrap();
+    let folder = TestCore::new(dir.path())
+        .config_dir()
+        .join("extensions/widgets");
+    std::fs::create_dir_all(&folder).unwrap();
+    let extension = format!(
+        r#"title: Widgets
+version: 0.1.0
+twigo: ">=0.1"
+summary: Widgets.
+kinds:
+  - group: {group}
+    kind: Widget
+    resource: widgets
+    versions: [v1]
+    owns:
+      - {{ group: "", kind: ConfigMap }}
+      - {{ group: "", kind: Secret }}
+      - {{ group: apps, kind: Deployment }}
+"#
+    );
+    std::fs::write(folder.join("extension.yaml"), extension).unwrap();
+    let (core, windows, _) = core(dir.path(), &cluster).await;
+    let window = windows.open("main");
+
+    let object = ObjectQuery {
+        space: cluster.context.clone(),
+        gvr: Gvr {
+            group: group.clone(),
+            version: "v1".to_owned(),
+            resource: "widgets".to_owned(),
+        },
+        namespaced: true,
+        namespace: Some(namespace.clone()),
+        name: "w".to_owned(),
+    };
+    let parts = ObjectParts {
+        overview: false,
+        manifest: false,
+        events: false,
+        related: true,
+        usage: false,
+        history: false,
+    };
+    let (sender, mut batches) = mpsc::unbounded_channel();
+    let id = core
+        .object_open(&window, OpenObject { object, parts }, move |batch| {
+            sender.send(batch).is_ok()
+        })
+        .await
+        .unwrap();
+    let related = tokio::time::timeout(WAIT, async {
+        loop {
+            let batch = batches.recv().await.expect("the object is open");
+            window.object_ack(Ack { id, seq: batch.seq }).unwrap();
+            if let Some(related) = batch.related
+                && related.listed
+                && related.owned.len() == 3
+            {
+                return related;
+            }
+        }
+    })
+    .await
+    .expect("the Related view lists the three it owns");
+    assert!(related.unavailable.is_empty(), "{:?}", related.unavailable);
+    let owned: Vec<_> = related
+        .owned
+        .iter()
+        .map(|owned| (owned.target.kind.as_str(), owned.target.name.as_str()))
+        .collect();
+    assert_eq!(
+        owned,
+        [
+            ("ConfigMap", "settings"),
+            ("Deployment", "web"),
+            ("Secret", "token")
+        ]
+    );
+    window.object_close(id).unwrap();
+
+    let widget = reference(&group, "v1", "widgets", Some(&namespace), "w");
+    let plan = plan_delete(&core, &window, &cluster, widget).await.unwrap();
+    assert!(plan.consequences.is_empty(), "{:?}", plan.consequences);
+    let [going] = plan.affected.as_slice() else {
+        panic!("{:?}", plan.affected);
+    };
+    assert_eq!(going.title, "With it go");
+    let listed: BTreeSet<(String, String)> = going
+        .objects
+        .iter()
+        .map(|object| (object.kind.clone(), object.name.clone()))
+        .collect();
+    let kinds: BTreeSet<&str> = listed.iter().map(|(kind, _)| kind.as_str()).collect();
+    assert_eq!(
+        kinds,
+        BTreeSet::from(["ConfigMap", "Deployment", "Pod", "ReplicaSet", "Secret"])
+    );
+
+    let before = held(&cluster, &namespace).await;
+    let told = run(&core, &window, &plan, None).await.unwrap();
+    assert!(
+        matches!(told.last(), Some(OperationEvent::Done { .. })),
+        "{told:?}"
+    );
+    eventually("the collector takes what the plan listed", || async {
+        let after = held(&cluster, &namespace).await;
+        before.difference(&after).cloned().collect::<BTreeSet<_>>() == listed
+    })
+    .await;
+    assert!(
+        held(&cluster, &namespace)
+            .await
+            .contains(&("ConfigMap".to_owned(), "beside".to_owned()))
+    );
+    cluster.delete(&namespace).await;
+    crds.delete(&format!("widgets.{group}"), &DeleteParams::default())
+        .await
+        .unwrap();
 }

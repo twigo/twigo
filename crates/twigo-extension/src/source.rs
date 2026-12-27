@@ -52,6 +52,11 @@ pub(crate) struct Kind {
     pub versions: Vec<String>,
     /// Its row in the side bar.
     pub place: Option<Place>,
+    /// The kinds whose objects the controller of this one makes, at every served version of it.
+    /// Those of them whose owner references name an object of this kind are listed as what it
+    /// owns, and go with it when it is deleted.
+    #[serde(default)]
+    pub owns: Vec<Owned>,
     /// The health of a list's row, one of `failing`, `pending`, `healthy` and `finished`. It sees
     /// only `cells`, the row's cells by their column's name.
     #[serde(default)]
@@ -70,6 +75,17 @@ pub(crate) struct Kind {
     pub variables: BTreeMap<String, Json>,
     /// What the object's page says.
     pub overview: Option<Overview>,
+}
+
+/// A kind by its names alone: the cluster says at what version and under what resource it
+/// serves it.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Owned {
+    /// Its API group, as `kubectl api-resources` prints it; the core group is `""`.
+    pub group: String,
+    /// The kind, as `kubectl api-resources` prints it.
+    pub kind: String,
 }
 
 /// A kind's row in the side bar.

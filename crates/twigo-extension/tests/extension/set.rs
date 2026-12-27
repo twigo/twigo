@@ -27,6 +27,24 @@ fn the_first_by_name_that_tells_it_tells_the_health() {
 }
 
 #[test]
+fn what_a_kind_owns_is_what_each_extension_says_of_it_each_kind_once() {
+    let one = extension("a", "owns:\n  - { group: apps, kind: Deployment }");
+    let other = extension(
+        "b",
+        "owns:\n  - { group: \"\", kind: Secret }\n  - { group: apps, kind: Deployment }",
+    );
+    let set = Extensions::new([other, one]);
+
+    let owns: Vec<_> = set
+        .owns("example.com", "Widget")
+        .into_iter()
+        .map(|owned| (owned.group.as_str(), owned.kind.as_str()))
+        .collect();
+    assert_eq!(owns, [("apps", "Deployment"), ("", "Secret")]);
+    assert!(set.owns("apps", "Deployment").is_empty());
+}
+
+#[test]
 fn sets_are_equal_while_they_hold_the_same_extensions() {
     fn shared<T: Send + Sync>(_: &T) {}
     let one = extension("a", "");

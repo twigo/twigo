@@ -119,16 +119,15 @@ pub(crate) async fn delete(
     let deleted: Vec<Deleted<'_>> = targets
         .iter()
         .zip(&uids)
-        .filter_map(|(target, uid)| {
-            Some(Deleted {
-                group: &resource.group,
-                resource: &resource.resource,
-                namespace: target.namespace.as_deref()?,
-                uid,
-            })
+        .zip(&objects)
+        .map(|((target, uid), object)| Deleted {
+            group: &resource.group,
+            kind: object["kind"].as_str().unwrap_or_default(),
+            namespace: target.namespace.as_deref(),
+            uid,
         })
         .collect();
-    let following = dependents(&clients, &deleted).await;
+    let following = dependents(core, &clients, &deleted).await;
     let wide = WIDE.contains(&(resource.group.as_str(), resource.resource.as_str()));
     let several = targets.len() > 1;
     let mut consequences = Vec::new();

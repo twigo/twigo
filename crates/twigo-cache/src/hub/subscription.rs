@@ -165,6 +165,12 @@ impl<T: Item> Subscription<T> {
         self.inner.omitted().is_some()
     }
 
+    /// How many namespaces it leaves out, those where the person may not list
+    /// the resource.
+    pub fn omitted(&self) -> u32 {
+        self.inner.omitted().unwrap_or(0)
+    }
+
     pub(super) fn set_parts(&mut self, parts: Vec<Part<T>>) {
         self.inner.set_parts(parts);
         self.mark_seen();
@@ -304,7 +310,7 @@ impl<T: Item> Subscription<T> {
             parts: Parts {
                 count,
                 unready,
-                omitted: self.inner.omitted().unwrap_or(0),
+                omitted: self.omitted(),
             },
             rejected,
         }

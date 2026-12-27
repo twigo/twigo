@@ -7,7 +7,7 @@ use twigo_ipc::{Affected, ObjectRef};
 use twigo_kube::client::Clients;
 
 use super::Target;
-use super::dependents::{Deleted, dependents};
+use super::dependents::pods;
 
 /// What a plan says of a new template's rollout.
 pub(crate) struct Replacing {
@@ -40,24 +40,8 @@ impl Replacing {
 /// The pods of `object` that a new template replaces, with what its update
 /// strategy does, and what Twigo could not read to say.
 pub(crate) async fn replacing(clients: &Clients, target: &Target, object: &Value) -> Replacing {
-    let uid = object["metadata"]["uid"].as_str().unwrap_or_default();
-    let namespace = target.namespace.as_deref().unwrap_or_default();
-    let following = dependents(
-        clients,
-        &[Deleted {
-            group: &target.resource.group,
-            resource: &target.resource.resource,
-            namespace,
-            uid,
-        }],
-    )
-    .await;
-    let pods: Vec<_> = following
-        .objects
-        .into_iter()
-        .filter(|object| object.group.is_empty() && object.kind == "Pod")
-        .collect();
-    let (said, pods) = replaced(target, object, pods);
+    let following = pods(clients, target, object).await;
+    let (said, pods) = replaced(target, object, following.objects);
     Replacing {
         said,
         pods,

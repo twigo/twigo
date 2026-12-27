@@ -15,7 +15,7 @@ use crate::eval::{Allowance, Evaluation, Variable};
 use crate::expression::{self, bind};
 use crate::overview::Overview;
 use crate::page::{self, Page};
-use crate::source::Place;
+use crate::source::{Owned, Place};
 use crate::template::Template;
 
 /// What the expressions of one page have together of the thread's time.
@@ -38,6 +38,8 @@ pub struct Kind {
     /// The served versions it was written for.
     pub versions: Vec<String>,
     pub place: Option<Place>,
+    /// The kinds it says its controller makes.
+    pub owns: Vec<Owned>,
     /// The types of conditions that tell a state, so that neither status is news.
     pub states: Vec<String>,
     /// The types of conditions whose True is the bad news.

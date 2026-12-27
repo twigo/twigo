@@ -157,6 +157,13 @@
           ],
           "description": "What the object's page says."
         },
+        "owns": {
+          "description": "The kinds whose objects the controller of this one makes, at every served version of it.\nThose of them whose owner references name an object of this kind are listed as what it\nowns, and go with it when it is deleted.",
+          "items": {
+            "$ref": "#/$defs/Owned"
+          },
+          "type": "array"
+        },
         "place": {
           "anyOf": [
             {
@@ -247,6 +254,22 @@
           "type": "array"
         }
       },
+      "type": "object"
+    },
+    "Owned": {
+      "additionalProperties": false,
+      "description": "A kind by its names alone: the cluster says at what version and under what resource it\nserves it.",
+      "properties": {
+        "group": {
+          "description": "Its API group, as `kubectl api-resources` prints it; the core group is `\"\"`.",
+          "type": "string"
+        },
+        "kind": {
+          "description": "The kind, as `kubectl api-resources` prints it.",
+          "type": "string"
+        }
+      },
+      "required": ["group", "kind"],
       "type": "object"
     },
     "Place": {

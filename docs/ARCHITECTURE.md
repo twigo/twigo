@@ -166,7 +166,7 @@ The hook of `twigo-log` records every panic first (4.10).
   Either answer leaves a line in the log and writes the state first, and Restart asks Tauri to restart: spaces and forwards come back as they do at any start.
   An answer that comes once Twigo has begun to end does nothing, so an exit never turns into a restart.
 - **A credential plugin's run** that panics fails as a failed run does, with `internal.panic`, under its source's lock too, which every section under it leaves whole: its status says so, the requests that waited for it fail, and the next request runs the plugin again, or, for a plugin that may ask the person to sign in, their Sign In does.
-- **A context's discovery follower** that panics sends its readers a failure with `internal.panic` and ends them: the side bar says so, and an open Helm release goes on without the resources discovery served it.
+- **A context's discovery follower** that panics sends its readers a failure with `internal.panic` and ends them: the side bar says so, an open Helm release goes on without the resources discovery served it, and a Related view says so of each kind that only an extension names, until it is shown again.
   The next that asks for the context's resources gets a new follower, even while the metrics still hold the one that ended, as the next list starts a failed upstream again.
 - **A joined task's panic** goes on as it was (`twigo_panic::joined`, and `twigo_panic::blocking` for a closure on the blocking pool), so the hook records it once.
 - **The keyboard layout's follower** is no task: its sink runs where the OS reports the layout, in the notification callback on macOS, the TSF sink on Windows, the `keyboard-layout` thread on X11 and Wayland's `extern "C"` callbacks, which abort on a panic.
@@ -314,7 +314,8 @@ Why these crates:
 - `twigo-apply` is pure too: it builds the apply configuration of an edit and parses the OpenAPI document that says how the server merges each field, while `twigo-kube` fetches a document and checks its bytes against the hash in their URL, and `twigo-core` runs the preview.
   Its tests need no cluster, client or runtime: besides made-up ones, they run on documents and objects recorded from kind.
 - `twigo-kinds` is pure: what Twigo knows of Kubernetes' resources whatever the cluster, so the hub, the sessions, the describers and the core spell a resource, its paths and a quantity alike.
-  Its table of kinds says what each kind's controller makes, which logs, the Related tab and a delete read, so none keeps a list of its own; port-forwards keep the list of kinds they forward to and read from the table how each one's pods are reached.
+  Its table of kinds says what each kind's controller makes, which logs, the Related tab and a delete read, so none keeps a list of its own; the last two add what an extension says a kind owns (5.3).
+  Port-forwards keep the list of kinds they forward to and read from the table how each one's pods are reached.
   What a pod's status says is its too, since the describers and logs read it alike, so `twigo-sessions` does not depend on `twigo-describe`.
 - `twigo-policy` sits under everything that can reach a cluster.
   `twigo-kube` builds its gate into every client, so the crate holds no Kubernetes client of its own.
@@ -1048,10 +1049,10 @@ Shipping every row would cost about 15 MB of JSON, plus a sort on the UI thread 
   - What a context serves comes from the discovery its cluster last confirmed, in three states.
     Absent: no CPU and Memory columns, and no request to the group.
     Served: `pods`, `nodes`, each or both, at `v1` before `v1beta1`, as kubectl picks.
-    Stale: the APIService exists and its version lists no resources, as while metrics-server is down.
+    Stale: the APIService exists and its version is stale, as while metrics-server is down.
     Served and stale give pod and node lists the columns whatever the poller has answered, so the columns never depend on a response.
     They come together with the list's own, in the batch that brings them: a list that has not listed yet has an empty list of columns and no state, so its header never shows CPU and Memory alone.
-    The core follows each context's discovery with one follower, shared by every `resources_watch`, every list of pods or nodes and every open pod or node of the context, so the fact costs no second fetch.
+    The core follows each context's discovery with one follower, shared by every `resources_watch`, every list of pods or nodes, every open pod or node and every Related view of a kind that an extension says `owns` of (5.3) in the context, so the fact costs no second fetch.
     It runs while at least one of them holds it, and stops with the last: its CRD and APIService watches and its fetches end with it, as a background space's other subscriptions do (3.2), so a context nobody follows costs nothing.
     A context that leaves the sources while something holds its follower keeps the one follower and the one poller context when it returns, so the in-flight limit below holds across it.
     The registry keeps what the follower last confirmed of the Metrics API, per context and the context's fingerprint (6.2), after it stops: a follower started again begins from it, so a list opened again has its columns in the batch that brings its own, and corrects it with its first answer if the cluster changed meanwhile; a kept state is used only under the fingerprint it was kept for.
@@ -1131,13 +1132,14 @@ Shipping every row would cost about 15 MB of JSON, plus a sort on the UI thread 
   - Discovery answers with the resources that have the `list` verb, each at its group's most preferred version that serves it, as client-go's [`ServerPreferredResourcesWithContext`](https://github.com/kubernetes/kubernetes/blob/v1.37.0/staging/src/k8s.io/client-go/discovery/discovery_client.go#L976-L1044) picks them.
     Those that cannot be watched, as ComponentStatus, are listed again (3.2).
     A version that an aggregated server left stale comes after the others, where client-go drops it ([`convertAPIGroup`](https://github.com/kubernetes/kubernetes/blob/v1.37.0/staging/src/k8s.io/client-go/discovery/aggregated_discovery.go#L80-L82)), so its kinds stay and their lists say why they fail.
+    An API server asks an aggregated server each minute and, once it is down, lists its version with no resources ([`syncAPIService`](https://github.com/kubernetes/kubernetes/blob/v1.37.0/staging/src/k8s.io/kube-aggregator/pkg/apiserver/handler_discovery.go#L390-L427)): Twigo keeps those of its cached copy, and knows no kind of an aggregated server that it never saw answer.
   - A disk cache in the app's cache directory holds each cluster's discovery with its ETags (`If-None-Match` → 304), so a start revalidates it rather than downloads it.
     A cluster is named by its URL, its `tls-server-name` and the CAs its clients trust it with, so one recreated at the same address with a CA of its own gets a file of its own.
     One recreated with the same CA shares the name, and only the server's ETags tell the two apart.
   - `resources_watch` follows the active space's discovery in `twigo-cache`, through the CRD and APIService metadata upstreams.
     It answers at once and sends the resources over its channel, since discovery may wait on the network or a sign-in, and the webview asks for the next space's watch only once the last one answered.
-    The follower is the context's own, shared by every watch, list, object and apply preview that reads it, and lives while any of them holds it: a watch starts from what it knows, `Ready` with no `Pending` before it once resources are known, and sends each change.
-    An apply preview whose kind the follower does not serve, or whose follower answers `Failed`, fetches discovery itself once and answers from that: the follower fetches only after a CRD's change settles, or each minute for one who may not list CRDs, and a failure stays its answer until the next fetch has ended.
+    The follower is the context's own, shared by every watch, list and object that reads it, and lives while any of them holds it: a watch starts from what it knows, `Ready` with no `Pending` before it once resources are known, and sends each change.
+    An apply preview, a delete's plan and an agent's call do not read the follower, which fetches only after a CRD's change settles, or each minute for one who may not list CRDs, and holds a failure until its next fetch has ended: each asks the server once with its own clients and the ETags of the cached copy, and an answer that is new replaces that copy (`twigo_core::served::read`).
     Once nothing holds it, or once it ended on a panic (2.1), following the space again starts a new follower, which fetches discovery and holds the CRD and APIService upstreams anew.
     The API server updates its discovery from such a change in a controller of its own, which may not be done when the change reaches Twigo: apiextensions' discovery controller waits for the CRD's `Established` condition through an informer of its own ([`sync`](https://github.com/kubernetes/kubernetes/blob/v1.37.0/staging/src/k8s.io/apiextensions-apiserver/pkg/apiserver/customresource_discovery_controller.go#L105)).
     So discovery is fetched once the changes have been quiet for 0.5 s, or 2 s after the first of them if they keep coming, and again 2 s and 10 s after the last of them.
@@ -1811,7 +1813,7 @@ A resolver maps a kind to an editor pane by priority, as VS Code's editor resolv
     Against a limit or what a node allocates, 90 % is a warning and the limit an error, in the meter and in words.
     A row without a sample says no data yet, never zero, and a Metrics API that does not answer or may not be read says so in place.
     The usage comes with the Overview once the context's discovery is known, and in a later batch before that, which the usual order of events, resources first, makes rare, and a usage that has `waiting` draws its rows at their height: a node's meters, a container's line with an empty meter, a vitals cell as a dash that says it waits for the first sample, and the answer fills the same rows.
-    A container has a line where the usage names it or its state says it runs, so a finished init container has none and a running one the usage lacks says no data yet; the webview guesses nothing from discovery, which lists no resource of a stale API.
+    A container has a line where the usage names it or its state says it runs, so a finished init container has none and a running one the usage lacks says no data yet; the webview guesses nothing from discovery, whose resources do not tell a stale API from a served one.
     Without a usage in the batch a node has no section, a pod's containers no lines and its cells a dash.
     The webview remembers nothing of what the Metrics API said and draws the usage it is sent: the core says a refusal with the Overview where it remembers one for the scope (a namespace of pods, or the nodes), and keeps an object's last figures while its scope is asked anew, so a tab that returns or a document shown again does not blank what it shows (3.6).
     A usage that says `absent`, once the context stops serving the resource, withdraws the figures as if none had come, until a later batch brings one.
@@ -3128,8 +3130,15 @@ It is a file of declarations, with a logo and examples beside it, and what it ha
 - **Who wins.**
   An extension may speak of a kind that the core or another one describes.
   What is a list adds up; what has one answer, the place, the health and the sentence, is the core's where it has one and else the first extension's by name.
+- **What a kind owns.**
+  `owns` names kinds by group and kind, for every served version of their owner, and adds to what the core's table says it makes.
+  The core finds each in the context's discovery, passes over one the cluster does not serve, and follows the owner references itself (`twigo_core::owned`).
+  An open object follows their metadata while its Related view is shown, and asks for discovery only where an extension says what its kind owns.
+  A delete's and a recreate's plan walk them at every depth, reading discovery at most once, with the plan's own clients.
+  Both say which kinds they could not read, and for a cluster-scoped owner the view says how many namespaces it leaves out, where the person may list a kind in some alone, while the plan asks for all of them and says that it could not.
 - **No Secret.**
   One that names Secrets as a kind or in its reads is refused, so no expression sees a value of theirs.
+  `owns` may name them: the core reads their metadata for the person.
   `twigo-extension` shows them the `release` of a ConfigMap that Helm keeps one in as its size, as every view does (3.6).
 - **Bounds.**
   Expressions have 100 ms of their thread's time for a page together and 5 ms for a row, so a busy machine is not held against them, and 100,000 iterations each.
@@ -3143,6 +3152,7 @@ It is a file of declarations, with a logo and examples beside it, and what it ha
 | `place`                 | Nothing: a caption and a title                                    | The side bar's rows, a list's title and quick access (4.1), in the webview, from `extensions_watch`                                                     |
 | `health`                | The row's printed cells, since lists are kept as Table rows (3.3) | The Health column, its order and its counts, as a rule of the query view (3.4)                                                                          |
 | `conditions`            | Nothing: two lists of types                                       | Which conditions of the page are news, beside the core's own                                                                                            |
+| `owns`                  | Nothing: a group and a kind each                                  | What the Related view lists as owned, and what a delete's plan says goes (6.5)                                                                          |
 | `reads`                 | Nothing: a resource each                                          | Lists the object's page follows while it is open, as a describer's own needs (3.6)                                                                      |
 | `variables`, `overview` | The object, the lists read and the time                           | The page's sentence, vitals, findings and sections, after the describer's or before the generic ones (4.3), for the window and for an agent alike (6.6) |
 
@@ -3725,7 +3735,9 @@ Its run reads the revision again, refused as `action.revision-gone` where it is 
 Its undo rolls back to the revision that ran at the preview with kubectl's `--to-revision`, reads that revision again as it runs, refused as the rollback's run is, and asks first where that revision's annotations differ from the Deployment's as the preview read them, but for the six kubectl keeps (6.4).
 
 Destructive actions (delete, drain, scale to 0) list the exact objects and need a confirmation that matches the policy mode.
-Their plans read the objects and what the garbage collector takes with them (every object whose owners all go, among what the core's controllers make) and send nothing before the confirmation: a server dry-run of a DELETE or an eviction is a write to the gate, which reads no body (6.4), and a fault in that body would delete unconfirmed.
+Their plans read the objects and what the garbage collector takes with them (every object whose owners all go) and send nothing before the confirmation: a server dry-run of a DELETE or an eviction is a write to the gate, which reads no body (6.4), and a fault in that body would delete unconfirmed.
+A delete and a recreate look for what goes among what the core's controllers make and what an extension says a kind owns (5.3), and name each kind they could not read.
+A scale and a rollout list only the pods among the former, since what would go with a delete is not what a scale to zero stops.
 
 ### 6.6 MCP server and agents (D5)
 
@@ -3827,7 +3839,7 @@ Every result but those of `contexts` and `open_in_twigo` starts with a `header`:
 - What a call makes of what it reads, the decode of each page and object it reads, a release's among them, a cut by `fields`, the masking, the credential scan and a filter's matching among it, the parse of `get`'s `fields`, the build of `logs`' filter, and `diff`'s patch, the apply configuration it builds, the decode of its dry run's answer and both sides of its diff, runs on the blocking pool as a job of the call's client (`crates/twigo-core/src/agent/work.rs`), never on the async workers that the window and the other agents' calls share.
   A client runs one job at a time, so one that calls again waits for its last job, a cancelled call's included, and all clients two at once, each holding a core, which leaves the rest of the machine's to the window and the clusters' reads.
   A call that its agent cancels or that Twigo's quit ends stops waiting for its job, which runs to its end and whose result is dropped.
-  Two reads come from the caches Twigo keeps for all its clients and the window, outside a client's job and its turns: each call's discovery, which the agents keep for each cluster in memory, loaded from disk the first time and revalidated by its ETags with the call's clients, a discovery the server answers anew replacing it there and on disk as the window's follower stores it, and `schema`'s OpenAPI document, which `twigo_kube::openapi::load` reads from disk, else from the server, and parses, and from which the core builds the kind's JSON Schema; the loads and stores on disk, the document's parse and the schema's build run on the blocking pool through `twigo_panic::blocking`, never on an async worker.
+  Two reads come from the caches Twigo keeps for all its clients and the window, outside a client's job and its turns: each call's discovery, loaded from disk and revalidated by its ETags with the call's clients (3.6), and `schema`'s OpenAPI document, which `twigo_kube::openapi::load` reads from disk, else from the server, and parses, and from which the core builds the kind's JSON Schema; the loads and stores on disk, the document's parse and the schema's build run on the blocking pool through `twigo_panic::blocking`, never on an async worker.
   A discovery the server answers anew is parsed where `twigo-kube` parses it, in `Discovery::refresh` on the async worker that awaits it, and so are the OpenAPI index that names the document and the answers of `access`'s reviews, which kube decodes.
 - A kind, a namespace or a name a call names is bounded in its schema and in the core, and a `diff` manifest's in the core, as Kubernetes bounds names: 253 characters for a kind or a name, a DNS subdomain, and 63 for a namespace, a DNS label, past which the core answers `mcp.invalid-argument` before it looks anything up, the context included, or sends anything, in words that name the bound and not the text.
 - What Twigo parses of an agent's text is bounded in its schema and in the core, which answers `mcp.invalid-argument` past a bound before it parses the text or sends anything, but for the requirements of `open_in_twigo`'s `labelSelector`, which it counts once it has parsed a selector within its length, as only the parse tells them apart.
@@ -4059,10 +4071,10 @@ Best effort:
    - a shell on a node.
 5. **Editors for the settings files:** a settings UI over the layers of 4.8, and a keybindings editor that shows conflicts and the source of every binding; until then a person edits `settings.json` and `keybindings.json` as text.
 6. **Windows and access:** detached editor windows; hosts-file aliases for port-forwards (needs a privileged helper); Cluster Inventory `ClusterProfile`; MDM policy; accessibility audit.
-7. **Extensions** (D4, D14), in four steps, of which the format and the store are built (5.3):
+7. **Extensions** (D4, D14), in four steps, of which the format, the store and what a kind owns are built (5.3):
    - the format, the person's folder and its page: a kind's place, its health in a list and what its page says;
    - the store: one public repository of extensions, which the Extensions page installs from and updates;
-   - relations and actions: the objects one points at, and changes that the core plans and the person confirms;
+   - relations and actions: what a kind owns, the objects one points at, and changes that the core plans and the person confirms;
    - a cluster behind an object, opened on a click with the access that object leads to, and kept in memory.
 
 ### 7.3 Key risks

@@ -27,7 +27,7 @@ pub use fault::Fault;
 pub use kind::{HealthFault, HealthRule, Kind, Read};
 pub use page::{Body, Field, Finding, Link, Page, Section, Severity, Table, Value, Vital};
 pub use read::Extension;
-pub use source::{Place, schema};
+pub use source::{Owned, Place, schema};
 
 /// The extensions in use, in their names' order. Cheap to clone, and equal where it holds the
 /// same extensions.
@@ -54,6 +54,17 @@ impl Extensions {
         self.iter()
             .flat_map(|extension| &extension.kinds)
             .filter(move |said| said.group == group && said.kind == kind)
+    }
+
+    /// The kinds the extensions say the controller of this one makes, each once.
+    pub fn owns<'a>(&'a self, group: &'a str, kind: &'a str) -> Vec<&'a Owned> {
+        let mut owns = Vec::new();
+        for owned in self.kinds(group, kind).flat_map(|said| &said.owns) {
+            if !owns.contains(&owned) {
+                owns.push(owned);
+            }
+        }
+        owns
     }
 
     /// What tells the health of the resource's rows at this served version: the rule of the first

@@ -154,16 +154,11 @@ fn kind(
         return Err(Fault::new(at, "no extension sees a Secret"));
     }
     // One that no cluster could serve is a slip that nothing else would tell.
-    group(&file.group, at)?;
-    if file.kind.is_empty()
-        || !file
-            .kind
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
-    {
-        return Err(Fault::new(format!("{at}.kind"), "is not a kind"));
-    }
+    named(&file.group, &file.kind, at)?;
     resource(&file.resource, at)?;
+    for (index, owned) in file.owns.iter().enumerate() {
+        named(&owned.group, &owned.kind, &format!("{at}.owns[{index}]"))?;
+    }
     if file.versions.is_empty() {
         return Err(Fault::new(format!("{at}.versions"), "names no version"));
     }
@@ -245,6 +240,7 @@ fn kind(
         resource: file.resource,
         versions: file.versions,
         place: file.place,
+        owns: file.owns,
         states: file.conditions.states,
         bad_when_true: file.conditions.bad_when_true,
         reads,
@@ -273,6 +269,18 @@ fn read(name: String, file: source::Read, at: &str) -> Result<Read, Fault> {
             namespaced: file.namespaced,
         },
     })
+}
+
+fn named(api_group: &str, kind: &str, at: &str) -> Result<(), Fault> {
+    group(api_group, at)?;
+    if kind.is_empty()
+        || !kind
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+    {
+        return Err(Fault::new(format!("{at}.kind"), "is not a kind"));
+    }
+    Ok(())
 }
 
 fn group(group: &str, at: &str) -> Result<(), Fault> {

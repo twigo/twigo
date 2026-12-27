@@ -18,6 +18,7 @@ use twigo_kube::discovery::Cache;
 use super::*;
 use crate::helm::fetch::{DECODE, secret_name};
 use crate::helm::testing::{self, Shown, Watched};
+use crate::served::Following;
 
 const ALL: ReleaseParts = ReleaseParts {
     overview: true,
@@ -71,7 +72,7 @@ impl Rig {
         (hub, clients): (Hub, Arc<Clients>),
         revision: Option<u32>,
         parts: ReleaseParts,
-        discovery: Discovery,
+        discovery: Following,
     ) -> Self {
         let (watched, send) = Watched::new();
         let request = OpenRelease {

@@ -12,7 +12,7 @@ use twigo_kube::kubeconfig::Fingerprint;
 
 use super::*;
 use crate::cluster::REFUSED_FOR;
-use crate::fake::{Fake, fingerprint};
+use crate::fake::{Fake, Group, fingerprint};
 use crate::hub::{Connect, ConnectError};
 
 const CRDS: &str = "/apis/apiextensions.k8s.io/v1/customresourcedefinitions";
@@ -100,6 +100,34 @@ async fn a_second_start_revalidates_the_cached_discovery_with_304() {
     let mut second = follower(&fake, cache.path()).await;
     assert_eq!(names(&next(&mut second).await), ["namespaces", "widgets"]);
     assert_eq!(fake.state().not_modified, 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_server_that_is_down_as_the_api_server_starts_keeps_the_kinds_it_was_known_by() {
+    let fake = fake();
+    fake.state().serve("example.com", "widgets", "Widget");
+    let cache = tempfile::tempdir().unwrap();
+    let mut before = follower(&fake, cache.path()).await;
+    assert_eq!(names(&next(&mut before).await), ["namespaces", "widgets"]);
+    drop(before);
+
+    let unheard = |version: &str| Group {
+        version: version.to_owned(),
+        stale: true,
+        resources: Vec::new(),
+        verbs: Vec::new(),
+    };
+    fake.state()
+        .served
+        .insert("example.com".to_owned(), unheard("v1"));
+    for _ in 0..2 {
+        let mut after = follower(&fake, cache.path()).await;
+        assert_eq!(names(&next(&mut after).await), ["namespaces", "widgets"]);
+    }
+
+    fake.state().served.remove("example.com");
+    let mut gone = follower(&fake, cache.path()).await;
+    assert_eq!(names(&next(&mut gone).await), ["namespaces"]);
 }
 
 #[tokio::test(start_paused = true)]

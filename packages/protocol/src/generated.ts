@@ -2083,8 +2083,9 @@ group: string,
  */
 version: string, kind: string, 
 /**
- * The namespace of the object that points at it, which the webview
- * drops when discovery says the kind is cluster-scoped.
+ * Its own where Twigo read the object, else that of the object which
+ * points at it, which the webview drops when discovery says the kind is
+ * cluster-scoped.
  */
 namespace: string | null, name: string, };
 
@@ -2356,9 +2357,14 @@ export type ProxyWhy = "mode" | "policyFile" | "setting" | "settingsUnreadable";
 
 export type Related = { owners: Array<RelatedObject>, owned: Array<RelatedObject>, 
 /**
- * Why some owned objects cannot be listed.
+ * The kinds it may own that could not be read.
  */
-unavailable: IpcError | null, };
+unavailable: Array<UnreadKind>, 
+/**
+ * Each kind it may own has been read or refused: false while some are
+ * still coming.
+ */
+listed: boolean, };
 
 export type RelatedObject = { target: ObjectRef, 
 /**
@@ -3205,6 +3211,11 @@ line: number,
  * The path its `# Source:` comment names, if it has one.
  */
 source: string | null, };
+
+/**
+ * A kind of owned objects that could not be read.
+ */
+export type UnreadKind = { group: string, kind: string, error: IpcError, };
 
 /**
  * What a pod or a node uses, from the sample its list's rows show.

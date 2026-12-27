@@ -572,8 +572,9 @@ pub struct ObjectRef {
     /// Empty in a link an extension makes, which names a kind at no version.
     pub version: String,
     pub kind: String,
-    /// The namespace of the object that points at it, which the webview
-    /// drops when discovery says the kind is cluster-scoped.
+    /// Its own where Twigo read the object, else that of the object which
+    /// points at it, which the webview drops when discovery says the kind is
+    /// cluster-scoped.
     pub namespace: Option<String>,
     pub name: String,
 }
@@ -582,8 +583,19 @@ pub struct ObjectRef {
 pub struct Related {
     pub owners: Vec<RelatedObject>,
     pub owned: Vec<RelatedObject>,
-    /// Why some owned objects cannot be listed.
-    pub unavailable: Option<IpcError>,
+    /// The kinds it may own that could not be read.
+    pub unavailable: Vec<UnreadKind>,
+    /// Each kind it may own has been read or refused: false while some are
+    /// still coming.
+    pub listed: bool,
+}
+
+/// A kind of owned objects that could not be read.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct UnreadKind {
+    pub group: String,
+    pub kind: String,
+    pub error: IpcError,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]

@@ -135,6 +135,18 @@ fn a_fault_says_where_it_is_and_what_is_wrong() {
             "no extension sees a Secret",
         ),
         (
+            widget_file("owns:\n  - { group: apps/v1, kind: Deployment }"),
+            "kinds[0].owns[0].group",
+            "is not an API group, which is written without its version",
+        ),
+        (
+            widget_file(
+                "owns:\n  - { group: apps, kind: Deployment }\n  - { group: \"\", kind: secrets.v1 }",
+            ),
+            "kinds[0].owns[1].kind",
+            "is not a kind",
+        ),
+        (
             widget_file("reads:\n  keys: { group: \"\", version: v1, resource: pods/../secrets }"),
             "kinds[0].reads.keys.resource",
             "is not a resource, which is a plural in lower case",

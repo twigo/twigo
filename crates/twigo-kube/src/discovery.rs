@@ -45,6 +45,34 @@ struct Document {
     list: APIGroupDiscoveryList,
 }
 
+impl Document {
+    /// Gives each stale version that lists no resources those that `cached`
+    /// has of it: an API server asks an aggregated server each minute and,
+    /// once it is down, lists its version with none
+    /// ([`syncAPIService`](https://github.com/kubernetes/kubernetes/blob/v1.37.0/staging/src/k8s.io/kube-aggregator/pkg/apiserver/handler_discovery.go#L390-L427)).
+    fn fill_stale(&mut self, cached: &Self) {
+        for group in &mut self.list.items {
+            let name = group.metadata.as_ref().and_then(|meta| meta.name.as_ref());
+            let before = cached.list.items.iter().find(|before| {
+                name.is_some()
+                    && before.metadata.as_ref().and_then(|meta| meta.name.as_ref()) == name
+            });
+            let Some(before) = before else { continue };
+            for version in &mut group.versions {
+                if version.freshness.as_deref() == Some("Stale")
+                    && version.resources.is_empty()
+                    && let Some(before) = before
+                        .versions
+                        .iter()
+                        .find(|before| before.version == version.version)
+                {
+                    version.resources.clone_from(&before.resources);
+                }
+            }
+        }
+    }
+}
+
 /// The cluster's discovery: the core group from `/api`, the others from
 /// `/apis`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -56,7 +84,7 @@ pub struct Discovery {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GroupVersion {
     pub version: String,
-    /// The aggregated server behind it is down, so it lists no resources.
+    /// The aggregated server behind it is down, so its resources are those it last served, or none where Twigo never saw them.
     pub stale: bool,
     pub resources: Vec<String>,
 }
@@ -105,10 +133,15 @@ impl Discovery {
         if core.is_none() && groups.is_none() {
             return Ok(None);
         }
-        let kept = |fetched: Option<Document>, cached: Option<&Document>| {
-            fetched
-                .or_else(|| cached.cloned())
-                .expect("only a root asked with a cached ETag answers 304")
+        let kept = |fetched: Option<Document>, cached: Option<&Document>| match (fetched, cached) {
+            (Some(mut fetched), Some(cached)) => {
+                fetched.fill_stale(cached);
+                fetched
+            }
+            (Some(fetched), None) => fetched,
+            (None, cached) => cached
+                .cloned()
+                .expect("only a root asked with a cached ETag answers 304"),
         };
         Ok(Some(Self {
             core: kept(core, core_cached),

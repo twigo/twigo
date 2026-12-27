@@ -8,12 +8,22 @@ import {
   type Related,
   type RelatedObject,
 } from "@twigo/protocol";
-import { cn, EmptyState, LinkButton, Skeleton } from "@twigo/ui";
-import { ErrorMessage, useClusterLine } from "@twigo/workbench";
-import { useSaidAbove } from "../useSaidAbove";
+import {
+  cn,
+  CutInTheMiddle,
+  EmptyState,
+  LinkButton,
+  Skeleton,
+} from "@twigo/ui";
+import {
+  ErrorMessage,
+  isClusterFailure,
+  useClusterLine,
+} from "@twigo/workbench";
 import { NotRead, ViewStatus } from "../ViewStatus";
 import { objectProblem, type ObjectProblem } from "../viewProblem";
 import { Manifest } from "../edit/Manifest";
+import { FLOOR } from "./headerStage";
 import { Events, Overview, type OverviewProps } from "./Overview";
 import type { PageStates } from "./pageStates";
 import { keepPlace } from "./place";
@@ -173,7 +183,11 @@ export function ObjectContent({
           onReopen={onReopen}
         >
           {snapshot.related && (
-            <RelatedView related={snapshot.related} onOpen={onOpen} />
+            <RelatedView
+              related={snapshot.related}
+              onOpen={onOpen}
+              clusterScoped={object.startsWith("/")}
+            />
           )}
         </Shown>
       )}
@@ -209,83 +223,157 @@ function Shown({
     );
   if (found) return <EmptyState title="The object does not exist" />;
   if (!has && lined && !showsRows(status)) return <NotRead />;
-  if (!has)
-    return (
-      <div className="flex flex-col gap-2 p-3">
-        <Skeleton className="h-4 w-1/3" />
-        <Skeleton className="h-4 w-1/2" />
-      </div>
-    );
+  if (!has) return <Coming className="p-3" />;
   return children;
 }
 
-/** An object's owners and the objects it owns, or why those cannot be listed. */
+function Coming({ className }: { className?: string }) {
+  return (
+    <div aria-busy className={cn("flex flex-col gap-2", className)}>
+      <Skeleton className="h-4 w-1/3" />
+      <Skeleton className="h-4 w-1/2" />
+    </div>
+  );
+}
+
+/** An object's owners and the objects it owns, and what of those is not read. */
 export function RelatedView({
   related,
+  clusterScoped,
   onOpen,
 }: {
   related: Related;
+  /** Whether the object has no namespace: it may then own objects in any, which each says. */
+  clusterScoped: boolean;
   onOpen: (target: ObjectRef) => void;
 }) {
-  const saidAbove = useSaidAbove(related.unavailable);
   return (
     <div className="flex flex-col gap-4">
-      <RelatedList title="Owners" objects={related.owners} onOpen={onOpen} />
-      {related.unavailable === null ? (
-        <RelatedList title="Owns" objects={related.owned} onOpen={onOpen} />
-      ) : (
-        <section aria-label="Owns">
-          <h3 className="mb-1 text-xs font-semibold text-support">Owns</h3>
-          {saidAbove ? (
-            <p className="text-support">Not read yet.</p>
-          ) : (
-            <p className="text-error">
-              <ErrorMessage error={related.unavailable} />
-            </p>
-          )}
-        </section>
-      )}
+      <RelatedList title="Owners">
+        {related.owners.length === 0 ? (
+          <None />
+        ) : (
+          <Rows>
+            <Objects objects={related.owners} onOpen={onOpen} />
+          </Rows>
+        )}
+      </RelatedList>
+      <Owned related={related} clusterScoped={clusterScoped} onOpen={onOpen} />
     </div>
+  );
+}
+
+/** What it owns: what was read, then each kind that was not, with why. */
+function Owned({
+  related: { owned, unavailable, listed },
+  clusterScoped,
+  onOpen,
+}: {
+  related: Related;
+  clusterScoped: boolean;
+  onOpen: (target: ObjectRef) => void;
+}) {
+  const lined = useClusterLine();
+  const told = unavailable.filter(
+    ({ error }) => !(lined && isClusterFailure(error.code)),
+  );
+  const unread = !listed || told.length < unavailable.length;
+  return (
+    <RelatedList title="Owns">
+      {owned.length + told.length > 0 && (
+        <Rows>
+          <Objects
+            objects={owned}
+            showsNamespace={clusterScoped}
+            onOpen={onOpen}
+          />
+          {told.map(({ group, kind, error }) => (
+            <Row key={`${group}/${kind}`} kind={kind}>
+              <span className="text-error">
+                <ErrorMessage error={error} />
+              </span>
+            </Row>
+          ))}
+        </Rows>
+      )}
+      {unread &&
+        (lined ? <p className="text-support">Not read yet.</p> : <Coming />)}
+      {!unread && owned.length + told.length === 0 && <None />}
+    </RelatedList>
   );
 }
 
 function RelatedList({
   title,
-  objects,
-  onOpen,
+  children,
 }: {
   title: string;
-  objects: readonly RelatedObject[];
-  onOpen: (target: ObjectRef) => void;
+  children: ReactNode;
 }) {
   return (
     <section aria-label={title}>
       <h3 className="mb-1 text-xs font-semibold text-support">{title}</h3>
-      {objects.length === 0 ? (
-        <p className="text-support">None</p>
-      ) : (
-        <ul className="flex flex-col">
-          {objects.map(({ target, controller }) => (
-            <li
-              key={`${target.kind}/${target.name}`}
-              className="flex items-baseline gap-2"
-            >
-              <span className="w-28 shrink-0 text-support">{target.kind}</span>
-              <LinkButton
-                onClick={() => {
-                  onOpen(target);
-                }}
-                className="truncate"
-              >
-                {target.name}
-              </LinkButton>
-              {controller && (
-                <span className="text-xs text-support">controller</span>
-              )}
-            </li>
-          ))}
-        </ul>
-      )}
+      {children}
     </section>
   );
+}
+
+function None() {
+  return <p className="text-support">None</p>;
+}
+
+/** Rows whose second column starts past the longest of their kinds. */
+function Rows({ children }: { children: ReactNode }) {
+  return (
+    <ul className="grid grid-cols-[fit-content(50%)_minmax(0,1fr)] gap-x-2">
+      {children}
+    </ul>
+  );
+}
+
+function Row({ kind, children }: { kind: string; children: ReactNode }) {
+  return (
+    <li className="col-span-full grid grid-cols-subgrid items-baseline">
+      <span className="min-w-28 truncate text-support">{kind}</span> {children}
+    </li>
+  );
+}
+
+function Objects({
+  objects,
+  showsNamespace = false,
+  onOpen,
+}: {
+  objects: readonly RelatedObject[];
+  showsNamespace?: boolean;
+  onOpen: (target: ObjectRef) => void;
+}) {
+  return objects.map(({ target, controller }) => (
+    <Row
+      key={`${target.group}/${target.kind}/${target.namespace ?? ""}/${target.name}`}
+      kind={target.kind}
+    >
+      <span className="flex min-w-0 flex-wrap items-baseline gap-x-2">
+        <LinkButton
+          onClick={() => {
+            onOpen(target);
+          }}
+          className="max-w-full truncate"
+        >
+          {target.name}
+        </LinkButton>{" "}
+        {showsNamespace && target.namespace !== null && (
+          <span className="max-w-full text-support">
+            <CutInTheMiddle
+              inline
+              text={target.namespace}
+              floor={FLOOR}
+              separator="-"
+            />
+          </span>
+        )}{" "}
+        {controller && <span className="text-xs text-support">controller</span>}
+      </span>
+    </Row>
+  ));
 }

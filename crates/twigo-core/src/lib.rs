@@ -29,8 +29,10 @@ mod kuberc;
 mod last_line;
 pub mod objects;
 mod opening;
+mod owned;
 mod proxy;
 pub mod report;
+mod served;
 mod settings;
 mod shell_environment;
 mod state;
@@ -133,8 +135,6 @@ pub struct Core {
     agents: Arc<Agents>,
     /// The CPU work of the agents' calls.
     agent_work: agent::Work,
-    /// The discovery of each cluster the agents read.
-    agent_discoveries: agent::Discoveries,
     /// The pages of the webview windows, which own what each opened.
     pages: Pages,
     /// The side bar's counts of each space's failing pods.
@@ -300,7 +300,6 @@ impl Core {
                 approvals,
                 agents,
                 agent_work: agent::Work::default(),
-                agent_discoveries: agent::Discoveries::default(),
                 pages: Pages::default(),
                 trouble: trouble::Counts::default(),
                 attention: Arc::new(attention::Kept::new(Arc::clone(&last_lines))),
@@ -625,7 +624,7 @@ impl Core {
                 part,
             } => actions::reveal_helm(window, release, revision, part)?,
             PlanRequest::Apply { space, preview } => {
-                actions::apply(&mut cx, space, preview).await?
+                actions::apply(self, &mut cx, space, preview).await?
             }
             PlanRequest::Rollback { space, preview } => {
                 actions::rollback::plan(&mut cx, space, preview).await?
@@ -921,7 +920,7 @@ impl Core {
 
     /// The context's discovery as an open release follows it, which does not wait for the
     /// catalog to list the context.
-    fn discovery(&self, context: &str) -> helm::Discovery {
+    fn discovery(&self, context: &str) -> served::Following {
         let (core, context) = (self.this.clone(), context.to_owned());
         Box::pin(async move {
             let Some(core) = core.upgrade() else {
@@ -968,6 +967,13 @@ impl Core {
             .hub
             .object(&context, resource, namespace.clone(), &query.name)?;
         let metrics = kind.map(|kind| self.metrics_opening(&context, kind));
+        let discovery = {
+            let (core, context) = (self.this.clone(), context.clone());
+            Box::new(move || match core.upgrade() {
+                Some(core) => core.discovery(&context),
+                None => Box::pin(std::future::pending()),
+            })
+        };
         let target = Target { context, namespace };
         window.keep(Opened::spawn(
             self.hub.clone(),
@@ -978,6 +984,7 @@ impl Core {
             objects::Lent {
                 last_lines: Arc::clone(&self.last_lines),
                 extensions: self.extensions.subscribe(),
+                discovery,
             },
             send,
         ))

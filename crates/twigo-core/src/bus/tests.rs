@@ -5,9 +5,9 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 use twigo_ipc::{
-    BlockReason, DebugRights, Discovered, DraftId, Environment, ErrorCode, ErrorKind, Execute,
-    Friction, IpcError, Mode, ModeSource, Namespaces, OperationEvent, PlanId, PlanRequest,
-    RequestClass, ShellEnd, ShellEvent, ShellKind, ShellMessage, ShellTarget,
+    BlockReason, DebugRights, DraftId, Environment, ErrorCode, ErrorKind, Execute, Friction,
+    IpcError, Mode, ModeSource, Namespaces, OperationEvent, PlanId, PlanRequest, RequestClass,
+    ShellEnd, ShellEvent, ShellKind, ShellMessage, ShellTarget,
 };
 use twigo_kinds::NODES;
 use twigo_kube::client::{Clients, Options};
@@ -1749,30 +1749,6 @@ const SERVES_NO_GROUP: &str = r#"{"kind":"APIGroupDiscoveryList","apiVersion":"a
 const SERVES_GADGETS: &str = r#"{"kind":"APIGroupDiscoveryList","apiVersion":"apidiscovery.k8s.io/v2","metadata":{},"items":[{"metadata":{"name":"example.com"},"versions":[{"version":"v1","freshness":"Current","resources":[{"resource":"gadgets","responseKind":{"group":"example.com","version":"v1","kind":"Gadget"},"scope":"Namespaced","verbs":["get","list","patch"]}]}]}]}"#;
 const NOT_FOUND: &str = r#"{"kind":"Status","apiVersion":"v1","code":404}"#;
 
-async fn followed(
-    server: &Script,
-    dir: &Path,
-) -> (
-    Started,
-    Arc<Window>,
-    String,
-    tokio::sync::mpsc::UnboundedReceiver<Discovered>,
-    Discovered,
-) {
-    let (core, window, space) = scripted_core(server, dir).await;
-    let (sent, mut followed) = tokio::sync::mpsc::unbounded_channel();
-    core.follow_resources(&window, &space, move |resources| {
-        sent.send(resources).is_ok()
-    })
-    .await;
-    loop {
-        match followed.recv().await.expect("the follower answers") {
-            Discovered::Pending { .. } => {}
-            answer => return (core, window, space, followed, answer),
-        }
-    }
-}
-
 fn manifest(space: &str, api_version: &str, kind: &str) -> twigo_ipc::ApplyRequest {
     twigo_ipc::ApplyRequest {
         space: space.to_owned(),
@@ -1786,41 +1762,6 @@ fn manifest(space: &str, api_version: &str, kind: &str) -> twigo_ipc::ApplyReque
         drop: Vec::new(),
         draft: None,
     }
-}
-
-fn discovered(server: &Script) -> usize {
-    server
-        .lines()
-        .iter()
-        .filter(|line| [CORE, GROUPS].contains(&line.as_str()))
-        .count()
-}
-
-fn read(server: &Script, line: &str) -> bool {
-    server.lines().iter().any(|seen| seen == line)
-}
-
-#[tokio::test]
-async fn a_preview_of_a_kind_its_space_follows_fetches_no_discovery_of_its_own() {
-    let server = scripted(|line, _| match line {
-        CORE => (200, SERVES_CONFIG_MAPS),
-        GROUPS => (200, SERVES_NO_GROUP),
-        _ => (404, NOT_FOUND),
-    });
-    let dir = tempfile::tempdir().unwrap();
-    let (core, window, space, _followed, answer) = followed(&server, dir.path()).await;
-    assert!(matches!(answer, Discovered::Ready { .. }), "{answer:?}");
-    let before = discovered(&server);
-    assert_eq!(before, 2);
-
-    let answer = core
-        .apply_preview(&window, manifest(&space, "v1", "ConfigMap"))
-        .await;
-    assert!(
-        read(&server, "GET /api/v1/namespaces/a/configmaps/m"),
-        "{answer:?}"
-    );
-    assert_eq!(discovered(&server), before);
 }
 
 #[tokio::test]
@@ -1849,8 +1790,7 @@ async fn a_preview_s_dry_run_goes_in_guarded_when_its_group_s_server_turns_aggre
         (status, body.to_owned())
     });
     let dir = tempfile::tempdir().unwrap();
-    let (core, window, space, _followed, answer) = followed(&server, dir.path()).await;
-    assert!(matches!(answer, Discovered::Ready { .. }), "{answer:?}");
+    let (core, window, space) = scripted_core(&server, dir.path()).await;
     assert!(policy.set(Arc::clone(&core.policy)).is_ok());
     core.policy.set_mode("kind-a", Some(Mode::Guarded)).unwrap();
 
@@ -1877,7 +1817,7 @@ async fn a_preview_s_dry_run_goes_in_guarded_when_its_group_s_server_turns_aggre
 }
 
 #[tokio::test]
-async fn a_preview_of_a_kind_served_since_its_follower_fetched_finds_it() {
+async fn a_preview_finds_a_kind_that_the_cluster_did_not_serve_at_the_last_one() {
     let server = scripted(|line, before| match (line, before) {
         (CORE, _) => (200, SERVES_CONFIG_MAPS),
         (GROUPS, 0) => (200, SERVES_NO_GROUP),
@@ -1885,16 +1825,15 @@ async fn a_preview_of_a_kind_served_since_its_follower_fetched_finds_it() {
         _ => (404, NOT_FOUND),
     });
     let dir = tempfile::tempdir().unwrap();
-    let (core, window, space, _followed, answer) = followed(&server, dir.path()).await;
-    assert!(matches!(answer, Discovered::Ready { .. }), "{answer:?}");
+    let (core, window, space) = scripted_core(&server, dir.path()).await;
 
-    let answer = core
-        .apply_preview(&window, manifest(&space, "example.com/v1", "Gadget"))
-        .await;
-    assert!(
-        read(&server, "GET /apis/example.com/v1/namespaces/a/gadgets/m"),
-        "{answer:?}"
-    );
+    let gadget = || manifest(&space, "example.com/v1", "Gadget");
+    let refused = core.apply_preview(&window, gadget()).await.unwrap_err();
+    assert_eq!(refused.code, ErrorCode::ApplyKindNotServed);
+
+    let answer = core.apply_preview(&window, gadget()).await;
+    let read = "GET /apis/example.com/v1/namespaces/a/gadgets/m".to_owned();
+    assert!(server.lines().contains(&read), "{answer:?}");
 }
 
 #[tokio::test]
@@ -1919,34 +1858,6 @@ async fn a_preview_s_clients_send_the_dry_run_they_were_made_for_and_not_the_sam
     let error = twigo_kube::errors::request(&refused);
     assert_eq!(error.blocked.unwrap().reason, BlockReason::Unplanned);
     assert_eq!(server.lines(), [format!("PATCH {dry}")]);
-}
-
-#[tokio::test]
-async fn the_first_preview_after_a_sign_in_answers_from_the_cluster_and_not_the_follower_s_failure()
-{
-    let server = scripted(|line, before| match (line, before) {
-        (CORE, _) => (200, SERVES_CONFIG_MAPS),
-        (GROUPS, 0) => (
-            401,
-            r#"{"kind":"Status","apiVersion":"v1","status":"Failure","reason":"Unauthorized","code":401}"#,
-        ),
-        (GROUPS, _) => (200, SERVES_NO_GROUP),
-        _ => (404, NOT_FOUND),
-    });
-    let dir = tempfile::tempdir().unwrap();
-    let (core, window, space, _followed, answer) = followed(&server, dir.path()).await;
-    let Discovered::Failed { error } = answer else {
-        panic!("{answer:?}");
-    };
-    assert_eq!(error.kind, ErrorKind::Unauthorized);
-
-    let answer = core
-        .apply_preview(&window, manifest(&space, "v1", "ConfigMap"))
-        .await;
-    assert!(
-        read(&server, "GET /api/v1/namespaces/a/configmaps/m"),
-        "{answer:?}"
-    );
 }
 
 const POD: &str = r#"{"kind":"Pod","apiVersion":"v1","metadata":{"name":"web-1"},"spec":{"containers":[{"name":"app","stdin":true,"tty":true}]}}"#;

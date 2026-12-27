@@ -16,7 +16,7 @@ use twigo_ipc::{Affected, ErrorCode, IpcError, ObjectRef, ResourceRef};
 use twigo_kinds::PERSISTENT_VOLUME_CLAIMS;
 use twigo_policy::friction::Risk;
 
-use super::dependents::{Deleted, dependents};
+use super::dependents::pods;
 use super::undo::{Asks, Revert, Unchanged};
 use super::{
     AsOf, Check, Found, MERGE_PATCH, Target, find, get, kind_words, same, sentence, write_as_of,
@@ -140,8 +140,7 @@ pub(crate) async fn shrinking(
     let mut affected = Vec::new();
     let owner = controller(object);
     if to == 0 {
-        let uid = object["metadata"]["uid"].as_str().unwrap_or_default();
-        let (said, listed) = emptied(clients, target, uid, owner.is_some()).await;
+        let (said, listed) = emptied(clients, target, object, owner.is_some()).await;
         consequences.extend(said);
         affected.extend(listed);
     }
@@ -245,43 +244,27 @@ fn controller(object: &serde_json::Value) -> Option<(String, String)> {
     ))
 }
 
-/// What scaling `target` of `uid` to zero asks about: its pods go, and
+/// What scaling `target`, which `object` is, to zero asks about: its pods go, and
 /// which; none take their place unless a controller owns it.
 async fn emptied(
     clients: &Clients,
     target: &Target,
-    uid: &str,
+    object: &serde_json::Value,
     owned: bool,
 ) -> (Vec<String>, Vec<Affected>) {
-    let deleted: Vec<Deleted<'_>> = target
-        .namespace
-        .as_deref()
-        .map(|namespace| Deleted {
-            group: &target.resource.group,
-            resource: &target.resource.resource,
-            namespace,
-            uid,
-        })
-        .into_iter()
-        .collect();
-    let following = dependents(clients, &deleted).await;
-    let pods: Vec<_> = following
-        .objects
-        .into_iter()
-        .filter(|object| object.group.is_empty() && object.kind == "Pod")
-        .collect();
+    let following = pods(clients, target, object).await;
     let mut consequences = vec![if owned {
         "Its pods go.".to_owned()
     } else {
         "Its pods go, and none take their place.".to_owned()
     }];
     consequences.extend(following.unknown);
-    let affected = if pods.is_empty() {
+    let affected = if following.objects.is_empty() {
         Vec::new()
     } else {
         vec![Affected {
             title: "Its pods go".to_owned(),
-            objects: pods,
+            objects: following.objects,
         }]
     };
     (consequences, affected)
