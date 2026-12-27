@@ -910,3 +910,105 @@ test.each(THEMES)(
     expect(unmet(found)).toEqual([]);
   },
 );
+
+/** Where an extension's light stands: the surface under it and the part drawn over it. */
+const LIGHTS = [
+  { light: "glow-card", on: "shell", hovered: false, part: "FeatureCard" },
+  { light: "glow-tile", on: "editor", hovered: false, part: "StoreTile" },
+  { light: "glow-tile-hover", on: "editor", hovered: true, part: "StoreTile" },
+  {
+    light: "glow-page",
+    on: "editor",
+    hovered: false,
+    part: "ExtensionDetails",
+  },
+] as const;
+
+/** A logo's colour can be any, and these two move a surface's lightness the furthest. */
+const LOGOS = { white: [1, 1, 1], black: [0, 0, 0] } as const;
+
+function lightOver(
+  { light, on, hovered }: (typeof LIGHTS)[number],
+  logo: keyof typeof LOGOS,
+  theme: Theme,
+) {
+  const strength = Number(tokens[theme].get(light) ?? tokens.light.get(light));
+  if (!(strength > 0 && strength <= 1))
+    throw new Error(`--${light} is no strength`);
+  const resting = surface(on, theme);
+  const under = hovered
+    ? over(colour("var(--row-hover)", theme), resting)
+    : resting;
+  return over(new Color("srgb", [...LOGOS[logo]], strength), under);
+}
+
+const lit = LIGHTS.flatMap((light) => {
+  const drawn = read(`../../../kube/src/extensions/${light.part}.tsx`);
+  const roles = new Set([
+    "strong",
+    "content",
+    ...[...drawn.matchAll(/\btext-(strong|content|support|quiet)\b/g)].map(
+      ([, name]) => name ?? "",
+    ),
+  ]);
+  return (["white", "black"] as const).map((logo) => ({
+    ...light,
+    logo,
+    roles: [...roles],
+    drawn,
+  }));
+});
+
+test("each light is drawn at its own strength", () => {
+  expect(
+    lit
+      .filter(({ drawn, light }) => !drawn.includes(`opacity-(--${light})`))
+      .map(({ light }) => light),
+  ).toEqual([]);
+});
+
+test.each(THEMES)(
+  "%s: the text a part draws over an extension's light reads at 4.5:1 or more for a logo of any colour",
+  (theme) => {
+    const found = lit.flatMap((light) =>
+      light.roles.map((name) =>
+        reading(
+          `${name} over ${light.light} of a ${light.logo} logo`,
+          textOn(name, theme, lightOver(light, light.logo, theme)),
+          4.5,
+        ),
+      ),
+    );
+    expect(unmet(found)).toEqual([]);
+  },
+);
+
+test.each(THEMES)(
+  "%s: over an extension's light a tile's button keeps its text at 4.5:1 and the page's links their underline at 3:1",
+  (theme) => {
+    const found = lit.flatMap((light) => {
+      const under = lightOver(light, light.logo, theme);
+      const of = `over ${light.light} of a ${light.logo} logo`;
+      if (light.part === "StoreTile") {
+        const fill = light.hovered ? "well-hover" : "well";
+        return reading(
+          `content on ${fill} ${of}`,
+          textOn(
+            "content",
+            theme,
+            over(colour(`var(--${fill})`, theme), under),
+          ),
+          4.5,
+        );
+      }
+      return light.part === "ExtensionDetails"
+        ? reading(
+            `${linkRule} underline ${of}`,
+            textOn(linkRule, theme, under),
+            NON_TEXT,
+          )
+        : [];
+    });
+    expect(unmet(found)).toEqual([]);
+  },
+);

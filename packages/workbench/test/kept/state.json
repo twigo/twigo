@@ -14,6 +14,10 @@
         "text": "{\n  \"list.flash\": false\n}\n"
       }
     },
+    "extensions/noted": {
+      "version": 1,
+      "value": ["cluster-api"]
+    },
     "list/apps/deployments": {
       "version": 1,
       "value": {

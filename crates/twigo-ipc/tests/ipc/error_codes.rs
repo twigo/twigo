@@ -154,6 +154,10 @@ const PINNED: &[(ErrorCode, &str, ErrorKind)] = &[
     (FileUnrevealed, "file.unrevealed", Internal),
     (FileDialogFailed, "file.dialog-failed", Internal),
     (FileNotLocal, "file.not-local", InvalidInput),
+    (ExtensionsUnreachable, "extensions.unreachable", Unavailable),
+    (ExtensionsNotFound, "extensions.not-found", NotFound),
+    (ExtensionsUnsaved, "extensions.unsaved", Internal),
+    (ExtensionsSetAside, "extensions.set-aside", Internal),
     (SettingsUnreadable, "settings.unreadable", InvalidInput),
     (SettingsInvalid, "settings.invalid", InvalidInput),
     (

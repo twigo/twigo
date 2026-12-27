@@ -1,6 +1,12 @@
 import { act, render } from "@testing-library/react";
 import { vi } from "vitest";
-import type { Extension, ExtensionKind } from "@twigo/protocol";
+import type {
+  Extension,
+  ExtensionAbout,
+  ExtensionKind,
+  Extensions,
+  OfferedExtension,
+} from "@twigo/protocol";
 import {
   context,
   createFake,
@@ -28,32 +34,65 @@ export function spoken(
   return { group, kind, resource, place };
 }
 
-/** An installed extension in use, whose folder and title are `name`, speaking of `kinds`. */
+/** What an extension says of itself. */
+interface Said {
+  icon?: string;
+  homepage?: string;
+  title?: string;
+  version?: string;
+}
+
+const aboutOf = (
+  name: string,
+  kinds: readonly ExtensionKind[],
+  said: Said,
+): ExtensionAbout => ({
+  title: said.title ?? name,
+  version: said.version ?? "0.1.0",
+  summary: `What ${name} says.`,
+  homepage: said.homepage ?? null,
+  kinds: [...kinds],
+});
+
+/** An installed extension in use, whose folder and title are `name`, speaking of `kinds`: the store's, or with `own` the person's. */
 export function used(
   name: string,
   kinds: readonly ExtensionKind[],
-  rest: { icon?: string; homepage?: string } = {},
+  rest: Said & { own?: boolean } = {},
 ): Extension {
   return {
     name,
     icon: rest.icon ?? null,
-    file: {
-      state: "used",
-      title: name,
-      version: "0.1.0",
-      summary: `What ${name} says.`,
-      homepage: rest.homepage ?? null,
-      kinds: [...kinds],
-    },
+    own: rest.own ?? false,
+    file: { state: "used", ...aboutOf(name, kinds, rest) },
   };
 }
 
-/** A fake whose core has `installed`; a change to the set is pushed on `fake.stream("extensions_watch")`. */
+/** One the store offers. */
+export function offered(
+  name: string,
+  kinds: readonly ExtensionKind[],
+  rest: Said = {},
+): OfferedExtension {
+  return { name, icon: rest.icon ?? null, about: aboutOf(name, kinds, rest) };
+}
+
+/** The set the core holds: what is installed and, once the store was read, what it offers. */
+export const held = (
+  installed: readonly Extension[],
+  store: readonly OfferedExtension[] | null = null,
+): Extensions => ({
+  ...extensions(...installed),
+  offered: store && [...store],
+});
+
+/** A fake whose core holds that set; a change to it is pushed on `fake.stream("extensions_watch")`. */
 export function installing(
   installed: readonly Extension[],
   fake: FakeBackend = createFake(),
+  store: readonly OfferedExtension[] | null = null,
 ): FakeBackend {
-  fake.reply("extensions_watch", extensions(...installed));
+  fake.reply("extensions_watch", held(installed, store));
   return fake;
 }
 

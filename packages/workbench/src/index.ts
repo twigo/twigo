@@ -38,6 +38,7 @@ export type { KeybindingRule } from "./keybindings/rules";
 export { Changes } from "./changes";
 export { newest, Watch } from "./watch";
 export { stripKept } from "./parts/strip";
+export { Held } from "./parts/Held";
 export { useHandOnFocus } from "./parts/useHandOnFocus";
 export {
   EditorShownContext,
@@ -117,6 +118,7 @@ export type {
 } from "./views/registry";
 export { SpaceTile } from "./parts/SpaceTile";
 export { spaceMark } from "./parts/spaceMark";
+export { ownName } from "./parts/spaceBadge";
 export {
   accessOfSpace,
   chipLabel,

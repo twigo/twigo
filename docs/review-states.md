@@ -16,6 +16,7 @@ The recipes of [The side bar](#the-side-bar), [A server that does not answer yet
 On 2026-12-23, after the title bar went, the words that had stood in it were compared again where they stand now, on kind 1.37.0 in a cluster with other contexts than the base's, with the page in Chromium 160.0.8195.19 headless: a list of one namespace, the namespaces of the cluster's card, a cluster that stops answering, the sign-ins by a device code and by a browser and the one that failed, an agent's ask and its two drafts, and the forward to a Service with no ready pod.
 The debug container's recipes in [Shells](#shells) were first run on 2026-12-24 on kind 1.37.0, with the page in Chromium headless, each step's words compared with the page's.
 [An extension](#an-extension) was first run on 2026-12-26 on kind 1.37.0 in a cluster with other objects than the base's, with the page in Google Chrome headless, each step's words compared with the page's.
+[The store of extensions](#the-store-of-extensions) was first run on 2026-12-27 on kind 1.37.0, in a cluster without the base's pods, with the page in Google Chrome headless, each step's words compared with the page's, and with it the steps of [An extension](#an-extension) on the Extensions page.
 [The last section](#states-no-recipe-reaches) lists the states no recipe reaches.
 
 ## The base
@@ -1069,9 +1070,53 @@ Stop the command and start it again as `TWIGO_DEVHOST_SEED=$TWIGO_BENCH_DIR/seed
 Open the cluster `$base`: over `Workloads` the side bar has the caption `Widgets` with `My widgets 4`.
 Its list has `cog`, `bolt`, `anvil` and `dial` in this order, `All 4`, `Failing 1`, `Pending 1` and `Healthy 1`, and before them `Health unknown for 1 row`, whose tooltip says `Widgets: "lost" is not failing, pending, healthy or finished`.
 A click on `cog` shows `It is failing`, `Gadgets 1`, and in its Diagnostics `Its gadgets do not start` with `no gadget answered`, then `The Widgets extension failed on this object` with `overview.sections[0].fields[0].value.code: No such key: address`; it has no `Settings`, which `anvil` has.
-`Extensions` in the commands (`⇧⌘P`) opens the page of the two: `broken` says `line 1:`, that it does not know the field `titel` and which it does, and `Widgets 0.1.0` its summary and a link `My widgets`.
+`Extensions` in the commands (`⇧⌘P`) opens the page of the two, under `Installed`: `broken` says `line 1:`, that it does not know the field `titel` and which it does, and `Widgets 0.1.0` the title `My widgets` and `Your own file`.
+A click on `Widgets` opens its page: its summary, the first six of its objects from the worst, what `cog`'s page says, and a link `My widgets`.
 Write `titel` for `title` on the first line of `<the run's directory>/data/extensions/widgets/extension.yaml`: the caption goes at once, the kind stands under `Custom Resources`, and the open list has no health; put it back, and they come again.
 Undo: `k delete crd widgets.review.example.com; rm -r $seed`.
+
+### The store of extensions
+
+The host reads the store's index from the address in `TWIGO_EXTENSIONS_INDEX`, so a store of two extensions can be served from this machine.
+It goes on from [An extension](#an-extension), with its widgets in the cluster and its seed not removed:
+
+```sh
+store=$TWIGO_BENCH_DIR/store site=$TWIGO_BENCH_DIR/site
+mkdir -p $store/widgets/examples $site
+cp $TWIGO_BENCH_DIR/seeds/extensions/data/extensions/widgets/extension.yaml $store/widgets/
+cp -R crates/twigo-extension/tests/extensions/cluster-api $store/
+cat > $store/widgets/examples/anvil.yaml <<'EOF'
+object:
+  apiVersion: review.example.com/v1
+  kind: Widget
+  metadata: { name: anvil, namespace: review-rbac }
+  spec: { gadgets: 3, address: "anvil:80" }
+  status: { phase: Running }
+cells: { Name: anvil, Phase: Running }
+EOF
+cargo run -p twigo-extension -- check --update $store/widgets
+cargo run -p twigo-extension -- index $store > $site/index.json
+python3 -m http.server 8099 --bind 127.0.0.1 --directory $site
+```
+
+Stop the browser mode's command and start it again as `TWIGO_EXTENSIONS_INDEX=http://127.0.0.1:8099/index.json pnpm --filter @twigo/desktop browser`.
+
+- **The link over a list.**
+  Open the cluster `$base` and type `:widgets` in Go to: the list says `Extension for Widgets` before `4 widgets`, and narrowing the window takes the link away first.
+  A click on it opens the Extensions page, and the list, opened again, says `4 widgets` alone.
+- **The page.**
+  Under `For` and the cluster's name stands `Widgets` with its summary, `Install` and `Details`, and beside them `My widgets 4`, `1 failing`, `1 pending` and four rows, `cog` with `It is failing` first; under `For other clusters` stands `Cluster API`.
+  `Details` of `Widgets` shows the same objects and what `cog`'s page says; the page of `Cluster API` shows its examples, marked `Example`.
+  A text in the search that nothing has says `No extension matches`.
+- **Install and Remove.**
+  `Install` on the card changes it to `Installed` and `Open My widgets` where it stands, the side bar gets the caption `Widgets`, and `<the run's directory>/data/extensions.json` holds the extension.
+  `Remove` on its page takes all of it back.
+- **An update.**
+  Install `Widgets`, copy `<the run's directory>/data/extensions.json` to `$TWIGO_BENCH_DIR/seeds/store/data/`, write `version: 0.2.0` into `$store/widgets/extension.yaml`, write the index again and start the command again with `TWIGO_DEVHOST_SEED=$TWIGO_BENCH_DIR/seeds/store` beside the index's variable: under `Installed`, `Widgets 0.1.0` says `0.2.0 is out` with `Update`, which makes it `Widgets 0.2.0`.
+- **A store that cannot be read.**
+  Stop the server and start the command again: the page says `Twigo could not read the store of extensions:` with the address and `Connection refused`, `extensions.unreachable`, and `Try again`, which offers the two once the server runs again; what is installed stays above it.
+
+Undo: stop the server; `rm -r $TWIGO_BENCH_DIR/store $TWIGO_BENCH_DIR/site $TWIGO_BENCH_DIR/seeds/store`, and the undo of [An extension](#an-extension).
 
 ## States no recipe reaches
 

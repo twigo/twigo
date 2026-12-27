@@ -131,12 +131,11 @@ impl Decode for Total {
 
     fn decode_list(&mut self, body: &[u8], _: Timestamp) -> Result<Page<Infallible>, DecodeError> {
         let list: List = serde_json::from_slice(body)?;
-        let remaining = list.metadata.remaining_item_count;
         let page = list.metadata.into_page(Vec::new());
-        if page.continue_token.is_some() && remaining.is_none() {
+        if page.continue_token.is_some() && page.remaining.is_none() {
             return Err(DecodeError::Missing("metadata.remainingItemCount"));
         }
-        let remaining = usize::try_from(remaining.unwrap_or(0)).unwrap_or(0);
+        let remaining = usize::try_from(page.remaining.unwrap_or(0)).unwrap_or(0);
         let count = list.items.len().saturating_add(remaining);
         self.count = u32::try_from(count).unwrap_or(u32::MAX);
         self.whole = list.items.len() > 1;

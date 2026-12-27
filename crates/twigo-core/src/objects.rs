@@ -17,9 +17,10 @@ use tokio::time::{Instant, sleep_until};
 use twigo_cache::flush::{Batches, Running};
 use twigo_cache::hub::{Delta, Hub, Join, Query, RowFormat, Subscription, Through};
 use twigo_cache::metrics::{Kind, Opening, Reader, Sample, Scope, Update};
-use twigo_cache::object::Object;
+use twigo_cache::object::{Object, ObjectDecoder};
+use twigo_cache::once::{self, Jobs};
 use twigo_cache::owners::{Changed, Owners};
-use twigo_cache::request::{Selectors, field_value};
+use twigo_cache::request::{Collection, Format, Selectors, field_value};
 use twigo_cache::store::RowKey;
 use twigo_cache::table::{Cell, Column, ColumnKind, Row};
 use twigo_describe::{
@@ -30,7 +31,8 @@ use twigo_ipc::{
     Block, ErrorCode, EventList, History, IpcError, MetricsState, ObjectBatch, ObjectEvent,
     ObjectParts, ObjectRef, Overview, PodsJoin, Related, RelatedObject, Usage, ViewState,
 };
-use twigo_kinds::EVENTS;
+use twigo_kinds::{EVENTS, Scope as ListScope};
+use twigo_kube::client::Clients;
 
 use crate::last_line::{self, Instance};
 use crate::usage::{figures, subject};
@@ -1319,6 +1321,76 @@ fn history(workload: &Value, source: &[Held]) -> Option<History> {
         }),
         (None, _) => None,
     }
+}
+
+/// Every object of the collection at `path` that `selectors` pick, read once with its whole
+/// JSON, each page decoded as a job of `jobs`.
+pub(crate) async fn read_whole(
+    clients: &Clients,
+    path: &str,
+    selectors: Selectors,
+    jobs: &impl Jobs,
+) -> Result<Vec<Object>, IpcError> {
+    let collection = Collection {
+        path,
+        format: Format::Object,
+        selectors: &selectors,
+    };
+    let mut decoder = ObjectDecoder::new();
+    let read = once::paged_in(clients, &collection, &mut decoder, usize::MAX, jobs).await?;
+    Ok(read.items)
+}
+
+/// What each of a describer's needs reads once, all at once.
+pub(crate) async fn read_needs(
+    clients: &Clients,
+    needs: Vec<Need>,
+    jobs: &impl Jobs,
+) -> Vec<(Need, Result<Vec<Object>, IpcError>)> {
+    let reads = needs.into_iter().map(|need| async move {
+        let scope = need
+            .namespace
+            .clone()
+            .map_or(ListScope::Cluster, ListScope::Namespace);
+        let path = need.resource.path(&scope);
+        let selectors = Selectors {
+            field: need.field_selector.clone(),
+            label: need.label_selector.clone(),
+        };
+        let read = read_whole(clients, &path, selectors, jobs).await;
+        (need, read)
+    });
+    join_all(reads).await
+}
+
+/// What the read of `need` found, as a describer takes it: its objects, each
+/// shown to `seen` first, in [`by_name`]'s order.
+pub(crate) fn fact(
+    need: Need,
+    read: Result<Vec<Object>, IpcError>,
+    seen: impl FnMut(&mut Value),
+) -> Fact {
+    let found = match read {
+        Ok(read) => {
+            let mut objects = values(read);
+            objects.iter_mut().for_each(seen);
+            Found::Listed {
+                objects: Arc::new(by_name(objects)),
+            }
+        }
+        Err(error) => Found::Unavailable {
+            message: error.message,
+        },
+    };
+    Fact { need, found }
+}
+
+/// Each of `objects` that is JSON, parsed.
+pub(crate) fn values(objects: Vec<Object>) -> Vec<Value> {
+    objects
+        .iter()
+        .filter_map(|object| serde_json::from_str(object.json.get()).ok())
+        .collect()
 }
 
 /// Objects in the order the describers' fixtures record them, by namespace

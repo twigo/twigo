@@ -1,6 +1,7 @@
 import type { ReactNode, Ref } from "react";
 import {
   cn,
+  LinkButton,
   StatusDot,
   TonedText,
   Tooltip,
@@ -8,7 +9,7 @@ import {
   TooltipTrigger,
   type Tone,
 } from "@twigo/ui";
-import { useHandOnFocus } from "@twigo/workbench";
+import { Held, useHandOnFocus } from "@twigo/workbench";
 import {
   isTrouble,
   type ListNote,
@@ -57,18 +58,24 @@ export function ListNotes({
           />
         </Told>
       ) : (
-        notes.map(({ text, tone, tooltip }, index) => (
-          <Told
-            key={index}
-            lines={says(tooltip)}
-            className="flex items-center gap-1.5"
-          >
-            {tone && <Dot tone={tone} moves={!copy} />}
-            <TonedText tone={tone ?? "idle"} className="tabular-nums">
-              {text}
-            </TonedText>
-          </Told>
-        ))
+        notes.map(({ text, tone, tooltip, open }, index) =>
+          open ? (
+            <Held key={index}>
+              <LinkButton onClick={open}>{text}</LinkButton>
+            </Held>
+          ) : (
+            <Told
+              key={index}
+              lines={says(tooltip)}
+              className="flex items-center gap-1.5"
+            >
+              {tone && <Dot tone={tone} moves={!copy} />}
+              <TonedText tone={tone ?? "idle"} className="tabular-nums">
+                {text}
+              </TonedText>
+            </Told>
+          ),
+        )
       )}
       {rows && (
         <Told

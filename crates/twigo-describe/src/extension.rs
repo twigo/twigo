@@ -32,10 +32,11 @@ pub fn speaking<'a>(object: &'a Value, set: &'a Extensions) -> impl Iterator<Ite
 pub(crate) fn needs<'a>(object: &'a Value, set: &'a Extensions) -> impl Iterator<Item = Need> + 'a {
     speaking(object, set)
         .flat_map(|kind| &kind.reads)
-        .map(|read| need(read, object))
+        .map(|read| read_need(read, object))
 }
 
-fn need(read: &Read, object: &Value) -> Need {
+/// What the page of `object` asks for by `read`, under which its fact is found.
+pub fn read_need(read: &Read, object: &Value) -> Need {
     Need {
         resource: read.resource.clone(),
         namespace: crate::text(&object["metadata"]["namespace"])
@@ -93,7 +94,7 @@ fn page(input: &Input<'_>, kind: &Kind, described: &mut Described) {
     let mut lists = HashMap::new();
     let mut unavailable = Vec::new();
     for read in &kind.reads {
-        let need = need(read, input.object);
+        let need = read_need(read, input.object);
         let Some(fact) = input.facts.iter().find(|fact| fact.need == need) else {
             return;
         };

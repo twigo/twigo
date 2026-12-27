@@ -60,7 +60,10 @@ pub use diagnostics::{DiagnosticsEntry, DiagnosticsLevel, LogVerbosity, SetLogLe
 pub use discovery::{ClusterVersion, Discovered, Resource};
 pub use environment::ShellEnvironment;
 pub use error::{ErrorCode, ErrorKind, IpcError, ServerCause, ServerStatus};
-pub use extension::{Extension, ExtensionFile, ExtensionKind, ExtensionPlace, Extensions};
+pub use extension::{
+    Extension, ExtensionAbout, ExtensionFile, ExtensionKind, ExtensionPlace, ExtensionPreview,
+    Extensions, OfferedExtension, PreviewCounts, PreviewExtension, PreviewOf, PreviewRow,
+};
 pub use forward::{
     BusyWhy, Forward, ForwardEvent, ForwardId, ForwardPort, ForwardPorts, ForwardStarted,
     ForwardState, ForwardTarget, ResumeForward, StartForward,

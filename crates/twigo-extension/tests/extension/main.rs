@@ -1,11 +1,13 @@
 mod checker;
 mod faults;
 mod health;
+mod index;
 mod pages;
 mod schema;
 mod set;
 
-use std::path::PathBuf;
+use std::fs;
+use std::path::{Path, PathBuf};
 
 use twigo_extension::testing;
 use twigo_extension::{Extension, Fault, Kind};
@@ -37,4 +39,24 @@ fn widget(fields: &str) -> Kind {
 
 fn folders() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/extensions")
+}
+
+fn copy_folder(from: &Path, to: &Path) {
+    fs::create_dir_all(to).unwrap();
+    for entry in fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let to = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_folder(&entry.path(), &to);
+        } else {
+            fs::copy(entry.path(), to).unwrap();
+        }
+    }
+}
+
+fn change(folder: &Path, file: &str, from: &str, to: &str) {
+    let path = folder.join(file);
+    let text = fs::read_to_string(&path).unwrap();
+    assert!(text.contains(from), "{file} has no {from}");
+    fs::write(path, text.replacen(from, to, 1)).unwrap();
 }

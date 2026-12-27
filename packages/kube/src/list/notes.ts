@@ -26,6 +26,8 @@ export interface ListNote {
   readonly tone?: Tone;
   /** What hover says beyond the text. */
   readonly tooltip?: string;
+  /** Where the note leads, which makes it a link. */
+  readonly open?: () => void;
 }
 
 /** What gives up its words with the room: nothing, all but trouble, and trouble too. */

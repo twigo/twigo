@@ -12,12 +12,11 @@ Those are facts to compute from objects the core has read already.
 
 ## Decision
 
-- **An extension is one file of declarations**, `extension.yaml`, in a folder of its own under `~/.config/twigo/extensions`, with an optional logo.
+- **An extension is one file of declarations**, `extension.yaml`, in a folder of its own, with an optional logo.
   What it has to compute is a [CEL](https://cel.dev) expression.
 - **It runs no code and does no I/O.**
   The core makes every read and every write, words every line and draws every part.
-- **The folder is the only state.**
-  An extension whose folder is there is in use; there is no switch and no list of what is on.
+- **An extension that is there is in use**, in the person's folder or installed from [the store](extension-store.md); there is no switch.
   Its name is its folder's name, so the file does not repeat it.
 - **What an extension cannot say is missing from the format**, and is added there for everyone, not opened to code.
 - **A kind is named by its group and resource**, and an extension may speak of one that Twigo or another extension describes.
@@ -57,6 +56,6 @@ Those are facts to compute from objects the core has read already.
 ## Where it is implemented
 
 - `crates/twigo-extension`: the format, its schema, its evaluation and the checker.
-- `crates/twigo-core/src/extensions.rs`: the folder, its watch and the set in use.
+- `crates/twigo-core/src/extensions.rs`: the person's folder, its watch and the set in use.
 - The health rule in `crates/twigo-cache/src/view/health.rs`, the page in `crates/twigo-describe/src/extension.rs`, and the side bar, titles and the Extensions page in `packages/kube/src/extensions`.
 - [Writing an extension](../extensions.md) is the author's reference, and [`.claude/rules/extensions.md`](../../.claude/rules/extensions.md) the rule.

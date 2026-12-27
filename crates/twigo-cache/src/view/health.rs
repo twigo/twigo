@@ -193,7 +193,7 @@ impl HealthFrom {
 
 /// The cells an extension's rule sees, by their columns' names: all the server prints but those
 /// that print an age.
-fn named(server: &[Column]) -> Arc<[(Box<str>, usize)]> {
+pub(super) fn named(server: &[Column]) -> Arc<[(Box<str>, usize)]> {
     server
         .iter()
         .enumerate()
@@ -221,12 +221,12 @@ impl Told {
         &mut self,
         rule: &HealthRule,
         cells: &[(Box<str>, usize)],
-        row: &Row,
+        row: &[Cell],
     ) -> Option<RowHealth> {
         if !self.spent {
             let values: Vec<Value> = cells
                 .iter()
-                .map(|&(_, at)| row.cells.get(at).map_or(Value::Null, json))
+                .map(|&(_, at)| row.get(at).map_or(Value::Null, json))
                 .collect();
             let named = cells.iter().map(|(name, _)| &**name).zip(&values);
             match rule.of(named) {
@@ -376,7 +376,7 @@ impl QueryView {
         let Some(HealthFrom::Told { rule, cells }) = &self.layout.health else {
             return (self.health_of(row), false);
         };
-        let health = answered.unwrap_or_else(|| self.told.ask(rule, cells, row));
+        let health = answered.unwrap_or_else(|| self.told.ask(rule, cells, &row.cells));
         self.told.unread += u32::from(health.is_none());
         (health, true)
     }

@@ -111,6 +111,13 @@
   /* What a product's logo stands on: paper in both themes, since a logo is
      drawn for it. */
   --logo-plate: oklch(1 0 0);
+  /* The light behind an extension's words is a blurred copy of its logo,
+     which comes from outside: each strength holds the text over it at 4.5:1
+     for a logo of any colour (roles.test.ts). */
+  --glow-card: 0.3;
+  --glow-tile: 0.1;
+  --glow-tile-hover: 0.12;
+  --glow-page: 0.15;
 
   --sidebar: oklch(0.975 0.008 250);
   --sidebar-border: oklch(0.915 0.003 250);
@@ -192,6 +199,8 @@
   --shell: oklch(0.218 0.008 250);
   --editor: oklch(0.185 0.008 250);
   --logo-plate: oklch(0.95 0.004 250);
+  --glow-tile-hover: 0.16;
+  --glow-page: 0.2;
   --background: oklch(0.218 0.008 250);
   --card: oklch(0.25 0.008 250);
   --popover: oklch(0.27 0.008 250);

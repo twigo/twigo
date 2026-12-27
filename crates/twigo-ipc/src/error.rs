@@ -292,6 +292,16 @@ error_codes! {
     FileDialogFailed = "file.dialog-failed", Internal;
     FileNotLocal = "file.not-local", InvalidInput;
 
+    // The store of extensions and what it installed (ARCHITECTURE 5.3).
+    /// Its index did not come, or is none that this Twigo can read.
+    ExtensionsUnreachable = "extensions.unreachable", Unavailable;
+    /// The store offers no extension of that name, or none was installed.
+    ExtensionsNotFound = "extensions.not-found", NotFound;
+    /// An extension could not be installed or removed.
+    ExtensionsUnsaved = "extensions.unsaved", Internal;
+    /// The file of those installed could not be read, so none of them is.
+    ExtensionsSetAside = "extensions.set-aside", Internal;
+
     // The files a person writes beside Twigo's own, and their saves: Rust
     // finds what is wrong in `settings.json` and the shape of `keybindings.json`,
     // the webview what is wrong in a rule it got.

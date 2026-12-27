@@ -114,6 +114,7 @@ export function startup(listed: Listed): Replies {
     settings_watch: settings(),
     keybindings_watch: keybindingsFile(),
     extensions_watch: extensions(),
+    extensions_refresh: null,
     approvals_watch: null,
     agents_watch: null,
     mcp_clients: [],

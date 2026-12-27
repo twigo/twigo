@@ -42,8 +42,8 @@ impl std::fmt::Debug for Proxy {
 }
 
 #[derive(Debug, thiserror::Error)]
-#[error("proxy-url {0:?} is not an http, https or socks5 URL")]
-pub struct ProxyError(String);
+#[error("proxy-url is not an http, https or socks5 URL")]
+pub struct ProxyError;
 
 /// The proxy variables of the login shell's environment.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -68,6 +68,38 @@ impl ProxyEnv {
             no: any(["NO_PROXY", "no_proxy"]).unwrap_or_default(),
         }
     }
+
+    /// The proxy for `server`, none for a value that Go cannot read either.
+    pub(super) fn proxy(&self, server: &Uri) -> Option<Proxy> {
+        let value = match server.scheme_str() {
+            Some("https") => self.https.as_ref()?,
+            Some("http") => self.http.as_ref()?,
+            _ => return None,
+        };
+        // Go's transport dials a proxy of any scheme but socks5 as an HTTP one,
+        // and ignores a value it cannot parse.
+        let value = match split_scheme(value) {
+            Some((scheme, rest))
+                if matches!(scheme.as_str(), "http" | "https" | "socks5" | "socks5h") =>
+            {
+                format!("{scheme}://{rest}")
+            }
+            Some((_, rest)) => format!("http://{rest}"),
+            None => value.clone(),
+        };
+        let proxy = parse(&value, server)?;
+        let host = server.host().unwrap_or_default();
+        let port = server
+            .port_u16()
+            .unwrap_or(if server.scheme_str() == Some("https") {
+                443
+            } else {
+                80
+            });
+        NoProxy::parse(&self.no)
+            .proxies(host, port)
+            .then_some(Proxy(proxy))
+    }
 }
 
 /// The proxy for the API server at `server`, from the cluster's `proxy-url`
@@ -84,44 +116,12 @@ pub fn proxy_for(
             Some((scheme, rest)) if matches!(scheme.as_str(), "http" | "https" | "socks5") => {
                 parse(&format!("{scheme}://{rest}"), server)
                     .map(|proxy| Some(Proxy(proxy)))
-                    .ok_or_else(|| ProxyError(url.to_owned()))
+                    .ok_or(ProxyError)
             }
-            _ => Err(ProxyError(url.to_owned())),
+            _ => Err(ProxyError),
         };
     }
-    let value = match server.scheme_str() {
-        Some("https") => &env.https,
-        Some("http") => &env.http,
-        _ => return Ok(None),
-    };
-    let Some(value) = value else {
-        return Ok(None);
-    };
-    // Go's transport dials a proxy of any scheme but socks5 as an HTTP one,
-    // and ignores a value it cannot parse.
-    let value = match split_scheme(value) {
-        Some((scheme, rest))
-            if matches!(scheme.as_str(), "http" | "https" | "socks5" | "socks5h") =>
-        {
-            format!("{scheme}://{rest}")
-        }
-        Some((_, rest)) => format!("http://{rest}"),
-        None => value.clone(),
-    };
-    let Some(proxy) = parse(&value, server) else {
-        return Ok(None);
-    };
-    let host = server.host().unwrap_or_default();
-    let port = server
-        .port_u16()
-        .unwrap_or(if server.scheme_str() == Some("https") {
-            443
-        } else {
-            80
-        });
-    Ok(NoProxy::parse(&env.no)
-        .proxies(host, port)
-        .then_some(Proxy(proxy)))
+    Ok(env.proxy(server))
 }
 
 /// The scheme, lowercased as Go's url.Parse lowercases it, and the rest.

@@ -755,7 +755,7 @@ export type Environment = "production" | "staging" | "development" | "local";
  * report or an issue may still name it. The test `error_codes` pins
  * every name and kind.
  */
-export type ErrorCode = "connect.refused" | "connect.unresolved" | "connect.timeout" | "connect.certificate" | "connect.tls" | "connect.proxy" | "connect.lost" | "connect.other" | "server.unauthorized" | "server.forbidden" | "server.not-found" | "server.conflict" | "server.invalid" | "server.timeout" | "server.unavailable" | "server.other" | "credentials.untrusted" | "credentials.plugin-missing" | "credentials.plugin-failed" | "credentials.plugin-timeout" | "credentials.plugin-cancelled" | "credentials.oidc-config" | "credentials.oidc-refresh" | "credentials.unusable" | "credentials.sign-in-needed" | "credentials.plugin-denied" | "credentials.not-kept" | "credentials.replaced" | "kuberc.unreadable" | "kubeconfig.unreadable" | "kubeconfig.unparsable" | "kubeconfig.unmergeable" | "kubeconfig.unwatched" | "context.not-listed" | "context.empty" | "context.missing-cluster" | "context.missing-user" | "context.invalid" | "context.no-plugin" | "policy.blocked" | "policy.file-unreadable" | "policy.file-sets-mode" | "policy.not-locked" | "policy.changed" | "protection.unreadable" | "protection.unsaved" | "protection.readable" | "protection.restored" | "protection.unmoved" | "grants.unreadable" | "grants.unsaved" | "grants.no-client" | "mcp.binary-unknown" | "mcp.binary-moves" | "answer.undecodable" | "discovery.not-aggregated" | "openapi.no-kind" | "openapi.not-listed" | "openapi.unreadable" | "environment.unresolved" | "forward.not-found" | "forward.invalid-port" | "forward.no-port" | "forward.unsupported-target" | "forward.port-in-use" | "forward.port-not-permitted" | "forward.listen-failed" | "forward.no-ready-pod" | "forward.port-refused" | "forward.waiting-for-slot" | "forward.cluster-unanswered" | "target.gone" | "state.set-aside" | "state.unsaved" | "state.reserved" | "state.not-json" | "space.not-found" | "trust.set-aside" | "trust.unsaved" | "audit.off" | "audit.unwritten" | "tokens.unsaved" | "file.unwritten" | "file.unrevealed" | "file.dialog-failed" | "file.not-local" | "settings.unreadable" | "settings.invalid" | "keybindings.unreadable" | "keybindings.invalid" | "keybindings.unknown-command" | "keybindings.key-invalid" | "keybindings.key-unmapped" | "keybindings.when-invalid" | "keybindings.unknown-context-key" | "user-file.changed" | "user-file.unsaved" | "internal.panic" | "internal.ipc" | "internal.request" | "action.object-changed" | "action.cluster-changed" | "action.mode-changed" | "action.kept-changing" | "action.no-change" | "action.unsupported-kind" | "action.paused" | "action.no-target" | "action.mixed-targets" | "action.unquotable" | "action.drain-refused" | "action.revision-gone" | "apply.invalid-edit" | "apply.masked-value" | "apply.wrong-target" | "apply.kind-not-served" | "apply.no-object" | "apply.no-namespace" | "apply.invalid-name" | "apply.integer-too-large" | "apply.other-version" | "undo.nothing" | "undo.ended" | "trigger.job-exists" | "bus.not-waiting" | "bus.preview-replaced" | "window.gone" | "command.repeated" | "subscription.not-found" | "app.quitting" | "approval.gone" | "approval.unmarked" | "approval.marked" | "approval.once-only" | "confirm.name-mismatch" | "confirm.countdown" | "offer.gone" | "offer.answering" | "offer.changed" | "offer.locked" | "offer.unmoved" | "session.started" | "session.busy" | "session.no-place" | "shell.no-container" | "shell.pod-not-running" | "debug.unsupported-pod" | "debug.container-ended" | "stream.get-refused" | "stream.create-refused" | "terminal.start-failed" | "terminal.wait-failed" | "terminal.kubeconfig-path" | "logs.unsupported-target" | "logs.invalid-time" | "logs.no-previous" | "logs.stream-failed" | "filter.invalid-regex" | "filter.invalid-selector" | "object.not-listed" | "object.values-withheld" | "secret.not-a-secret" | "secret.no-key" | "helm.not-a-release" | "helm.truncated" | "helm.too-large" | "helm.revision-gone" | "helm.no-value" | "proxy.unbound" | "link.refused" | "link.open-failed" | "keyboard.unavailable" | "keyboard.not-found" | "mcp.not-connected" | "mcp.invalid-argument" | "mcp.too-large" | "mcp.rate-limited" | "mcp.not-running" | "kind.unknown" | "kind.ambiguous" | "draft.gone" | "draft.secret" | "draft.masked" | "draft.test-failed" | "draft.invalid-patch" | "draft.forbidden" | "draft.wrong-target" | "draft.exists";
+export type ErrorCode = "connect.refused" | "connect.unresolved" | "connect.timeout" | "connect.certificate" | "connect.tls" | "connect.proxy" | "connect.lost" | "connect.other" | "server.unauthorized" | "server.forbidden" | "server.not-found" | "server.conflict" | "server.invalid" | "server.timeout" | "server.unavailable" | "server.other" | "credentials.untrusted" | "credentials.plugin-missing" | "credentials.plugin-failed" | "credentials.plugin-timeout" | "credentials.plugin-cancelled" | "credentials.oidc-config" | "credentials.oidc-refresh" | "credentials.unusable" | "credentials.sign-in-needed" | "credentials.plugin-denied" | "credentials.not-kept" | "credentials.replaced" | "kuberc.unreadable" | "kubeconfig.unreadable" | "kubeconfig.unparsable" | "kubeconfig.unmergeable" | "kubeconfig.unwatched" | "context.not-listed" | "context.empty" | "context.missing-cluster" | "context.missing-user" | "context.invalid" | "context.no-plugin" | "policy.blocked" | "policy.file-unreadable" | "policy.file-sets-mode" | "policy.not-locked" | "policy.changed" | "protection.unreadable" | "protection.unsaved" | "protection.readable" | "protection.restored" | "protection.unmoved" | "grants.unreadable" | "grants.unsaved" | "grants.no-client" | "mcp.binary-unknown" | "mcp.binary-moves" | "answer.undecodable" | "discovery.not-aggregated" | "openapi.no-kind" | "openapi.not-listed" | "openapi.unreadable" | "environment.unresolved" | "forward.not-found" | "forward.invalid-port" | "forward.no-port" | "forward.unsupported-target" | "forward.port-in-use" | "forward.port-not-permitted" | "forward.listen-failed" | "forward.no-ready-pod" | "forward.port-refused" | "forward.waiting-for-slot" | "forward.cluster-unanswered" | "target.gone" | "state.set-aside" | "state.unsaved" | "state.reserved" | "state.not-json" | "space.not-found" | "trust.set-aside" | "trust.unsaved" | "audit.off" | "audit.unwritten" | "tokens.unsaved" | "file.unwritten" | "file.unrevealed" | "file.dialog-failed" | "file.not-local" | "extensions.unreachable" | "extensions.not-found" | "extensions.unsaved" | "extensions.set-aside" | "settings.unreadable" | "settings.invalid" | "keybindings.unreadable" | "keybindings.invalid" | "keybindings.unknown-command" | "keybindings.key-invalid" | "keybindings.key-unmapped" | "keybindings.when-invalid" | "keybindings.unknown-context-key" | "user-file.changed" | "user-file.unsaved" | "internal.panic" | "internal.ipc" | "internal.request" | "action.object-changed" | "action.cluster-changed" | "action.mode-changed" | "action.kept-changing" | "action.no-change" | "action.unsupported-kind" | "action.paused" | "action.no-target" | "action.mixed-targets" | "action.unquotable" | "action.drain-refused" | "action.revision-gone" | "apply.invalid-edit" | "apply.masked-value" | "apply.wrong-target" | "apply.kind-not-served" | "apply.no-object" | "apply.no-namespace" | "apply.invalid-name" | "apply.integer-too-large" | "apply.other-version" | "undo.nothing" | "undo.ended" | "trigger.job-exists" | "bus.not-waiting" | "bus.preview-replaced" | "window.gone" | "command.repeated" | "subscription.not-found" | "app.quitting" | "approval.gone" | "approval.unmarked" | "approval.marked" | "approval.once-only" | "confirm.name-mismatch" | "confirm.countdown" | "offer.gone" | "offer.answering" | "offer.changed" | "offer.locked" | "offer.unmoved" | "session.started" | "session.busy" | "session.no-place" | "shell.no-container" | "shell.pod-not-running" | "debug.unsupported-pod" | "debug.container-ended" | "stream.get-refused" | "stream.create-refused" | "terminal.start-failed" | "terminal.wait-failed" | "terminal.kubeconfig-path" | "logs.unsupported-target" | "logs.invalid-time" | "logs.no-previous" | "logs.stream-failed" | "filter.invalid-regex" | "filter.invalid-selector" | "object.not-listed" | "object.values-withheld" | "secret.not-a-secret" | "secret.no-key" | "helm.not-a-release" | "helm.truncated" | "helm.too-large" | "helm.revision-gone" | "helm.no-value" | "proxy.unbound" | "link.refused" | "link.open-failed" | "keyboard.unavailable" | "keyboard.not-found" | "mcp.not-connected" | "mcp.invalid-argument" | "mcp.too-large" | "mcp.rate-limited" | "mcp.not-running" | "kind.unknown" | "kind.ambiguous" | "draft.gone" | "draft.secret" | "draft.masked" | "draft.test-failed" | "draft.invalid-patch" | "draft.forbidden" | "draft.wrong-target" | "draft.exists";
 
 export type ErrorKind = "invalidInput" | "notFound" | "conflict" | "forbidden" | "unauthorized" | "permissions" | "timeout" | "unavailable" | "internal";
 
@@ -820,20 +820,26 @@ export type Execute = { plan: PlanId,
  */
 typed: string | null, };
 
-export type Extension = { 
-/**
- * Its folder's name.
- */
-name: string, 
+export type Extension = { name: string, 
 /**
  * Its logo, the text of an SVG that is only ever drawn as an image.
  */
-icon: string | null, file: ExtensionFile, };
+icon: string | null, 
+/**
+ * A folder of the person's, which only they change, and not one the
+ * store installed.
+ */
+own: boolean, file: ExtensionFile, };
+
+/**
+ * What an extension's file says of itself.
+ */
+export type ExtensionAbout = { title: string, version: string, summary: string, homepage: string | null, kinds: Array<ExtensionKind>, };
 
 /**
  * What an extension's file came to.
  */
-export type ExtensionFile = { "state": "used", title: string, version: string, summary: string, homepage: string | null, kinds: Array<ExtensionKind>, } | { "state": "refused", 
+export type ExtensionFile = { "state": "used" } & ExtensionAbout | { "state": "refused", 
 /**
  * Where the fault is: a line, or a place such as
  * `kinds[0].overview.vitals[1].value`; none where it is no one place.
@@ -855,14 +861,41 @@ export type ExtensionPlace = {
 group: string, title: string, };
 
 /**
- * The extensions of the person's folder (ARCHITECTURE 5.3), by name.
+ * What an extension would show of its main kind.
+ */
+export type ExtensionPreview = { 
+/**
+ * Of the cluster's objects, and not of the examples that come with it,
+ * which stand in where the cluster has none or lets none be read.
+ */
+yours: boolean, 
+/**
+ * How many objects there are.
+ */
+total: number, 
+/**
+ * None where not every object was read, and of examples.
+ */
+counts: PreviewCounts | null, 
+/**
+ * The first few, the worst first.
+ */
+rows: Array<PreviewRow>, };
+
+/**
+ * The extensions installed and those the store offers (ARCHITECTURE 5.3),
+ * each by name.
  */
 export type Extensions = { 
 /**
  * The folder as a person names it, from `~` where it is under the home
  * directory. It need not exist.
  */
-folder: string, installed: Array<Extension>, };
+folder: string, installed: Array<Extension>, 
+/**
+ * None until the store's index was read.
+ */
+offered: Array<OfferedExtension> | null, };
 
 /**
  * One thing the issue states about this run.
@@ -2056,6 +2089,15 @@ version: string, kind: string,
 namespace: string | null, name: string, };
 
 /**
+ * An extension of the store that this Twigo can use, in its one version.
+ */
+export type OfferedExtension = { name: string, 
+/**
+ * As [`Extension::icon`].
+ */
+icon: string | null, about: ExtensionAbout, };
+
+/**
  * The new issue's form, filled with the ticked facts; with no facts it is
  * the bare template.
  */
@@ -2267,6 +2309,17 @@ export type PodCounts = { failing: number, pending: number, healthy: number, fin
  */
 export type PodsJoin = { "state": "read" } | { "state": "pastShare" } | { "state": "refused", error: IpcError, } | { "state": "refusedIn", namespaces: Array<string>, error: IpcError, };
 
+export type PreviewCounts = { failing: number, pending: number, };
+
+/**
+ * Asks what an extension, offered or installed, would show.
+ */
+export type PreviewExtension = { name: string, 
+/**
+ * Where the objects are, none where no cluster at hand serves the kind.
+ */
+of: PreviewOf | null, };
+
 /**
  * What a preview prepared, an edit's or a rollback's, kept in Rust for the
  * page that asked until a plan takes it (`PlanRequest::Apply`,
@@ -2274,6 +2327,22 @@ export type PodsJoin = { "state": "read" } | { "state": "pastShare" } | { "state
  * object replaces it.
  */
 export type PreviewId = number;
+
+/**
+ * The extension's main kind, the first that it gives a place, as a space
+ * serves it.
+ */
+export type PreviewOf = { space: string, 
+/**
+ * The space's namespaces, none for all.
+ */
+namespaces: Array<string>, gvr: Gvr, namespaced: boolean, };
+
+export type PreviewRow = { name: string, health: RowHealth | null, 
+/**
+ * The object's page with the extension in use.
+ */
+overview: Overview, };
 
 /**
  * A cell the server printed for an object, as text.
@@ -3366,6 +3435,10 @@ export type Commands = {
   keybindings_watch: { request: null; response: KeybindingsFile; message: KeybindingsFile };
   extensions_watch: { request: null; response: Extensions; message: Extensions };
   extensions_reveal: { request: string | null; response: null; message: null };
+  extensions_refresh: { request: null; response: null; message: null };
+  extension_install: { request: string; response: null; message: null };
+  extension_remove: { request: string; response: null; message: null };
+  extension_preview: { request: PreviewExtension; response: ExtensionPreview | null; message: null };
   shell_environment_watch: { request: null; response: ShellEnvironment; message: ShellEnvironment };
   shell_environment_retry: { request: null; response: null; message: null };
   context_auth_watch: { request: string; response: ContextAuth; message: ContextAuth };

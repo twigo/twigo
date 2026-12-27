@@ -68,9 +68,13 @@ export function keybindingsFile(
   return { version: null, rules: [], problems: [], leftOut: 0, ...rest };
 }
 
-/** What `extensions_watch` answers and sends: none installed, or those given. */
+/** What `extensions_watch` answers and sends: none installed, or those given, and no store read. */
 export function extensions(...installed: readonly Extension[]): Extensions {
-  return { folder: "~/.config/twigo/extensions", installed: [...installed] };
+  return {
+    folder: "~/.config/twigo/extensions",
+    installed: [...installed],
+    offered: null,
+  };
 }
 
 /** What `user_file_watch` answers and sends: a user file's text and its version, none of either while the file does not exist. */

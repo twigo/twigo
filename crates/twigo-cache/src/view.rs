@@ -27,12 +27,15 @@ use std::sync::Arc;
 
 use indexset::BTreeSet;
 
+use twigo_extension::HealthRule;
+use twigo_ipc::RowHealth;
+
 use crate::hub::Delta;
 use crate::metrics::Sample;
 use crate::owners::Owners;
 use crate::reasons::{Ailing, Reasons};
 use crate::store::RowKey;
-use crate::table::Row;
+use crate::table::{Cell, Column, Row};
 
 use batch::Sent;
 use groups::Groups;
@@ -45,6 +48,20 @@ use sequence::Segment;
 pub use filter::{DfaFilter, TextFilter};
 pub use labels::Selector;
 pub use layout::{Shape, Spec};
+
+/// What `rule` makes of each of `rows`, the cells of a table of `columns`, as a list of them says
+/// their health.
+pub fn told_health<'a>(
+    rule: &HealthRule,
+    columns: &[Column],
+    rows: impl IntoIterator<Item = &'a [Cell]>,
+) -> Vec<Option<RowHealth>> {
+    let cells = health::named(columns);
+    let mut told = Told::default();
+    rows.into_iter()
+        .map(|row| told.ask(rule, &cells, row))
+        .collect()
+}
 
 #[cfg(test)]
 thread_local! {

@@ -4,6 +4,8 @@ paths:
   - "crates/twigo-core/src/state.rs"
   - "crates/twigo-core/src/state/**"
   - "crates/twigo-core/src/trust.rs"
+  - "crates/twigo-core/src/extensions/store.rs"
+  - "crates/twigo-extension/src/index.rs"
   - "crates/twigo-core/src/forward/saved.rs"
   - "crates/twigo-policy/src/grants.rs"
   - "crates/twigo-policy/src/private.rs"
@@ -18,7 +20,7 @@ paths:
 
 # Files Twigo keeps for a person
 
-- Every file Twigo keeps for a person (`state.json`, `trust.json`, `protection.json`, `grants.json`) has a `version` and a fixture in `crates/*/tests/kept/` that its test reads to named values and writes back byte for byte ([decision](../../docs/decisions/kept-files.md)).
+- Every file Twigo keeps for a person (`state.json`, `trust.json`, `protection.json`, `grants.json`, `extensions.json`) has a `version` and a fixture in `crates/*/tests/kept/` that its test reads to named values and writes back byte for byte ([decision](../../docs/decisions/kept-files.md)).
   The fixtures are hand-written to the writer's bytes, not recorded responses: prettier leaves them alone.
 - Before the first release a change of a kept file's format, a wire type it holds included (`Mode`, `Environment`, `ForwardTarget`, `ForwardId`, `Gvr`, `Namespaces`), changes its fixture with it.
 - From the first release on a change keeps reading each released version through a migration and that version's own fixture, and only then does a struct for disk split from the wire's.
@@ -29,6 +31,8 @@ paths:
   - `trust.json`, whose loss only tightens, trusts nothing and may start anew: it moves aside, the next trust writes a new file, and where the move failed that write replaces it, which costs only a plugin asking again.
   - `grants.json`, whose loss only tightens but whose rewrite would drop what a newer build granted, holds no grant and is never written while it cannot be read, so every new MCP client and grant is refused until Twigo starts again with a file it can read.
 - `state.json` fails open: it moves aside and the app starts without it, and where the move failed the next save replaces it.
+- `extensions.json`, what the person installed from the store, whose loss costs only installing again, moves aside with none of it in use, and where the move failed the next install replaces it.
+  An install or a removal holds only once the file holds it, and one that fails to save is refused without a read-back.
 - In `protection.json` a choice holds only once the file holds it: write, then hold; after a write that fails, read the file back and refuse what it does not hold.
   In `grants.json` a client made and a grant given hold the same way, while a grant withdrawn and a client forgotten hold at once, whatever the save does, since holding them until the file does would let an agent read what the person took back.
   A trust that fails to save is refused without a read-back, which costs only a plugin asking again.
