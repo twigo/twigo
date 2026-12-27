@@ -1,8 +1,10 @@
-//! The extensions of the person's folder (ARCHITECTURE 5.3): each folder in
-//! `extensions` in the configuration directory, which the core reads as it
-//! starts and follows after, and the set of those in use, which lists, open
-//! objects and agents are given.
+//! The extensions (ARCHITECTURE 5.3): each folder in `extensions` in the
+//! configuration directory, which the core reads as it starts and follows
+//! after, and those the person installed from the store. The set of those in
+//! use, which lists, open objects and agents are given, is both, a folder of
+//! theirs in the place of an installed one of its name.
 
+mod store;
 #[cfg(test)]
 mod tests;
 
@@ -10,15 +12,20 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use tokio::sync::watch;
 use twigo_extension::{Extension, Extensions, Fault};
-use twigo_ipc::{ErrorCode, ExtensionFile, ExtensionKind, ExtensionPlace, IpcError};
+use twigo_ipc::{
+    ErrorCode, ExtensionAbout, ExtensionFile, ExtensionKind, ExtensionPlace, IpcError,
+    OfferedExtension,
+};
+use twigo_kube::client::ProxyEnv;
 use twigo_kube::files::{Follow, Read, Settling, Watch};
 use twigo_kube::kubeconfig;
 use twigo_panic::Reporter;
 
+use self::store::{Installed, Offer};
 use crate::Core;
 use crate::follow::follow_value;
 use crate::settings::{load, replace};
@@ -28,16 +35,28 @@ const FILE: &str = "extension.yaml";
 const ICON: &str = "icon.svg";
 const WATCH: &str = "extensions watch";
 
-/// What the core holds of the extensions' folder, as last read.
+/// What the core holds of the extensions.
 pub(crate) struct UserExtensions {
     dir: PathBuf,
+    /// `extensions.json`, which only Twigo writes, so nothing watches it.
+    kept: PathBuf,
     set: watch::Sender<Arc<Extensions>>,
     wire: watch::Sender<twigo_ipc::Extensions>,
-    /// By the folder's name.
-    folders: Mutex<BTreeMap<String, Folder>>,
+    held: Mutex<Held>,
+    index: store::Reader,
     /// What the watch could not see, as last logged.
     unseen: Mutex<Vec<(PathBuf, String)>>,
     watch: Mutex<Option<Watch>>,
+}
+
+#[derive(Default)]
+struct Held {
+    /// By the folder's name, as last read.
+    folders: BTreeMap<String, Folder>,
+    /// By name, as `extensions.json` holds them.
+    installed: BTreeMap<String, Installed>,
+    /// What the store offers, none until its index was read.
+    offered: Option<BTreeMap<String, Offer>>,
 }
 
 /// What an `extension.yaml` gives.
@@ -57,8 +76,9 @@ struct Folder {
 }
 
 impl UserExtensions {
-    /// Reads the folders in `dir`, which need not exist.
-    pub(crate) fn open(dir: PathBuf) -> Arc<Self> {
+    /// Reads the folders in `dir`, which need not exist, and the installed
+    /// extensions that `kept` holds.
+    pub(crate) fn open(dir: PathBuf, kept: PathBuf) -> Arc<Self> {
         // What the start finds is taken at once, whole or not.
         let folders = found(&dir)
             .unwrap_or_default()
@@ -74,11 +94,18 @@ impl UserExtensions {
                 (name, folder)
             })
             .collect();
+        let held = Held {
+            folders,
+            installed: store::installed(&kept),
+            offered: None,
+        };
         let extensions = Arc::new(Self {
             dir,
+            kept,
             set: watch::Sender::default(),
             wire: watch::Sender::default(),
-            folders: Mutex::new(folders),
+            held: Mutex::new(held),
+            index: store::Reader::default(),
             unseen: Mutex::default(),
             watch: Mutex::default(),
         });
@@ -127,17 +154,17 @@ impl UserExtensions {
     /// that is not whole and a folder that is gone, as `settings.json` is
     /// waited out.
     fn read(&self) -> Read {
-        let mut folders = self.folders.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut held = self.held();
         let found = match found(&self.dir) {
             Ok(found) => found,
             Err(error) => {
                 tracing::warn!(path = %self.dir.display(), %error, "could not read the extensions folder");
-                self.publish(&folders);
+                self.publish(&held);
                 return Read::Taken;
             }
         };
         let mut all = Read::Taken;
-        folders.retain(|name, folder| {
+        held.folders.retain(|name, folder| {
             if found.contains_key(name) {
                 return true;
             }
@@ -150,21 +177,34 @@ impl UserExtensions {
             false
         });
         for (name, path) in found {
-            let folder = folders.entry(name.clone()).or_insert_with(|| Folder {
+            let folder = held.folders.entry(name.clone()).or_insert_with(|| Folder {
                 path,
                 ..Folder::default()
             });
             all = all.and(folder.read(&name));
         }
-        self.publish(&folders);
+        self.publish(&held);
         all
     }
 
-    fn publish(&self, folders: &BTreeMap<String, Folder>) {
+    fn held(&self) -> MutexGuard<'_, Held> {
+        self.held.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn publish(&self, held: &Held) {
+        let installed = held.installed.iter().filter(|(name, _)| {
+            let folder = held.folders.get(*name);
+            folder.is_none_or(|folder| folder.taken.is_none())
+        });
+        let theirs = held
+            .folders
+            .values()
+            .filter_map(|folder| folder.taken.as_ref());
+        let given = installed.clone().map(|(_, installed)| &installed.given);
         let set = Extensions::new(
-            folders
-                .values()
-                .filter_map(|folder| folder.taken.as_ref()?.as_ref().ok().cloned()),
+            theirs
+                .chain(given)
+                .filter_map(|given| given.as_ref().ok().cloned()),
         );
         self.set.send_if_modified(|held| {
             let changed = **held != set;
@@ -173,14 +213,90 @@ impl UserExtensions {
             }
             changed
         });
+        let installed = installed.map(|(name, installed)| {
+            let extension = twigo_ipc::Extension {
+                name: name.clone(),
+                icon: installed.entry.icon.clone(),
+                own: false,
+                file: file(&installed.given),
+            };
+            (name, extension)
+        });
+        let theirs = held
+            .folders
+            .iter()
+            .filter_map(|(name, folder)| Some((name, folder.wire(name)?)));
+        let by_name: BTreeMap<_, _> = installed.chain(theirs).collect();
+        let offered = held.offered.as_ref().map(|offered| {
+            let offers = offered.iter().map(|(name, offer)| OfferedExtension {
+                name: name.clone(),
+                icon: offer.entry.icon.clone(),
+                about: about(&offer.extension),
+            });
+            offers.collect()
+        });
         let wire = twigo_ipc::Extensions {
             folder: kubeconfig::named(std::env::home_dir().as_deref(), &self.dir),
-            installed: folders
-                .iter()
-                .filter_map(|(name, folder)| folder.wire(name))
-                .collect(),
+            installed: by_name.into_values().collect(),
+            offered,
         };
         self.wire.send_if_modified(|held| replace(held, wire));
+    }
+
+    /// Reads the store's index, unless it was read within the hour, and offers
+    /// what it holds.
+    async fn refresh(&self, env: &ProxyEnv) -> Result<(), IpcError> {
+        let offer = |offered| {
+            let mut held = self.held();
+            held.offered = Some(offered);
+            self.publish(&held);
+        };
+        self.index.read(env, offer).await
+    }
+
+    /// Installs the offered extension of `name`, in place of the installed one.
+    fn install(&self, name: &str) -> Result<(), IpcError> {
+        let mut held = self.held();
+        let offer = held
+            .offered
+            .as_ref()
+            .and_then(|offered| offered.get(name))
+            .ok_or_else(|| not_found(format!("the store offers no extension named {name}")))?;
+        // What did not change stays the same extension to all that hold it.
+        let given = match held.installed.get(name) {
+            Some(installed) if installed.entry.extension == offer.entry.extension => {
+                installed.given.clone()
+            }
+            _ => Ok(Arc::clone(&offer.extension)),
+        };
+        let entry = Arc::clone(&offer.entry);
+        let mut installed = held.installed.clone();
+        installed.insert(name.to_owned(), Installed { entry, given });
+        self.keep(&mut held, installed)
+    }
+
+    /// Removes the installed extension of `name`.
+    fn remove(&self, name: &str) -> Result<(), IpcError> {
+        let mut held = self.held();
+        let mut installed = held.installed.clone();
+        if installed.remove(name).is_none() {
+            return Err(not_found(format!(
+                "no extension named {name} is installed from the store"
+            )));
+        }
+        self.keep(&mut held, installed)
+    }
+
+    /// Holds `installed` once the file does.
+    fn keep(
+        &self,
+        held: &mut Held,
+        installed: BTreeMap<String, Installed>,
+    ) -> Result<(), IpcError> {
+        store::save(&self.kept, &installed)?;
+        held.installed = installed;
+        self.publish(held);
+        Ok(())
     }
 
     fn unseen(&self, unseen: &[(PathBuf, String)]) {
@@ -203,12 +319,13 @@ impl UserExtensions {
         let unrevealed = |why| IpcError::new(ErrorCode::FileUnrevealed, why);
         match name {
             Some(name) => self
+                .held()
                 .folders
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
                 .get(name)
                 .map(|folder| folder.path.clone())
-                .ok_or_else(|| unrevealed(format!("there is no extension named {name}"))),
+                .ok_or_else(|| {
+                    unrevealed(format!("there is no folder of an extension named {name}"))
+                }),
             None => fs::create_dir_all(&self.dir)
                 .map(|()| self.dir.clone())
                 .map_err(|error| unrevealed(format!("could not make the folder: {error}"))),
@@ -271,37 +388,46 @@ impl Folder {
     }
 
     fn wire(&self, name: &str) -> Option<twigo_ipc::Extension> {
-        let file = match self.taken.as_ref()? {
-            Ok(extension) => ExtensionFile::Used {
-                title: extension.title.clone(),
-                version: extension.version.to_string(),
-                summary: extension.summary.clone(),
-                homepage: extension.homepage.clone(),
-                kinds: extension
-                    .kinds
-                    .iter()
-                    .map(|kind| ExtensionKind {
-                        group: kind.group.clone(),
-                        kind: kind.kind.clone(),
-                        resource: kind.resource.clone(),
-                        place: kind.place.as_ref().map(|place| ExtensionPlace {
-                            group: place.group.clone(),
-                            title: place.title.clone(),
-                        }),
-                    })
-                    .collect(),
-            },
-            Err(fault) => ExtensionFile::Refused {
-                at: fault.at.clone(),
-                message: fault.message.clone(),
-            },
-        };
         Some(twigo_ipc::Extension {
             name: name.to_owned(),
             icon: self.icon.clone(),
-            file,
+            own: true,
+            file: file(self.taken.as_ref()?),
         })
     }
+}
+
+fn file(given: &Given) -> ExtensionFile {
+    match given {
+        Ok(extension) => ExtensionFile::Used(about(extension)),
+        Err(fault) => ExtensionFile::Refused {
+            at: fault.at.clone(),
+            message: fault.message.clone(),
+        },
+    }
+}
+
+fn about(extension: &Extension) -> ExtensionAbout {
+    let kinds = extension.kinds.iter().map(|kind| ExtensionKind {
+        group: kind.group.clone(),
+        kind: kind.kind.clone(),
+        resource: kind.resource.clone(),
+        place: kind.place.as_ref().map(|place| ExtensionPlace {
+            group: place.group.clone(),
+            title: place.title.clone(),
+        }),
+    });
+    ExtensionAbout {
+        title: extension.title.clone(),
+        version: extension.version.to_string(),
+        summary: extension.summary.clone(),
+        homepage: extension.homepage.clone(),
+        kinds: kinds.collect(),
+    }
+}
+
+fn not_found(why: String) -> IpcError {
+    IpcError::new(ErrorCode::ExtensionsNotFound, why)
 }
 
 fn refused(message: String) -> Fault {
@@ -361,5 +487,31 @@ impl Core {
     /// exist.
     pub fn extensions_to_reveal(&self, name: Option<&str>) -> Result<PathBuf, IpcError> {
         self.extensions.to_reveal(name)
+    }
+
+    /// Reads the store's index from `url` in place of its own address, for
+    /// development and tests; once, and before the first read.
+    pub fn set_extensions_index(&self, url: String) {
+        self.extensions.index.replace(url);
+    }
+
+    /// Reads the store's index, unless it was read within the hour, and offers
+    /// the extensions it holds.
+    pub async fn extensions_refresh(&self) -> Result<(), IpcError> {
+        let env = self.login_proxy().await;
+        self.extensions.refresh(&env).await
+    }
+
+    /// Installs the extension of `name` that the store offers, or takes the
+    /// offered one in place of the installed.
+    pub async fn extension_install(&self, name: String) -> Result<(), IpcError> {
+        let extensions = Arc::clone(&self.extensions);
+        twigo_panic::blocking(move || extensions.install(&name)).await
+    }
+
+    /// Removes the extension of `name` that the person installed.
+    pub async fn extension_remove(&self, name: String) -> Result<(), IpcError> {
+        let extensions = Arc::clone(&self.extensions);
+        twigo_panic::blocking(move || extensions.remove(&name)).await
     }
 }

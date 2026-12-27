@@ -118,10 +118,10 @@ kinds:
     let window = windows.open("main");
 
     let installed = core.follow_extensions(&window, |_| true).await.installed;
-    let ExtensionFile::Used { kinds, .. } = &installed[0].file else {
+    let ExtensionFile::Used(about) = &installed[0].file else {
         panic!("{installed:?}");
     };
-    assert_eq!(kinds[0].place.as_ref().unwrap().title, "Widgets");
+    assert_eq!(about.kinds[0].place.as_ref().unwrap().title, "Widgets");
     let gvr = Gvr {
         group: group.clone(),
         version: "v1".to_owned(),

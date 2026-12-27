@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "extensions": [
+    {
+      "name": "gadgets",
+      "extension": "title: Gadgets\nversion: 1.2.0\ntwigo: \">=0.1\"\nsummary: Gadgets.\nkinds:\n  - group: example.com\n    kind: Gadget\n    resource: gadgets\n    versions: [v1]\n    health: healthy\n",
+      "icon": null,
+      "examples": []
+    },
+    {
+      "name": "widgets",
+      "extension": "title: Widgets\nversion: 0.1.0\ntwigo: \">=0.1\"\nsummary: Widgets.\nkinds:\n  - group: example.com\n    kind: Widget\n    resource: widgets\n    versions: [v1]\n    health: healthy\n",
+      "icon": "<svg/>",
+      "examples": [
+        {
+          "object": {
+            "apiVersion": "example.com/v1",
+            "kind": "Widget",
+            "metadata": {
+              "name": "sprocket",
+              "namespace": "shop"
+            }
+          },
+          "cells": {
+            "Name": "sprocket",
+            "Ready": "1/3"
+          },
+          "lists": {
+            "gadgets": []
+          },
+          "now": "2026-01-02T03:04:05Z"
+        }
+      ]
+    }
+  ]
+}

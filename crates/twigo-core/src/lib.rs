@@ -262,7 +262,8 @@ impl Core {
         let state = State::open(data.join("state.json"), SECTIONS);
         state.report_to(reporter.clone());
         let user_files = UserFiles::open(config.to_owned());
-        let extensions = UserExtensions::open(config.join("extensions"));
+        let extensions =
+            UserExtensions::open(config.join("extensions"), data.join("extensions.json"));
         let catalog = Catalog::default();
         let (policy, steward) = Policy::new(
             PolicyFile::read(policy_file),
@@ -374,6 +375,17 @@ impl Core {
         }
     }
 
+    /// The login shell's proxy variables, once its environment is read.
+    async fn login_proxy(&self) -> ProxyEnv {
+        self.proxy_env
+            .subscribe()
+            .wait_for(Option::is_some)
+            .await
+            .expect("the core outlives its subscribers")
+            .clone()
+            .expect("waited for")
+    }
+
     /// The context's clients, once the catalog and the login shell's
     /// environment are known. When this call builds them, the context's
     /// forwards are told that their space connected.
@@ -383,14 +395,7 @@ impl Core {
             return Err(ClientsError::NoContext(context.to_owned()));
         };
         let provider = self.provider(found).await?;
-        let env = self
-            .proxy_env
-            .subscribe()
-            .wait_for(Option::is_some)
-            .await
-            .expect("the core outlives its subscribers")
-            .clone()
-            .expect("waited for");
+        let env = self.login_proxy().await;
         let (clients, built) = self
             .connections
             .clients(
