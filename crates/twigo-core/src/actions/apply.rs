@@ -1860,6 +1860,7 @@ async fn answer_patch(
 
 /// The plan of a preview, by its id, which takes it.
 pub(crate) async fn apply(
+    core: &Core,
     cx: &mut PlanCx<'_>,
     space: String,
     preview: PreviewId,
@@ -1946,11 +1947,12 @@ pub(crate) async fn apply(
         Step::Recreate(step) => {
             let clients = cx.clients(&context).await?;
             let following = dependents(
+                core,
                 &clients,
                 &[Deleted {
                     group: &target.resource.group,
-                    resource: &target.resource.resource,
-                    namespace: target.namespace.as_deref().unwrap_or_default(),
+                    kind: step.body["kind"].as_str().unwrap_or_default(),
+                    namespace: target.namespace.as_deref(),
                     uid: &step.uid,
                 }],
             )

@@ -29,6 +29,7 @@ mod kuberc;
 mod last_line;
 pub mod objects;
 mod opening;
+mod owned;
 mod proxy;
 pub mod report;
 mod served;
@@ -626,7 +627,7 @@ impl Core {
                 part,
             } => actions::reveal_helm(window, release, revision, part)?,
             PlanRequest::Apply { space, preview } => {
-                actions::apply(&mut cx, space, preview).await?
+                actions::apply(self, &mut cx, space, preview).await?
             }
             PlanRequest::Rollback { space, preview } => {
                 actions::rollback::plan(&mut cx, space, preview).await?
