@@ -153,8 +153,16 @@ const BROKEN: PreviewRow = {
         ],
       },
       {
-        id: "stages.selector",
+        id: "extension.stages.selector",
         title: "Selector",
+        summary: [],
+        tone: null,
+        fold: "open",
+        blocks: [],
+      },
+      {
+        id: "core.spec",
+        title: "Spec",
         summary: [],
         tone: null,
         fold: "open",
@@ -481,6 +489,7 @@ test("a card shows the rows the extension would list and the first one's finding
   expect(within(element).getByText("2 s")).toBeDefined();
   expect(within(element).getByText("Selector")).toBeDefined();
   expect(within(element).queryByText("Diagnostics")).toBeNull();
+  expect(within(element).queryByText("Spec")).toBeNull();
   await press(element, "Extensions");
   expect(fake.requests("extension_preview")).toHaveLength(1);
 });

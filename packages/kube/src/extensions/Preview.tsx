@@ -92,8 +92,8 @@ export function Preview({
 
 /**
  * The first row's page as the extension would write it: its finding, its
- * vitals and the titles of its sections. `floating` over the list it is a
- * glance, of the finding alone.
+ * vitals and the titles of the sections it adds. `floating` over the list it
+ * is a glance, of the finding alone.
  */
 export function FirstRow({
   row: { name, health, overview },
@@ -170,7 +170,7 @@ export function FirstRow({
       )}
       {!floating &&
         sections
-          .filter(({ id }) => id !== "core.diagnostics")
+          .filter(({ id }) => id.startsWith("extension."))
           .map(({ id, title }) => (
             <span
               key={id}
