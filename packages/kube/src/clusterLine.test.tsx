@@ -231,7 +231,15 @@ test("a part of an object that was never read says only that", async () => {
           status: { state: "stale", cause: REFUSED },
           exists: true,
           events: { events: [], listed: false, unavailable: REFUSED },
-          related: { owners: [], owned: [], unavailable: REFUSED },
+          related: {
+            owners: [],
+            owned: [],
+            unavailable: [
+              { group: "apps", kind: "ReplicaSet", error: REFUSED },
+              { group: "", kind: "Pod", error: REFUSED },
+            ],
+            listed: true,
+          },
         }),
       );
     });

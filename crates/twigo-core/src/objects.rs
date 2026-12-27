@@ -29,12 +29,15 @@ use twigo_describe::{
 use twigo_extension::Extensions;
 use twigo_ipc::{
     Block, ErrorCode, EventList, History, IpcError, MetricsState, ObjectBatch, ObjectEvent,
-    ObjectParts, ObjectRef, Overview, PodsJoin, Related, RelatedObject, Usage, ViewState,
+    ObjectParts, ObjectRef, Overview, PodsJoin, Related, RelatedObject, UnreadKind, Usage,
+    ViewState,
 };
 use twigo_kinds::{EVENTS, Scope as ListScope};
 use twigo_kube::client::Clients;
 
 use crate::last_line::{self, Instance};
+use crate::owned::{OwnedKind, owned_kinds};
+use crate::served::{Following, Served};
 use crate::usage::{figures, subject};
 
 #[cfg(test)]
@@ -65,6 +68,8 @@ pub(crate) struct Lent {
     pub last_lines: Arc<last_line::Cache>,
     /// The extensions in use, which its page follows.
     pub extensions: watch::Receiver<Arc<Extensions>>,
+    /// The context's discovery, followed anew each time it is asked for.
+    pub discovery: Box<dyn Fn() -> Following + Send + Sync>,
 }
 
 #[cfg(test)]
@@ -73,6 +78,7 @@ impl Default for Lent {
         Self {
             last_lines: Arc::default(),
             extensions: watch::channel(Arc::default()).1,
+            discovery: Box::new(|| Box::pin(std::future::pending())),
         }
     }
 }
@@ -329,7 +335,7 @@ impl Used {
 struct Around {
     uid: Arc<str>,
     events: Option<Subscription<Object>>,
-    owned: Option<Vec<(&'static twigo_kinds::Kind, Subscription<Row>)>>,
+    owned: Option<Owns>,
     /// What its describer needs, while the Overview part is asked, which the page
     /// does on every view.
     facts: Option<Vec<Held>>,
@@ -337,6 +343,134 @@ struct Around {
     pods: Option<PodRows>,
     /// What its revisions are listed from, while the History part is asked.
     revisions: Option<Vec<Held>>,
+}
+
+/// What the object owns, followed while the Related part is shown.
+#[derive(Default)]
+struct Owns {
+    /// The context's discovery, followed while an extension says what the object's kind owns.
+    served: Option<Served>,
+    /// The rows of each kind it may own that the context serves.
+    kinds: Vec<(OwnedKind, Result<Subscription<Row>, IpcError>)>,
+}
+
+/// What a look at [`Owns`] found.
+#[derive(Default)]
+struct Looked {
+    /// The kinds followed or their rows changed since the last look.
+    moved: bool,
+    unread: Vec<UnreadKind>,
+    listed: bool,
+}
+
+impl Owns {
+    /// Follows each kind the object may own and reads what changed.
+    async fn look(
+        &mut self,
+        object: &Value,
+        set: &Extensions,
+        discovery: &(dyn Fn() -> Following + Send + Sync),
+        hub: &Hub,
+        target: &Target,
+    ) -> Looked {
+        let (group, _) = twigo_kinds::group_version(object);
+        let kind = object["kind"].as_str().unwrap_or_default();
+        let said = set.owns(group, kind);
+        if said.is_empty() {
+            self.served = None;
+        } else if self.served.is_none() {
+            self.served = Some(Served::new(discovery()));
+        }
+        let answer = self.served.as_ref().and_then(Served::answer);
+        let made = twigo_kinds::by_kind(group, kind).map_or(&[][..], |kind| kind.makes);
+        let resources = answer.and_then(Result::ok).unwrap_or_default();
+        let wanted = owned_kinds(made, &said, resources, target.namespace.is_some());
+        let same = wanted.iter().eq(self.kinds.iter().map(|(kind, _)| kind));
+        if !same {
+            // The new subscriptions are taken before the old go, so a kind that stays keeps
+            // its upstream.
+            let mut kinds = Vec::with_capacity(wanted.len());
+            for owned in wanted {
+                let query = Query {
+                    context: target.context.clone(),
+                    resource: owned.resource.clone(),
+                    format: RowFormat::Metadata,
+                    namespaces: target.namespace.clone().into_iter().collect(),
+                    selectors: Selectors::default(),
+                };
+                kinds.push((owned, hub.rows(query).await));
+            }
+            self.kinds = kinds;
+        }
+        let mut looked = Looked {
+            moved: !same,
+            unread: Vec::new(),
+            listed: self.served.is_none() || answer.is_some(),
+        };
+        for (owned, rows) in &self.kinds {
+            let refusal = match rows {
+                Ok(rows) => {
+                    looked.moved |= drained(rows);
+                    let refusal = rows.shown_state().refusal();
+                    looked.listed &= rows.listed() || refusal.is_some();
+                    refusal
+                }
+                Err(error) => Some(error.clone()),
+            };
+            looked.unread.extend(refusal.map(|error| UnreadKind {
+                group: owned.resource.group.clone(),
+                kind: owned.kind.clone(),
+                error,
+            }));
+        }
+        if let Some(Err(error)) = answer {
+            let unknown = said.iter().filter(|said| {
+                !self
+                    .kinds
+                    .iter()
+                    .any(|(owned, _)| owned.is(&said.group, &said.kind))
+            });
+            looked.unread.extend(unknown.map(|said| UnreadKind {
+                group: said.group.clone(),
+                kind: said.kind.clone(),
+                error: error.clone(),
+            }));
+        }
+        looked
+    }
+
+    fn owned_by(&self, uid: &str) -> Vec<RelatedObject> {
+        let mut owned: Vec<RelatedObject> = self
+            .kinds
+            .iter()
+            .filter_map(|(kind, rows)| Some((kind, rows.as_ref().ok()?)))
+            .flat_map(|(kind, rows)| {
+                rows.items().into_iter().filter_map(move |row| {
+                    let owner = row.meta.owners.iter().find(|owner| &*owner.uid == uid)?;
+                    Some(RelatedObject {
+                        target: ObjectRef {
+                            group: kind.resource.group.clone(),
+                            version: kind.resource.version.clone(),
+                            kind: kind.kind.clone(),
+                            namespace: row.meta.namespace.as_deref().map(str::to_owned),
+                            name: row.meta.name.to_string(),
+                        },
+                        controller: owner.controller,
+                    })
+                })
+            })
+            .collect();
+        owned.sort_by(|a, b| {
+            let (a, b) = (&a.target, &b.target);
+            (&a.kind, &a.group, &a.namespace, &a.name).cmp(&(
+                &b.kind,
+                &b.group,
+                &b.namespace,
+                &b.name,
+            ))
+        });
+        owned
+    }
 }
 
 /// The namespace's pods, and where the page's kind has pods a ReplicaSet may have replaced its
@@ -401,6 +535,7 @@ struct Open {
     extensions: watch::Receiver<Arc<Extensions>>,
     /// The set the page is made with.
     set: Arc<Extensions>,
+    discovery: Box<dyn Fn() -> Following + Send + Sync>,
     /// When a page that reads the time is due again.
     again: Option<Instant>,
 }
@@ -418,6 +553,7 @@ impl Open {
         let Lent {
             last_lines,
             mut extensions,
+            discovery,
         } = lent;
         let set = Arc::clone(&extensions.borrow_and_update());
         Self {
@@ -444,6 +580,7 @@ impl Open {
             used: Used::new(),
             extensions,
             set,
+            discovery,
             again: None,
         }
     }
@@ -495,6 +632,17 @@ impl Batches for Open {
                 std::future::pending::<()>().await;
             }
         };
+        let served = self
+            .around
+            .as_mut()
+            .and_then(|held| held.owned.as_mut())
+            .and_then(|owns| owns.served.as_mut());
+        let discovered = async {
+            match served {
+                Some(served) => served.changed().await,
+                None => std::future::pending().await,
+            }
+        };
         tokio::select! {
             () = self.last_lines.arrive() => self.dirty.overview = true,
             () = due => {
@@ -502,6 +650,7 @@ impl Batches for Open {
                 self.dirty.overview = true;
             }
             () = changed => self.take_extensions(),
+            () = discovered => {}
         }
     }
 
@@ -577,9 +726,7 @@ impl Batches for Open {
             } else if !wants_events && held.events.is_some() {
                 held.events = None;
             }
-            if self.parts.related && held.owned.is_none() {
-                held.owned = Some(owned_of(&self.hub, &self.target, json).await);
-            } else if !self.parts.related {
+            if !self.parts.related {
                 held.owned = None;
             }
             if let Some(subscription) = &held.events {
@@ -643,19 +790,32 @@ impl Batches for Open {
                 self.history = history(json, revisions);
                 self.dirty.history = true;
             }
-            let owned = held.owned.as_deref().unwrap_or_default();
-            let mut owned_changed = false;
-            for (_, subscription) in owned {
-                owned_changed |= drained(subscription);
+            let anew = self.parts.related && held.owned.is_none();
+            if anew {
+                held.owned = Some(Owns::default());
             }
-            let owned_unavailable = owned
-                .iter()
-                .find_map(|(_, subscription)| subscription.shown_state().refusal());
-            if owned_changed || changed || owned_unavailable != self.related.unavailable {
+            let looked = match &mut held.owned {
+                Some(owns) => {
+                    owns.look(json, &self.set, &*self.discovery, &self.hub, &self.target)
+                        .await
+                }
+                None => Looked::default(),
+            };
+            if anew
+                || looked.moved
+                || changed
+                || looked.unread != self.related.unavailable
+                || looked.listed != self.related.listed
+            {
                 self.related = Related {
                     owners: owners(json, self.target.namespace.as_deref()),
-                    owned: owned_by(owned, uid, self.target.namespace.as_deref()),
-                    unavailable: owned_unavailable,
+                    owned: held
+                        .owned
+                        .as_ref()
+                        .map(|owns| owns.owned_by(uid))
+                        .unwrap_or_default(),
+                    unavailable: looked.unread,
+                    listed: looked.listed,
                 };
                 self.dirty.related = true;
             }
@@ -1408,34 +1568,6 @@ pub(crate) fn by_name(mut objects: Vec<Value>) -> Vec<Value> {
     objects
 }
 
-/// The metadata of the kinds the object's kind owns, in its namespace.
-async fn owned_of(
-    hub: &Hub,
-    target: &Target,
-    object: &Value,
-) -> Vec<(&'static twigo_kinds::Kind, Subscription<Row>)> {
-    let (group, _) = twigo_kinds::group_version(object);
-    let kind = object["kind"].as_str().unwrap_or_default();
-    let Some(namespace) = &target.namespace else {
-        return Vec::new();
-    };
-    let mut held = Vec::new();
-    let owned = twigo_kinds::by_kind(group, kind).map_or(&[][..], |kind| kind.makes);
-    for owned in owned {
-        let query = Query {
-            context: target.context.clone(),
-            resource: owned.resource(),
-            format: RowFormat::Metadata,
-            namespaces: vec![namespace.clone()],
-            selectors: Selectors::default(),
-        };
-        if let Ok(subscription) = hub.rows(query).await {
-            held.push((owned, subscription));
-        }
-    }
-    held
-}
-
 fn owners(object: &Value, namespace: Option<&str>) -> Vec<RelatedObject> {
     object["metadata"]["ownerReferences"]
         .as_array()
@@ -1457,39 +1589,14 @@ fn owners(object: &Value, namespace: Option<&str>) -> Vec<RelatedObject> {
         .collect()
 }
 
-fn owned_by(
-    held: &[(&'static twigo_kinds::Kind, Subscription<Row>)],
-    uid: &str,
-    namespace: Option<&str>,
-) -> Vec<RelatedObject> {
-    let mut owned: Vec<RelatedObject> = held
-        .iter()
-        .flat_map(|(kind, subscription)| {
-            subscription.items().into_iter().filter_map(move |row| {
-                let owner = row.meta.owners.iter().find(|owner| &*owner.uid == uid)?;
-                Some(RelatedObject {
-                    target: ObjectRef {
-                        group: kind.group.to_owned(),
-                        version: kind.version.to_owned(),
-                        kind: kind.kind.to_owned(),
-                        namespace: namespace.map(str::to_owned),
-                        name: row.meta.name.to_string(),
-                    },
-                    controller: owner.controller,
-                })
-            })
-        })
-        .collect();
-    owned.sort_by(|a, b| (&a.target.kind, &a.target.name).cmp(&(&b.target.kind, &b.target.name)));
-    owned
-}
-
 #[cfg(test)]
 mod crashing;
 #[cfg(test)]
 mod extended;
 #[cfg(test)]
 mod metered;
+#[cfg(test)]
+mod owning;
 
 #[cfg(test)]
 mod tests {

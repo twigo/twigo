@@ -16,13 +16,13 @@ use crate::Core;
 /// The context's discovery, once its follower is at hand.
 pub(crate) type Following = BoxFuture<'static, Resources>;
 
-/// What the space's discovery serves, as an open item reads it: nothing
-/// until the follower is at hand and has answered, and nothing while it
-/// names a cluster it has not asked yet or reaches none.
+/// What the space's discovery answers, as an open item reads it: what it
+/// serves, or why that cannot be read, and nothing until the follower is at
+/// hand and has answered, nor while it names a cluster it has not asked yet.
 pub(crate) struct Served {
     opening: Option<Following>,
     followed: Option<Resources>,
-    pub(crate) resources: Vec<Resource>,
+    answer: Option<Result<Vec<Resource>, IpcError>>,
 }
 
 impl Served {
@@ -30,8 +30,12 @@ impl Served {
         Self {
             opening: Some(opening),
             followed: None,
-            resources: Vec::new(),
+            answer: None,
         }
+    }
+
+    pub(crate) fn answer(&self) -> Option<Result<&[Resource], &IpcError>> {
+        self.answer.as_ref().map(|answer| answer.as_deref())
     }
 
     /// Waits until discovery answers otherwise than it last did.
@@ -44,16 +48,17 @@ impl Served {
             let Some(followed) = &mut self.followed else {
                 return std::future::pending().await;
             };
-            let resources = match followed.next().await {
-                Some(Discovered::Ready { resources, .. }) => resources,
-                Some(Discovered::Pending { .. } | Discovered::Failed { .. }) => Vec::new(),
+            let answer = match followed.next().await {
+                Some(Discovered::Ready { resources, .. }) => Some(Ok(resources)),
+                Some(Discovered::Failed { error }) => Some(Err(error)),
+                Some(Discovered::Pending { .. }) => None,
                 None => {
                     self.followed = None;
                     continue;
                 }
             };
-            if resources != self.resources {
-                self.resources = resources;
+            if answer != self.answer {
+                self.answer = answer;
                 return;
             }
         }

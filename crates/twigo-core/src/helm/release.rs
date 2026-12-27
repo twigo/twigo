@@ -521,7 +521,11 @@ impl Batches for Open {
                 let release = twigo_helm::Release {
                     printed: &now.header.0,
                     deployed: now.header.1,
-                    resources: &self.served.resources,
+                    resources: self
+                        .served
+                        .answer()
+                        .and_then(Result::ok)
+                        .unwrap_or_default(),
                 };
                 (
                     Some(twigo_helm::overview(page, &release)),

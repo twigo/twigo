@@ -970,6 +970,13 @@ impl Core {
             .hub
             .object(&context, resource, namespace.clone(), &query.name)?;
         let metrics = kind.map(|kind| self.metrics_opening(&context, kind));
+        let discovery = {
+            let (core, context) = (self.this.clone(), context.clone());
+            Box::new(move || match core.upgrade() {
+                Some(core) => core.discovery(&context),
+                None => Box::pin(std::future::pending()),
+            })
+        };
         let target = Target { context, namespace };
         window.keep(Opened::spawn(
             self.hub.clone(),
@@ -980,6 +987,7 @@ impl Core {
             objects::Lent {
                 last_lines: Arc::clone(&self.last_lines),
                 extensions: self.extensions.subscribe(),
+                discovery,
             },
             send,
         ))

@@ -582,8 +582,19 @@ pub struct ObjectRef {
 pub struct Related {
     pub owners: Vec<RelatedObject>,
     pub owned: Vec<RelatedObject>,
-    /// Why some owned objects cannot be listed.
-    pub unavailable: Option<IpcError>,
+    /// The kinds it may own that could not be read.
+    pub unavailable: Vec<UnreadKind>,
+    /// Each kind it may own has been read or refused: false while some are
+    /// still coming.
+    pub listed: bool,
+}
+
+/// A kind of owned objects that could not be read.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct UnreadKind {
+    pub group: String,
+    pub kind: String,
+    pub error: IpcError,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]

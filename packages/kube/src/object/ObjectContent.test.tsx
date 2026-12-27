@@ -1,7 +1,11 @@
 import { createRef } from "react";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, test } from "vitest";
-import { INITIAL_OBJECT, type ObjectSnapshot } from "@twigo/protocol";
+import {
+  INITIAL_OBJECT,
+  type ObjectSnapshot,
+  type Related,
+} from "@twigo/protocol";
 import { ObjectContent, RelatedView } from "./ObjectContent";
 import { PageStates } from "./pageStates";
 
@@ -17,24 +21,51 @@ afterEach(() => {
   cleanup();
 });
 
-test("owned objects that cannot be listed say why instead of none", () => {
+const FORBIDDEN = {
+  code: "server.forbidden",
+  kind: "forbidden",
+  message: "You may not list secrets.",
+} as const;
+
+function related(rest: Partial<Related> = {}) {
+  const view = {
+    owners: [],
+    owned: [],
+    unavailable: [],
+    listed: true,
+    ...rest,
+  };
+  return <RelatedView related={view} onOpen={() => undefined} />;
+}
+
+const owns = () => screen.getByRole("region", { name: "Owns" });
+
+test("what was read stands beside each kind that was not, with why", () => {
+  const target = {
+    group: "apps",
+    version: "v1",
+    kind: "Deployment",
+    namespace: "a",
+    name: "web",
+  };
   render(
-    <RelatedView
-      related={{
-        owners: [],
-        owned: [],
-        unavailable: {
-          code: "server.forbidden",
-          kind: "forbidden",
-          message: "You may not list pods.",
-        },
-      }}
-      onOpen={() => undefined}
-    />,
+    related({
+      owned: [{ target, controller: true }],
+      unavailable: [{ group: "", kind: "Secret", error: FORBIDDEN }],
+    }),
   );
-  const owns = screen.getByRole("region", { name: "Owns" });
-  expect(owns.textContent).toContain("You may not list pods.");
-  expect(within(owns).queryByText("None")).toBeNull();
+  expect(within(owns()).getByRole("button", { name: "web" })).toBeTruthy();
+  expect(owns().textContent).toContain("SecretYou may not list secrets.");
+  expect(within(owns()).queryByText("None")).toBeNull();
+});
+
+test("an object owns none only once each kind it may own was read", () => {
+  const { rerender } = render(related({ listed: false }));
+  expect(owns().querySelector("[aria-busy]")).not.toBeNull();
+  expect(within(owns()).queryByText("None")).toBeNull();
+  rerender(related());
+  expect(owns().querySelector("[aria-busy]")).toBeNull();
+  expect(within(owns()).getByText("None")).toBeTruthy();
 });
 
 const deleted: ObjectSnapshot = {
