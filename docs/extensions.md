@@ -183,7 +183,7 @@ variables:
 ```
 
 They may use each other in any order; a circle among them is a fault of the file.
-A name is of Latin letters, digits and `_`, and begins with no digit.
+A name is of Latin letters, digits and `_`, begins with no digit, and is no word of CEL's own, such as `in` or `true`.
 One that fails fails only what reads it, so a guard such as `has(object.status) ? vars.phase : 'not reported yet'` does what it says.
 
 ## The page

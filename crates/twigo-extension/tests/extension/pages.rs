@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use serde_json::{Value as Json, json};
 use twigo_extension::{Body, Link, Page, Severity, Value};
 
-use crate::widget;
+use crate::{read, widget, widget_file};
 
 fn page(fields: &str, object: &Json) -> Page {
     widget(fields).page(
@@ -392,4 +392,20 @@ fn an_expression_nested_deep_fits_a_threads_stack() {
     let nested = format!("${{{}object.n{}}}", "(".repeat(60), ")".repeat(60));
     let page = sentence(&nested, &json!({"n": 7}));
     assert_eq!((page.sentence.as_deref(), page.faults), (Some("7"), vec![]));
+}
+
+#[test]
+fn an_expression_may_be_a_block_that_ends_with_a_line_break() {
+    let page = page(
+        "overview:\n  vitals:\n    - when: >\n        ${object.n == 2}\n      each: |\n        ${[object.n]}\n      label: A\n      value: \"${item}\"\n  sections:\n    - title: B\n      table:\n        columns: [C]\n        rows: >\n          ${[[object.n]]}",
+        &json!({"n": 2}),
+    );
+    assert_eq!(page.faults, vec![]);
+    assert_eq!(values(&page), [&Value::Text("2".to_owned())]);
+    assert_eq!(page.sections.len(), 1);
+}
+
+#[test]
+fn a_kind_may_be_written_with_a_hyphen() {
+    read(&widget_file("").replace("kind: Widget", "kind: My-Widget")).unwrap();
 }

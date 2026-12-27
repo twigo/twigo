@@ -142,7 +142,12 @@ fn kind(
     }
     // One that no cluster could serve is a slip that nothing else would tell.
     group(&file.group, at)?;
-    if file.kind.is_empty() || !file.kind.bytes().all(|byte| byte.is_ascii_alphanumeric()) {
+    if file.kind.is_empty()
+        || !file
+            .kind
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+    {
         return Err(Fault::new(format!("{at}.kind"), "is not a kind"));
     }
     resource(&file.resource, at)?;
