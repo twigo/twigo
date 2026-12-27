@@ -157,7 +157,8 @@ pub(crate) fn expression(
     names: &mut Names<'_>,
     at: &str,
 ) -> Result<Expression, Fault> {
-    match pieces(source)
+    // A block of YAML, `when: >`, ends with a line break.
+    match pieces(source.trim())
         .map_err(|message| Fault::new(at, message))?
         .as_slice()
     {

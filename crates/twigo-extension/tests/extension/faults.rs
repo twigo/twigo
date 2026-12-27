@@ -137,12 +137,12 @@ fn a_fault_says_where_it_is_and_what_is_wrong() {
         (
             widget_file("reads:\n  keys: { group: \"\", version: v1, resource: pods/../secrets }"),
             "kinds[0].reads.keys.resource",
-            "is not a resource",
+            "is not a resource, which is a plural in lower case",
         ),
         (
             widget_file("reads:\n  keys: { group: .., version: v1, resource: gadgets }"),
             "kinds[0].reads.keys.group",
-            "is not an API group",
+            "is not an API group, which is written without its version",
         ),
         (
             widget_file("reads:\n  keys: { group: \"\", version: v1/, resource: gadgets }"),
@@ -162,6 +162,46 @@ fn a_fault_says_where_it_is_and_what_is_wrong() {
             ),
             "kinds[1]",
             "another entry speaks of this kind",
+        ),
+        (
+            widget_file("").replace("example.com\n", "example.com/v1\n"),
+            "kinds[0].group",
+            "is not an API group, which is written without its version",
+        ),
+        (
+            widget_file("").replace("resource: widgets", "resource: Widgets"),
+            "kinds[0].resource",
+            "is not a resource, which is a plural in lower case",
+        ),
+        (
+            widget_file("").replace("kind: Widget", "kind: widgets.example.com"),
+            "kinds[0].kind",
+            "is not a kind",
+        ),
+        (
+            widget_file("").replace("[v1]", "[]"),
+            "kinds[0].versions",
+            "names no version",
+        ),
+        (
+            widget_file("").replace("[v1]", "[v1, example.com/v2]"),
+            "kinds[0].versions[1]",
+            "is not a version",
+        ),
+        (
+            widget_file("variables:\n  my-var: 1"),
+            "kinds[0].variables.my-var",
+            "is not a name that `vars.<name>` can read",
+        ),
+        (
+            widget_file("variables:\n  1a: 1"),
+            "kinds[0].variables.1a",
+            "is not a name that `vars.<name>` can read",
+        ),
+        (
+            widget_file("variables:\n  true: 1"),
+            "kinds[0].variables.true",
+            "is not a name that `vars.<name>` can read",
         ),
         (
             widget_file("overview:\n  sentence: \"${Widget{a: 1}.a}\""),

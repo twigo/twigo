@@ -13,7 +13,7 @@ use serde_saphyr::{MessageFormatter, UserMessageFormatter};
 use twigo_kinds::Resource;
 
 use crate::eval::Variable;
-use crate::expression::Names;
+use crate::expression::{Expression, Names};
 use crate::fault::{Fault, one_line};
 use crate::kind::{HealthRule, Kind, Read};
 use crate::overview::{Body, Field, Finding, Overview, Rows, Section, Vital};
@@ -140,6 +140,18 @@ fn kind(
     if file.group.is_empty() && (file.kind == "Secret" || file.resource == "secrets") {
         return Err(Fault::new(at, "no extension sees a Secret"));
     }
+    // One that no cluster could serve is a slip that nothing else would tell.
+    group(&file.group, at)?;
+    if file.kind.is_empty() || !file.kind.bytes().all(|byte| byte.is_ascii_alphanumeric()) {
+        return Err(Fault::new(format!("{at}.kind"), "is not a kind"));
+    }
+    resource(&file.resource, at)?;
+    if file.versions.is_empty() {
+        return Err(Fault::new(format!("{at}.versions"), "names no version"));
+    }
+    for (index, version) in file.versions.iter().enumerate() {
+        served(version, &format!("{at}.versions[{index}]"))?;
+    }
     let reads = file
         .reads
         .into_iter()
@@ -176,9 +188,15 @@ fn kind(
         .transpose()?;
     let mut uses_now = false;
     let mut variables = Vec::new();
-    for (name, value) in &file.variables {
+    for (index, (name, value)) in file.variables.iter().enumerate() {
+        let at = format!("{at}.variables.{name}");
+        let mut read = names();
+        let readable = Expression::compile(&format!("vars.{name}"), &mut read);
+        if readable.is_err() || !read.used.contains(&index) {
+            return Err(Fault::new(at, "is not a name that `vars.<name>` can read"));
+        }
         let mut names = names();
-        let template = Template::value(value, &mut names, &format!("{at}.variables.{name}"))?;
+        let template = Template::value(value, &mut names, &at)?;
         uses_now |= names.now;
         variables.push(Variable {
             name: name.clone(),
@@ -222,21 +240,9 @@ fn kind(
 fn read(name: String, file: source::Read, at: &str) -> Result<Read, Fault> {
     let at = format!("{at}.reads.{name}");
     // These go into the path of a request, so that nothing in them may lead it elsewhere.
-    let label = |part: &str| {
-        !part.is_empty()
-            && part
-                .bytes()
-                .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
-    };
-    if !(file.group.is_empty() || file.group.split('.').all(label)) {
-        return Err(Fault::new(format!("{at}.group"), "is not an API group"));
-    }
-    if !label(&file.version) {
-        return Err(Fault::new(format!("{at}.version"), "is not a version"));
-    }
-    if !label(&file.resource) {
-        return Err(Fault::new(format!("{at}.resource"), "is not a resource"));
-    }
+    group(&file.group, &at)?;
+    served(&file.version, &format!("{at}.version"))?;
+    resource(&file.resource, &at)?;
     if file.group.is_empty() && file.resource == "secrets" {
         return Err(Fault::new(at, "no extension sees a Secret"));
     }
@@ -249,6 +255,40 @@ fn read(name: String, file: source::Read, at: &str) -> Result<Read, Fault> {
             namespaced: file.namespaced,
         },
     })
+}
+
+fn group(group: &str, at: &str) -> Result<(), Fault> {
+    if group.is_empty() || group.split('.').all(label) {
+        return Ok(());
+    }
+    Err(Fault::new(
+        format!("{at}.group"),
+        "is not an API group, which is written without its version",
+    ))
+}
+
+fn resource(resource: &str, at: &str) -> Result<(), Fault> {
+    if label(resource) {
+        return Ok(());
+    }
+    Err(Fault::new(
+        format!("{at}.resource"),
+        "is not a resource, which is a plural in lower case",
+    ))
+}
+
+fn served(version: &str, at: &str) -> Result<(), Fault> {
+    if label(version) {
+        return Ok(());
+    }
+    Err(Fault::new(at, "is not a version"))
+}
+
+fn label(part: &str) -> bool {
+    !part.is_empty()
+        && part
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
 }
 
 /// The circle among the variables, as `a → b → a`, if there is one.

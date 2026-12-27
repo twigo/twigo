@@ -41,16 +41,16 @@ kinds:
       sentence: >-
         ${vars.paused ? 'Paused, so nothing in it is reconciled'
           : object.?status.phase.orValue('') == 'Deleting' ? 'Being deleted'
-          : !has(object.status.controlPlane) ? 'Not created yet'
+          : !vars.controlPlane.hasValue() ? 'Not created yet'
           : vars.waited > 0 ? 'Waiting for ' + string(vars.waited) + (vars.waited == 1 ? ' machine' : ' machines')
           : 'Every machine is available'}
       vitals:
         - label: Control plane
-          when: "${has(object.status.controlPlane)}"
+          when: "${vars.controlPlane.hasValue()}"
           value: "${vars.controlPlaneAvailable} of ${vars.controlPlaneWanted}"
           note: available
         - label: Workers
-          when: "${has(object.status.workers)}"
+          when: "${object.?status.workers.hasValue()}"
           value: "${vars.workersAvailable} of ${vars.workersWanted}"
           note: available
         - label: Kubernetes

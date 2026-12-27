@@ -26,13 +26,13 @@ The palette's "Extensions" lists what is installed, and for a file Twigo cannot 
 
 ## The file
 
-`extension.yaml` is checked against [a JSON Schema](extension.schema.json), which an editor completes from with this first line:
+An editor completes `extension.yaml` and checks its shape from [a JSON Schema](extension.schema.json) with this first line:
 
 ```yaml
 # yaml-language-server: $schema=https://raw.githubusercontent.com/twigo/twigo/main/docs/extension.schema.json
 ```
 
-A field the schema does not have is an error, not a warning.
+Twigo holds the file to more than the schema can say ([What is checked, and when](#what-is-checked-and-when)), and a field the schema does not have is an error, not a warning.
 
 ```yaml
 title: Cluster API
@@ -66,7 +66,7 @@ kinds:
 
 | Field                       | What                                                                                                                                               |
 | --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `group`, `kind`, `resource` | The kind it speaks of, as `kubectl api-resources` prints it; the core group is `""`                                                                |
+| `group`, `kind`, `resource` | The kind it speaks of: APIVERSION without its version, KIND and NAME of `kubectl api-resources`; the core group is `""`                            |
 | `versions`                  | The served versions its expressions were written for; of another one Twigo keeps its place and shows the rest as of any kind, and the page says so |
 | `place`                     | Its row in the side bar: the caption it stands under and its title                                                                                 |
 | `health`                    | The health of a list's row ([Health](#health))                                                                                                     |
@@ -87,6 +87,7 @@ No extension sees a Secret: one that names Secrets, as a kind or in `reads`, is 
 
 Every computed value is written `${…}`.
 A string that is one `${…}` takes the expression's own type; in any other string each `${…}` is replaced with its text.
+A text that holds `${` itself is written as an expression of its own: `${'${HOME}'}`.
 
 ```yaml
 label: Workers
@@ -143,6 +144,8 @@ With it the list gets the Health column, its order from the worst and its counts
 
 It sees only `cells`, because Twigo keeps lists as the server prints them and not as whole objects.
 `kubectl get <resource> -o wide` prints the same columns.
+A cell has its column's type, which `additionalPrinterColumns` of the CRD names: a number for `integer` and `number`, a bool for `boolean`, a text for `string`, so `cells.Replicas == 3` and `cells.Available == 'True'`.
+Two of different types are never equal, which is no fault, so the rule is then wrong for every row without a word.
 An empty cell is `null`, and the columns that print an age are left out.
 Of two columns with one name the first counts.
 
@@ -180,6 +183,7 @@ variables:
 ```
 
 They may use each other in any order; a circle among them is a fault of the file.
+A name is of Latin letters, digits and `_`, and begins with no digit.
 One that fails fails only what reads it, so a guard such as `has(object.status) ? vars.phase : 'not reported yet'` does what it says.
 
 ## The page
@@ -238,6 +242,12 @@ now: 2026-12-26T12:00:00Z # for a page that uses `now`
 ```
 
 Take them from a live cluster: a field guessed from a type is often not there.
+A cell is written with its column's type: `Available: "True"` in quotes for a text, since YAML reads a bare `True` as a bool, and `Replicas: 3` for a number.
+The API server's own answer shows the types; beside a running `kubectl proxy`:
+
+```sh
+curl -H 'Accept: application/json;as=Table;v=v1;g=meta.k8s.io' http://127.0.0.1:8001/apis/<group>/<version>/<resource>
+```
 
 `cargo run -p twigo-extension -- check <folder>` evaluates the extension over each and compares what it says with `expected/<name>.yaml`; `--update` writes those files.
 It fails on a fault of the file, on an expression that fails, on a difference, and on a kind with a `health` or an `overview` that no example is of.
