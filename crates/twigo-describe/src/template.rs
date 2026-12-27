@@ -59,10 +59,9 @@ fn images_summary(spec: &Value) -> Vec<twigo_ipc::Span> {
     match containers {
         [only] => {
             let image = only["image"].as_str().unwrap_or_default();
-            let (reference, _) = image.split_once('@').unwrap_or((image, ""));
-            Summary::default()
-                .part(reference.rsplit('/').next().unwrap_or(reference))
-                .done()
+            let name = image.rsplit('/').next().unwrap_or(image);
+            let (name, _) = name.split_once('@').unwrap_or((name, ""));
+            Summary::default().part(name).done()
         }
         _ => Summary::default()
             .count(containers.len(), "container")

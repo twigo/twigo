@@ -3,12 +3,14 @@
 //! the formats whose false positives are rare. Each match is masked as a
 //! Secret's value is, by its size.
 
+use std::collections::BTreeSet;
 use std::sync::LazyLock;
 
 use regex::Regex;
 use serde_json::{Map, Value};
 
-use super::{first_mask, is_mask, mask};
+use super::scrub::SHORTEST_TOKEN;
+use super::{first_mask, is_mask, mask, whole_tokens_replaced};
 
 /// The headers whose value is a credential, as Headlamp's AI assistant masks
 /// them: ai-assistant-0.5.0-alpha, `redactSecrets.ts` L86-L100.
@@ -95,8 +97,7 @@ static FOUND: LazyLock<Regex> =
 
 /// Masks each credential the texts of `value` hold, whatever field holds
 /// them, as its size, `<N bytes>`, and says how many it masked. A mask stays,
-/// whatever follows it, so a second scan finds nothing in what a first one
-/// left.
+/// whatever follows it.
 pub fn mask_credentials(value: &mut Value) -> usize {
     match value {
         Value::String(text) => mask_text(text),
@@ -140,25 +141,69 @@ fn mask_text(text: &mut String) -> usize {
 /// (`HTTPHeader`, kubernetes v1.37.2 `staging/src/k8s.io/api/core/v1/types.go`
 /// L2810-L2816), and says how many it masked.
 fn mask_header(object: &mut Map<String, Value>) -> usize {
-    let named = object
-        .get("name")
-        .and_then(Value::as_str)
-        .is_some_and(|name| {
-            headers!()
-                .split('|')
-                .any(|header| name.eq_ignore_ascii_case(header))
-        });
-    match object.get_mut("value") {
-        Some(Value::String(value)) if named && !is_mask(value) => {
-            *value = mask(value.len() as u64);
-            1
+    let Some(size) = header_value(object).map(str::len) else {
+        return 0;
+    };
+    object.insert("value".to_owned(), Value::String(mask(size as u64)));
+    1
+}
+
+fn header_value(object: &Map<String, Value>) -> Option<&str> {
+    let name = object.get("name")?.as_str()?;
+    let value = object.get("value")?.as_str()?;
+    let named = headers!()
+        .split('|')
+        .any(|header| name.eq_ignore_ascii_case(header));
+    (named && !value.is_empty() && !is_mask(value)).then_some(value)
+}
+
+/// The values of headers that objects hold beside their names. What is said of
+/// such an object may show a value without its name, by which alone the scan
+/// knows it, so these are masked there by what they are. It has no `Debug`, as
+/// it would print them.
+#[derive(Default)]
+pub struct HeaderValues(BTreeSet<String>);
+
+impl HeaderValues {
+    /// Adds those that `value` holds at any depth.
+    pub fn read(&mut self, value: &Value) {
+        match value {
+            Value::Array(items) => items.iter().for_each(|item| self.read(item)),
+            Value::Object(map) => {
+                self.0.extend(header_value(map).map(str::to_owned));
+                map.values().for_each(|value| self.read(value));
+            }
+            Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => {}
         }
-        _ => 0,
+    }
+
+    /// Masks each in the texts of `said`, where it is the whole text or, but
+    /// for one too short to be told from the words around it, a token of it.
+    pub fn mask(&self, said: &mut Value) {
+        if self.0.is_empty() {
+            return;
+        }
+        match said {
+            Value::String(text) if self.0.contains(text) => *text = mask(text.len() as u64),
+            Value::String(text) => {
+                let tokens: Vec<_> = self
+                    .0
+                    .iter()
+                    .filter(|value| value.chars().count() >= SHORTEST_TOKEN)
+                    .collect();
+                *text = whole_tokens_replaced(text, &tokens, |at| mask(tokens[at].len() as u64));
+            }
+            Value::Array(items) => items.iter_mut().for_each(|item| self.mask(item)),
+            Value::Object(map) => map.values_mut().for_each(|value| self.mask(value)),
+            Value::Null | Value::Bool(_) | Value::Number(_) => {}
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
 
     fn masked(text: &str) -> (String, usize) {
@@ -321,7 +366,7 @@ mod tests {
     #[test]
     fn a_header_s_value_beside_its_name_is_masked_and_no_other_value() {
         let object = |name: &str, value: Value| {
-            let Value::Object(object) = serde_json::json!({"name": name, "value": value}) else {
+            let Value::Object(object) = json!({"name": name, "value": value}) else {
                 unreachable!();
             };
             object
@@ -344,7 +389,7 @@ mod tests {
     #[test]
     fn a_credential_is_masked_in_any_object_s_texts() {
         let object = |key: &str, header: &str| {
-            serde_json::json!({
+            json!({
                 "note": [key, null, true, 1],
                 "probe": {"httpHeaders": [
                     {"name": "Authorization", "value": header},
@@ -369,6 +414,29 @@ mod tests {
             let (shown, found) = left.unwrap_or((text, 0));
             assert_eq!(masked(text), (shown.to_owned(), found));
         }
+    }
+
+    #[test]
+    fn a_header_s_value_is_masked_in_what_is_said_of_its_object() {
+        let mut values = HeaderValues::default();
+        values.read(&json!([
+            { "name": "Authorization", "value": "Bearer s3cret" },
+            { "env": [{ "name": "X_NOTE", "value": "kept" }, { "name": "x-api-key", "value": "on" }] },
+        ]));
+        let mut said = json!({
+            "label": "AUTHORIZATION",
+            "value": "Bearer s3cret",
+            "text": ["denied: \"Bearer s3cret\"", "Bearer s3crets", "kept", "on", "turned on"],
+        });
+        values.mask(&mut said);
+        assert_eq!(
+            said,
+            json!({
+                "label": "AUTHORIZATION",
+                "value": "<13 bytes>",
+                "text": ["denied: \"<13 bytes>\"", "Bearer s3crets", "kept", "<2 bytes>", "turned on"],
+            })
+        );
     }
 
     #[test]

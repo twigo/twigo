@@ -22,7 +22,7 @@ pub mod manifest;
 mod scrub;
 pub mod values;
 
-pub use credentials::mask_credentials;
+pub use credentials::{HeaderValues, mask_credentials};
 pub use held::{Held, Size};
 pub use scrub::{HIDDEN, revealed_text, scrub, scrubbed, scrubbed_text, secret_values};
 
@@ -65,14 +65,12 @@ const SECRET_FIELDS: [&str; 6] = [
     "data",
 ];
 
-/// The fields of a ConfigMap and a Secret whose values a describer measures.
-const MEASURED: [&str; 2] = ["data", "binaryData"];
-
 /// The object as an MCP client reads it (ARCHITECTURE 6.6): as
 /// [`for_view`] shows it, a Secret only with its metadata, its type,
 /// whether it is immutable and each key of `data` with its value's size, so
-/// never its `stringData`, masked as [`mask_for_agent`] does, and with the
-/// credentials masked in what a ConfigMap holds too.
+/// never its `stringData`, what [`mask_for_agent`] masks, and the credentials
+/// in its texts ([`mask_credentials`]) while a header's value still stands
+/// beside its name.
 pub fn for_agent(object: Value) -> Value {
     let mut object = for_view(object);
     if secret(&object)
@@ -80,24 +78,9 @@ pub fn for_agent(object: Value) -> Value {
     {
         fields.retain(|field, _| SECRET_FIELDS.contains(&field.as_str()));
     }
-    mask_by_kind(&mut object);
+    mask_for_agent(&mut object);
     mask_credentials(&mut object);
     object
-}
-
-/// Masks `object` for a describer whose answer an MCP client reads: what
-/// [`mask_by_kind`] masks, and the credentials in its texts
-/// ([`mask_credentials`]) while a header's name and its value are still
-/// beside each other. What a ConfigMap or a Secret holds is left as it is,
-/// since the describer says each value's size and never the value.
-pub fn mask_for_agent(object: &mut Value) {
-    mask_by_kind(object);
-    let measured = secret(object) || config_map(object);
-    for (field, value) in object.as_object_mut().into_iter().flatten() {
-        if !(measured && MEASURED.contains(&field.as_str())) {
-            mask_credentials(value);
-        }
-    }
 }
 
 /// Masks what a view shows of `object` and an MCP client never reads: each
@@ -110,7 +93,7 @@ pub fn mask_for_agent(object: &mut Value) {
 /// last-applied annotation, which holds it again, dropped, the Helm values it
 /// holds ([`gitops::mask_values`]) and each Secret it holds
 /// ([`embedded::mask_secrets`]).
-fn mask_by_kind(object: &mut Value) {
+pub fn mask_for_agent(object: &mut Value) {
     if secret(object) {
         drop_last_applied(object);
         mask_annotations(object);
@@ -562,32 +545,6 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-
-    #[test]
-    fn a_describer_s_object_is_scanned_but_for_the_values_it_measures() {
-        let url = "postgres://app:hunter22@db";
-        let object = |kind: &str| {
-            json!({
-                "apiVersion": "v1",
-                "kind": kind,
-                "metadata": { "name": "o", "labels": { "url": url } },
-                "data": { "url": url },
-            })
-        };
-        for (kind, data) in [
-            ("ConfigMap", url),
-            ("Secret", url),
-            ("Gadget", "postgres://<12 bytes>@db"),
-        ] {
-            let mut shown = object(kind);
-            mask_for_agent(&mut shown);
-            let label = &shown["metadata"]["labels"]["url"];
-            assert_eq!(label, "postgres://<12 bytes>@db", "{kind}");
-            assert_eq!(shown["data"]["url"], data, "{kind}");
-        }
-        let shown = for_agent(object("ConfigMap"));
-        assert_eq!(shown["data"]["url"], "postgres://<12 bytes>@db");
-    }
 
     #[test]
     fn a_name_is_replaced_only_as_a_whole_token_and_the_longest_wins() {

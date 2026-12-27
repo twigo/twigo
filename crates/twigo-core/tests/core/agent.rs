@@ -1451,6 +1451,8 @@ async fn a_header_s_value_stays_masked_where_an_answer_parts_it_from_its_name() 
             "kind": kind,
             "metadata": {"name": "o", "namespace": "a", "uid": resource},
             "spec": spec,
+            "name": "x-api-key",
+            "value": "Bearer hunter22",
         });
         cluster.fake.put(group, resource, Some("a"), object);
     }
@@ -1490,6 +1492,78 @@ async fn a_header_s_value_stays_masked_where_an_answer_parts_it_from_its_name() 
         let audited = audited_by(data.path(), "mcp", mine).pop().unwrap();
         assert_eq!(audited["masked"], text.matches(" bytes>").count(), "{text}");
     }
+}
+
+#[tokio::test]
+async fn a_revision_that_only_changes_a_credential_for_one_as_long_is_the_current_one() {
+    let namespace = "glagent-my-production-cluster";
+    let cluster = Cluster::new();
+    let template = |token: &str| {
+        json!({"spec": {"containers": [{
+            "name": "app",
+            "env": [
+                {"name": "GITHUB_TOKEN", "value": format!("ghp_{}", token.repeat(36))},
+                {"name": "AUTHORIZATION", "value": format!("Bearer {}", token.repeat(8))},
+            ],
+        }]}})
+    };
+    for (resource, kind, name, revision, token) in [
+        ("deployments", "Deployment", "api", 2, "B"),
+        ("replicasets", "ReplicaSet", "api-1", 1, "A"),
+        ("replicasets", "ReplicaSet", "api-2", 2, "B"),
+    ] {
+        let mut object = json!({
+            "apiVersion": "apps/v1",
+            "kind": kind,
+            "metadata": {
+                "name": name,
+                "namespace": namespace,
+                "uid": name,
+                "creationTimestamp": format!("2026-12-01T10:0{revision}:00Z"),
+                "labels": {"app": "api"},
+                "annotations": {"deployment.kubernetes.io/revision": revision.to_string()},
+            },
+            "spec": {"selector": {"matchLabels": {"app": "api"}}, "template": template(token)},
+        });
+        if kind == "ReplicaSet" {
+            object["metadata"]["ownerReferences"] = json!([{
+                "apiVersion": "apps/v1",
+                "kind": "Deployment",
+                "name": "api",
+                "uid": "api",
+                "controller": true,
+            }]);
+        }
+        cluster.fake.put("apps", resource, Some(namespace), object);
+    }
+    let data = tempfile::tempdir().unwrap();
+    let (core, _windows) = cluster.core(data.path()).await;
+    let steward = steward(&core);
+    let digest = testing::digest(&core, "kind-a").await;
+    let mine = steward.make_client("mine").unwrap();
+    steward
+        .give(mine, "kind-a", digest, Namespaces::All, false)
+        .unwrap();
+    let described = agent(&core, mine, 1)
+        .describe(describe("deployments", Some(namespace), "api"))
+        .await
+        .unwrap();
+    let text = serde_json::to_string(&described).unwrap();
+    assert!(!text.contains("BBBB") && !text.contains("AAAA"), "{text}");
+    let sections = described.overview["sections"].as_array().unwrap();
+    let revisions = sections.last().unwrap();
+    assert_eq!(revisions["title"], "Revisions", "{text}");
+    let current: Vec<_> = revisions["blocks"][0]["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| (&row[0]["text"], &row[4]["text"]))
+        .collect();
+    assert_eq!(
+        current,
+        [(&json!("2"), &json!("current")), (&json!("1"), &json!("")),]
+    );
+    assert!(text.contains("env[GITHUB_TOKEN].value"), "{text}");
 }
 
 #[tokio::test]
@@ -2178,7 +2252,7 @@ async fn a_credential_in_any_text_an_agent_reads_is_its_size_counted_as_masked()
         .await
         .unwrap();
     let probed = serde_json::to_string(&pod.overview).unwrap();
-    assert!(probed.contains("Authorization: <13 bytes>"), "{probed}");
+    assert!(probed.contains("Authorization: <92 bytes>"), "{probed}");
     let listed = agent.list(list("kind-a", "secrets", &["a"])).await.unwrap();
     assert_eq!(
         listed.rows[0].object.as_ref().unwrap()["metadata"]["labels"],

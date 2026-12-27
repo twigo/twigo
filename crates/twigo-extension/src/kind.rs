@@ -157,9 +157,9 @@ impl Kind {
     }
 }
 
-/// `object` as an expression sees it. An agent's is masked by then but for what a ConfigMap holds
-/// ([`twigo_redact::mask_for_agent`]), of which an expression could cut a credential past the scan
-/// of the answer.
+/// `object` as an expression sees it. An agent's is masked by its kind by then
+/// ([`twigo_redact::mask_for_agent`]), and the credentials in its texts here, as an expression could
+/// cut one past the scan of the answer.
 fn seen(object: &Json, agent: bool) -> Cow<'_, Json> {
     let release = twigo_redact::holds_helm_release(object);
     if !(agent || release) {

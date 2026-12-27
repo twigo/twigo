@@ -46,6 +46,7 @@ use twigo_kinds::{EVENTS, Scope};
 use twigo_kube::client::{Actor, Clients};
 use twigo_panic::contain;
 use twigo_policy::{Attributes, ClientId, ClusterDigest, Grant, McpCall, McpOutcome, McpTarget};
+use twigo_redact::HeaderValues;
 use twigo_sessions::logs::once::{self as logs, Bound, MAX_LIMIT, Once, Since};
 use work::Masked;
 pub(crate) use work::Work;
@@ -727,6 +728,8 @@ impl Agent {
         let header = reach.header;
         self.work(noted, move |masked| {
             let events = events.map_or_else(EventList::default, event_list);
+            let mut headers = HeaderValues::default();
+            headers.read(&json);
             let facts: Vec<Fact> = facts
                 .into_iter()
                 .map(|(need, read)| Fact {
@@ -734,7 +737,10 @@ impl Agent {
                     found: match read {
                         Ok(read) => {
                             let mut objects = values(read);
-                            objects.iter_mut().for_each(twigo_redact::mask_for_agent);
+                            for object in &mut objects {
+                                twigo_redact::mask_for_agent(object);
+                                headers.read(object);
+                            }
                             Found::Listed {
                                 objects: Arc::new(objects::by_name(objects)),
                             }
@@ -767,7 +773,8 @@ impl Agent {
                     .extend(revisions::agents_section(&json, listed));
             }
             **masked = twigo_describe::withheld(&overview);
-            let overview = cap::json(overview);
+            let mut overview = cap::json(overview);
+            headers.mask(&mut overview);
             let frame = DescribeResult {
                 header,
                 overview: Map::new(),

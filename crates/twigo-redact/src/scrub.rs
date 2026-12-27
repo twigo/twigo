@@ -13,7 +13,7 @@ use super::{Field, Held, contents, decode_base64, holds_helm_release, whole_toke
 /// What takes the place of a value in a text.
 pub const HIDDEN: &str = "<hidden>";
 
-const SHORTEST_TOKEN: usize = 4;
+pub(crate) const SHORTEST_TOKEN: usize = 4;
 
 /// Takes every value in `secrets` out of `text`, where it stands as a whole
 /// token, so that a short value does not garble the words around it. A value
