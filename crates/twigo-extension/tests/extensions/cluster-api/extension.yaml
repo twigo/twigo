@@ -178,6 +178,14 @@ kinds:
     resource: clusterclasses
     versions: [v1beta2]
     place: { group: Cluster API, title: Cluster classes }
+    owns:
+      - { group: bootstrap.cluster.x-k8s.io, kind: KubeadmConfigTemplate }
+      - {
+          group: controlplane.cluster.x-k8s.io,
+          kind: KubeadmControlPlaneTemplate,
+        }
+      - { group: infrastructure.cluster.x-k8s.io, kind: DevClusterTemplate }
+      - { group: infrastructure.cluster.x-k8s.io, kind: DevMachineTemplate }
 
   - group: cluster.x-k8s.io
     kind: MachineSet
