@@ -27,87 +27,98 @@ export function TreeList({
   const { told, unread } = readOf(tree, lined);
   const none = tree.owned.length + told.length === 0;
   return (
-    // One grid, so that both lists' names start past the longest kind of either.
-    <div className="grid max-w-3xl grid-cols-[fit-content(45%)_minmax(0,1fr)_auto] gap-x-3 gap-y-4">
-      <List title="Owners">
-        {tree.owners.length === 0 ? (
-          <None />
-        ) : (
-          <Rows>
-            {tree.owners.map(({ target, controller }) => (
+    // One table, so that both lists' names start past the longest kind of either; as one grid, WebKit lays every row out again at each change.
+    <div className="@container max-w-3xl">
+      <table className="w-full text-left [&_tbody+tbody_th]:pt-4">
+        <List title="Owners">
+          {tree.owners.length === 0 ? (
+            <Note>
+              <None />
+            </Note>
+          ) : (
+            tree.owners.map(({ target, controller }) => (
               <Row key={objectKey(target)} kind={target.kind}>
                 <Name target={target} onOpen={onOpen} />{" "}
                 {controller && (
                   <span className="text-xs text-support">controller</span>
                 )}
               </Row>
-            ))}
-          </Rows>
-        )}
-      </List>
-      <List title="Owns">
-        {!none && (
-          <Rows>
-            {byKind(tree.owned).map((owned) => (
-              <Row
-                key={owned.uid}
-                kind={owned.target.kind}
-                age={<Age at={owned.created} />}
-              >
-                <span className="flex min-w-0 grow items-baseline gap-x-2">
-                  <Name target={owned.target} onOpen={onOpen} />{" "}
-                  {clusterScoped && owned.target.namespace !== null && (
-                    <span className="min-w-0 text-support">
-                      <Cut text={owned.target.namespace} />
-                    </span>
-                  )}
-                </span>{" "}
-                <State owned={owned} />
-              </Row>
-            ))}
-            {told.map(({ group, kind, error }) => (
-              <Row key={`${group}/${kind}`} kind={kind}>
-                <span className="text-error">
-                  <ErrorMessage error={error} />
-                </span>
-              </Row>
-            ))}
-          </Rows>
-        )}
-        {unread && (
-          <div className="col-span-full">
-            {lined ? <p className="text-support">Not read yet.</p> : <Coming />}
-          </div>
-        )}
-        {!unread && none && <None />}
-        {tree.health_unread.length > 0 && (
-          <div className="col-span-full mt-2">{notes}</div>
-        )}
-      </List>
+            ))
+          )}
+        </List>
+        <List title="Owns">
+          {byKind(tree.owned).map((owned) => (
+            <Row
+              key={owned.uid}
+              kind={owned.target.kind}
+              age={<Age at={owned.created} />}
+            >
+              <span className="flex min-w-0 grow items-baseline gap-x-2">
+                <Name target={owned.target} onOpen={onOpen} />{" "}
+                {clusterScoped && owned.target.namespace !== null && (
+                  <span className="min-w-0 text-support">
+                    <Cut text={owned.target.namespace} />
+                  </span>
+                )}
+              </span>{" "}
+              <State owned={owned} />
+            </Row>
+          ))}
+          {told.map(({ group, kind, error }) => (
+            <Row key={`${group}/${kind}`} kind={kind}>
+              <span className="text-error">
+                <ErrorMessage error={error} />
+              </span>
+            </Row>
+          ))}
+          {unread && (
+            <Note>
+              {lined ? (
+                <p className="text-support">Not read yet.</p>
+              ) : (
+                <Coming />
+              )}
+            </Note>
+          )}
+          {!unread && none && (
+            <Note>
+              <None />
+            </Note>
+          )}
+          {tree.health_unread.length > 0 && (
+            <Note>
+              <div className="pt-2">{notes}</div>
+            </Note>
+          )}
+        </List>
+      </table>
     </div>
   );
 }
 
 function List({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <section
-      aria-label={title}
-      className="col-span-full grid grid-cols-subgrid content-start"
-    >
-      <h3 className="col-span-full mb-1 text-xs font-semibold text-support">
-        {title}
-      </h3>
+    <tbody aria-label={title}>
+      <tr>
+        <th scope="rowgroup" colSpan={3} className="pb-1">
+          <h3 className="text-xs font-semibold text-support">{title}</h3>
+        </th>
+      </tr>
       {children}
-    </section>
+    </tbody>
+  );
+}
+
+function Note({ children }: { children: ReactNode }) {
+  return (
+    <tr>
+      <td colSpan={3}>{children}</td>
+    </tr>
   );
 }
 
 function None() {
-  return <p className="col-span-full text-support">None</p>;
-}
-
-function Rows({ children }: { children: ReactNode }) {
-  return <ul className="col-span-full grid grid-cols-subgrid">{children}</ul>;
+  return <p className="text-support">None</p>;
 }
 
 function Row({
@@ -120,19 +131,24 @@ function Row({
   children: ReactNode;
 }) {
   return (
-    <li className="col-span-full grid grid-cols-subgrid items-baseline">
-      <span title={kind} className="truncate text-support">
-        {kind}
-      </span>{" "}
-      <span className="flex min-w-0 flex-wrap items-baseline gap-x-2">
-        {children}
-      </span>{" "}
-      {age !== undefined && (
-        <span className="text-right text-xs text-support tabular-nums">
-          {age}
+    <tr className="align-baseline">
+      <td className="pr-3 whitespace-nowrap">
+        <span
+          title={kind}
+          className="block max-w-[45cqw] truncate text-support"
+        >
+          {kind}
         </span>
+      </td>
+      <td colSpan={age === undefined ? 2 : 1} className="w-full max-w-0">
+        <div className="flex flex-wrap items-baseline gap-x-2">{children}</div>
+      </td>
+      {age !== undefined && (
+        <td className="pl-3 text-right text-xs whitespace-nowrap text-support tabular-nums">
+          {age}
+        </td>
       )}
-    </li>
+    </tr>
   );
 }
 

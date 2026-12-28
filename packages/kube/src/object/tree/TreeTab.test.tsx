@@ -257,7 +257,7 @@ test("one button switches between the tree and the rows, and the choice is kept 
   const tree = treeOf({ owned: [node("Deployment", "web", ["w"])] });
   render(tab(tree));
   fireEvent.click(await screen.findByRole("button", { name: "Show as list" }));
-  expect(screen.getByRole("region", { name: "Owns" })).toBeTruthy();
+  expect(screen.getByRole("rowgroup", { name: "Owns" })).toBeTruthy();
   await workbench.state.settled();
   expect(stored(fake).app["tree/view"]).toContain('"list"');
   cleanup();
@@ -309,10 +309,12 @@ test("the view follows the cards while they are first read, then is left where i
   expect(view()).toBe(zoomed);
 });
 
-const owns = () => screen.getByRole("region", { name: "Owns" });
+const owns = () => screen.getByRole("rowgroup", { name: "Owns" });
 
-const rows = (region: HTMLElement) =>
-  within(region).queryAllByRole("listitem").map(said);
+const rows = (list: HTMLElement) =>
+  [...list.querySelectorAll("tr")]
+    .filter((row) => row.cells.length > 1)
+    .map((row) => [...row.cells].map(said).join(" ").trim());
 
 test("the rows are the owners, then all it owns by kind, each with its state", async () => {
   const { tab, onOpen } = await setup("list");
@@ -332,7 +334,7 @@ test("the rows are the owners, then all it owns by kind, each with its state", a
       }),
     ),
   );
-  expect(rows(screen.getByRole("region", { name: "Owners" }))).toEqual([
+  expect(rows(screen.getByRole("rowgroup", { name: "Owners" }))).toEqual([
     "Fleet f controller",
   ]);
   expect(rows(owns())).toEqual([
