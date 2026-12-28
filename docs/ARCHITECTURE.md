@@ -1620,7 +1620,7 @@ A resolver maps a kind to an editor pane by priority, as VS Code's editor resolv
   It follows the manifest while the YAML view is shown or an edit is held, which only an editor has, the tree only while the Tree view is shown, the revisions only while History is shown, and a pod's or a node's usage while the Overview is shown in a visible window.
   The object's events are watched while its Overview is followed, which is on every view, and the batch's own `events` part, which the Events view draws, goes only while that view is shown.
 - **The Tree view.**
-  It draws the open object's owners, the object, and all it owns at every depth (5.3), left to right, as cards on a canvas: the kind, the name, the state that the object's own list shows and the age ([decision](decisions/object-tree.md)).
+  It draws the open object's owners, the object, and all it owns at every depth (5.3), left to right, as cards on a canvas: the name, the kind, the state that the object's own list shows and the age ([decision](decisions/object-tree.md)).
   The open object and its owners carry no state, the object's being in the header above and an owner known by its reference alone.
   React Flow draws the canvas and dagre places the cards, both in a chunk of their own.
   Two fingers pan; a pinch, or the wheel with ⌘ (Ctrl on Linux), zooms, as do the buttons, one of which fits the tree.

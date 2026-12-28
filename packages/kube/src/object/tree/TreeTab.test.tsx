@@ -88,7 +88,7 @@ async function setup(as: "tree" | "list" = "tree") {
 }
 
 const card = (name: string) =>
-  screen.findByRole("button", { name: new RegExp(`^\\w+ ${name}( |$)`) });
+  screen.findByRole("button", { name: new RegExp(`^${name}( |$)`) });
 
 /** What a screen reader is told of it. */
 const said = (element: Element) => {
@@ -119,13 +119,13 @@ test("a card says its object's state in its list's words, and opens it; the open
     ),
   );
   const words = async (name: string) => said(await card(name));
-  expect(await words("web")).toBe("deployment web 1/2");
-  expect(await words("told")).toBe("gadget told Failing");
-  expect(await words("key")).toBe("secret key");
-  expect(await words("f")).toBe("fleet f controller");
-  expect(screen.queryByRole("button", { name: /Widget w/ })).toBeNull();
+  expect(await words("web")).toBe("web Deployment 1/2");
+  expect(await words("told")).toBe("told Gadget Failing");
+  expect(await words("key")).toBe("key Secret");
+  expect(await words("f")).toBe("f Fleet controller");
+  expect(screen.queryByRole("button", { name: /^w / })).toBeNull();
   const root = document.querySelector("[aria-current=page]");
-  expect(root && said(root)).toBe("widget w");
+  expect(root && said(root)).toBe("w Widget");
 
   fireEvent.click(await card("web"));
   fireEvent.click(await card("f"));

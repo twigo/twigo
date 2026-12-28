@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import type { ObjectRef, OwnedObject, Tree } from "@twigo/protocol";
-import { byKind, kindWord, treeShape } from "./model";
+import { byKind, treeShape } from "./model";
 
 const ref = (kind: string, name: string): ObjectRef => ({
   group: "example.com",
@@ -89,12 +89,4 @@ test("rows go by kind, then namespace and name", () => {
     node("a", ["w"], "Secret"),
   ];
   expect(byKind(owned).map(({ uid }) => uid)).toEqual(["c", "a", "b"]);
-});
-
-test("a kind's word is its name, else what kubectl calls it, else its capitals", () => {
-  expect(kindWord("Service", "svc")).toBe("service");
-  expect(kindWord("ConfigMap", "cm")).toBe("configmap");
-  expect(kindWord("Deployment", "deploy")).toBe("deploy");
-  expect(kindWord("EndpointSlice", undefined)).toBe("es");
-  expect(kindWord("Certificaterequest", undefined)).toBe("certificaterequest");
 });

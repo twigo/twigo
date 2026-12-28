@@ -63,7 +63,7 @@ const seen = (
 test("a tree that fits is shown whole, in the middle, at its own size at most", () => {
   const view = openingView(row, "w", { width: 1400, height: 700 });
   expect(view.zoom).toBe(1);
-  expect(seen(view, of(row, "o")).x).toBe((1400 - 1006) / 2);
+  expect(seen(view, of(row, "o")).x).toBe((1400 - (724 + CARD.width)) / 2);
   expect(seen(view, of(row, "w")).y).toBe((700 - CARD.height) / 2);
 });
 

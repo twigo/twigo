@@ -23,17 +23,6 @@ export interface TreeShape {
   readonly edges: readonly (readonly [from: string, to: string])[];
 }
 
-/** The most of a kind's name a card's column shows of it. */
-const WORD = 9;
-
-/** A kind in one word: its own name, else what kubectl calls it, else its capitals. */
-export function kindWord(kind: string, short: string | undefined): string {
-  const word = kind.toLowerCase();
-  if (word.length <= WORD) return word;
-  const capitals = kind.replace(/[^A-Z]/g, "").toLowerCase();
-  return short ?? (capitals.length > 1 ? capitals : word);
-}
-
 export function objectKey({ group, kind, namespace, name }: ObjectRef): string {
   return `${group}/${kind}/${namespace ?? ""}/${name}`;
 }

@@ -26,7 +26,7 @@ import { IconButton } from "@twigo/ui";
 import { kindIcon } from "../../kinds";
 import { refResource } from "../useObject";
 import { Card, type CardNode } from "./Card";
-import { kindWord, type TreeCard, type TreeShape } from "./model";
+import type { TreeCard, TreeShape } from "./model";
 import {
   CARD,
   openingView,
@@ -244,7 +244,6 @@ function Flow({
     shape.cards.map((card): CardNode => {
       const resource = refResource(resources, card.target);
       const position = at.get(card.id) ?? ORIGIN;
-      const word = kindWord(card.target.kind, resource?.shortNames[0]);
       const namespace =
         showsNamespace && card.role === "owned"
           ? (card.target.namespace ?? undefined)
@@ -258,10 +257,9 @@ function Flow({
         data: {
           card,
           icon: resource ? kindIcon(resource.gvr) : Hexagon,
-          word,
           namespace,
           tabbable,
-          read: JSON.stringify([position, card, word, namespace, tabbable]),
+          read: JSON.stringify([position, card, namespace, tabbable]),
         },
         style: { pointerEvents: "all" },
         domAttributes: { "aria-roledescription": undefined },

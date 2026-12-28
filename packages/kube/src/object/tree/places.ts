@@ -1,9 +1,8 @@
 import { Graph, layout } from "@dagrejs/dagre";
 import type { TreeShape } from "./model";
 
-/** Argo CD's card and spacing, v3.6.7, application-resource-tree.tsx. */
-export const CARD = { width: 282, height: 52 };
-const SPACING = { rankdir: "LR", nodesep: 25, ranksep: 80 } as const;
+export const CARD = { width: 256, height: 52 };
+const SPACING = { rankdir: "LR", nodesep: 25, ranksep: 56 } as const;
 
 /** Twigo's smallest text, 11 px, is 10 px at this zoom, the least it reads at. */
 export const READABLE_ZOOM = 0.9;

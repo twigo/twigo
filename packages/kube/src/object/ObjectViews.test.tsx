@@ -118,13 +118,13 @@ test("the Tree view draws the object's tree, in the details and in an editor, wh
   const details = screen.getByRole("complementary", { name: "Pod details" });
   await drawn(details);
   expect(
-    within(details).getByRole("button", { name: /^ConfigMap settings/ }),
+    within(details).getByRole("button", { name: /^settings ConfigMap/ }),
   ).toBeTruthy();
 
   fireEvent.click(screen.getByRole("button", { name: "Open in an editor" }));
   await settle();
   await drawn(document.body);
-  fireEvent.click(screen.getByRole("button", { name: /^ConfigMap settings/ }));
+  fireEvent.click(screen.getByRole("button", { name: /^settings ConfigMap/ }));
   await settle();
   expect(screen.getByRole("tab", { name: /settings/ })).toBeTruthy();
 });

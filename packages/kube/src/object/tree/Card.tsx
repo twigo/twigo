@@ -1,5 +1,6 @@
 import { Handle, Position, type Node, type NodeProps } from "@xyflow/react";
 import { Minus, type LucideIcon } from "lucide-react";
+import type { OwnedObject } from "@twigo/protocol";
 import { cn, StatusLabel } from "@twigo/ui";
 import { CAPTIONS, HEALTH_TONE } from "../../list/items";
 import { Age } from "../values";
@@ -10,7 +11,6 @@ export type CardNode = Node<
   {
     card: TreeCard;
     icon: LucideIcon;
-    word: string;
     namespace: string | undefined;
     /** Whether the canvas's one tab stop is here. */
     tabbable: boolean;
@@ -21,32 +21,34 @@ export type CardNode = Node<
 >;
 
 const CARD =
-  "flex size-full items-center gap-1 rounded-lg pr-3 text-left outline-none focus-visible:shadow-[var(--focus-ring)]";
+  "flex size-full items-center gap-1 rounded-lg pr-4 text-left outline-none focus-visible:shadow-[var(--focus-ring)]";
 
-/** An object of the tree, after Argo CD's card: its kind, name and state. */
+/** An object of the tree: its name, kind, age and state. */
 export function Card({ data }: NodeProps<CardNode>) {
-  const { card, icon: Icon, word, namespace, tabbable } = data;
+  const { card, icon: Icon, namespace, tabbable } = data;
   const { target } = card;
   const content = (
     <>
-      <span
-        role="img"
-        aria-label={target.kind}
-        className="flex w-16 shrink-0 flex-col items-center px-0.5 text-support"
-      >
-        <Icon className="size-4.5" />
-        <span className="w-full truncate text-center text-2xs">{word}</span>
-      </span>{" "}
+      <Icon aria-hidden className="mx-2.5 size-4.5 shrink-0 text-support" />
       <span className="flex min-w-0 flex-1 flex-col">
-        <span
-          className={cn(
-            "ident flex text-label",
-            card.role === "root" ? "font-semibold text-strong" : "text-content",
+        <span className="flex items-baseline gap-2">
+          <span
+            className={cn(
+              "ident flex min-w-0 text-label",
+              card.role === "root"
+                ? "font-semibold text-strong"
+                : "text-content",
+            )}
+          >
+            <Cut text={target.name} />
+          </span>{" "}
+          {card.role === "owned" && (
+            <span className="ml-auto shrink-0 text-2xs text-support">
+              <Age at={card.owned.created} />
+            </span>
           )}
-        >
-          <Cut text={target.name} />
         </span>{" "}
-        <State card={card} namespace={namespace} />
+        <About card={card} namespace={namespace} />
       </span>
     </>
   );
@@ -97,38 +99,41 @@ export function Card({ data }: NodeProps<CardNode>) {
   );
 }
 
-/** Its state in its list's words, where that list says one, and its age. */
-function State({
+/** Its kind, and what is known of it beside. */
+function About({
   card,
   namespace,
 }: {
   card: TreeCard;
   namespace: string | undefined;
 }) {
-  if (card.role === "owner")
-    return (
-      card.controller && (
-        <span className="text-2xs text-support">controller</span>
-      )
-    );
-  if (card.role === "root") return null;
-  const { health, status, created } = card.owned;
-  const word = status ?? (health && CAPTIONS[health]);
   return (
     <span className="flex min-w-0 items-center gap-2 text-2xs text-support">
-      {health ? (
-        <StatusLabel tone={HEALTH_TONE[health]}>{word}</StatusLabel>
-      ) : (
-        word && <span className="truncate">{word}</span>
-      )}{" "}
+      <span className="min-w-0 truncate">{card.target.kind}</span>{" "}
       {namespace !== undefined && (
         <span className="min-w-0">
           <Cut text={namespace} />
         </span>
       )}{" "}
-      <span className="ml-auto shrink-0">
-        <Age at={created} />
-      </span>
+      {card.role === "owner" && card.controller && (
+        <span className="ml-auto shrink-0">controller</span>
+      )}
+      {card.role === "owned" && <State {...card.owned} />}
+    </span>
+  );
+}
+
+/** Its state in its list's words, where that list says one. */
+function State({ health, status }: OwnedObject) {
+  const word = status ?? (health && CAPTIONS[health]);
+  if (!word) return null;
+  return (
+    <span className="ml-auto flex max-w-4/5 shrink-0">
+      {health ? (
+        <StatusLabel tone={HEALTH_TONE[health]}>{word}</StatusLabel>
+      ) : (
+        <span className="truncate">{word}</span>
+      )}
     </span>
   );
 }

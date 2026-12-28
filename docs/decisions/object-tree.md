@@ -14,7 +14,9 @@ An extension says what a custom kind owns (`owns`), so the objects of a product 
   The open object and its owners carry none: the object's is in the header above, and an owner is known by its reference alone.
 - **The core makes the tree** (`objects/tree.rs`); an extension gives kinds only, and cannot shape or colour a card.
 - **React Flow draws the canvas and dagre places the cards**, both in a chunk of their own that loads as a tree is first drawn.
-  A card is 282 by 52, with 80 between columns and 25 between cards, as Argo CD draws them ([`NODE_WIDTH`](https://github.com/argoproj/argo-cd/blob/v3.6.7/ui/src/app/applications/components/application-resource-tree/application-resource-tree.tsx#L127-L128), [`setGraph`](https://github.com/argoproj/argo-cd/blob/v3.6.7/ui/src/app/applications/components/application-resource-tree/application-resource-tree.tsx#L1045)).
+- **A card says its object's whole kind**, under the name, with the age and the state at its right end, by the owner's choice of 2026-12-28.
+  Argo CD puts it under the icon, by a table of short names, else whole in lower case ([`ResourceLabel`](https://github.com/argoproj/argo-cd/blob/v3.6.7/ui/src/app/applications/components/resource-label.ts)), and a column that narrow leaves of a custom kind its start or a code, such as `kcp`.
+  Without that column a card is 256 by 52 with 56 between columns, where Argo CD has 282 by 52 with 80 ([`NODE_WIDTH`](https://github.com/argoproj/argo-cd/blob/v3.6.7/ui/src/app/applications/components/application-resource-tree/application-resource-tree.tsx#L127-L128), [`setGraph`](https://github.com/argoproj/argo-cd/blob/v3.6.7/ui/src/app/applications/components/application-resource-tree/application-resource-tree.tsx#L1045)), and 25 between cards as there.
 - **Cards keep the core's order.**
   dagre's order heuristic is off ([`disableOptimalOrderHeuristic`](https://github.com/dagrejs/dagre/blob/v3.1.5/lib/order/index.ts#L41)), which would move them to cross fewer edges as others come and go.
 - **The view is the person's.**
@@ -23,6 +25,7 @@ An extension says what a custom kind owns (`owns`), so the objects of a product 
 - **A card with more than 100 children starts folded.**
 - **Rows are the second view** of the same data, at every depth.
   One button changes between the two, and the choice is one for all objects and is kept.
+  The details beside a list start with the tree too, by the owner's choice: at their narrowest, 320 px, they show the open object and the edge of the next column, and the rest by a pan.
 - **The rows are one table.**
   Both of its lists' names start past the longest kind of either, and WebKit lays a table out again where it changed, a grid in whole.
 - **No menu on a card, no selection, no dragging, no minimap**: a click opens the object.
@@ -52,6 +55,8 @@ An extension says what a custom kind owns (`owns`), so the objects of a product 
 | 1,501 | Chrome | 728 ms        | 17 ms (150 ms)           | 102 ms (219 ms)   |
 
 In brackets, the same with every node object made anew.
+The card had its first form then, 282 wide with the short kind under the icon.
+The present one cost the same beside it on a busier machine, 501 cards in WebKit: 535, 36 and 79 ms against 534, 35 and 83 ms.
 
 The same trees as rows, in the table they are and, in brackets, in one CSS grid:
 
