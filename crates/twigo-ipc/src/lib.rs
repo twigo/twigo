@@ -95,7 +95,7 @@ pub use object::{
     EmbeddedList, EventList, Field, Finding, FindingLogs, Fold, GetValues, Header, Label, Measure,
     ObjectBatch, ObjectEvent, ObjectParts, ObjectQuery, ObjectRef, OpenObject, Overview,
     OwnedObject, OwnerRef, Printed, ReplicaSetPods, Replicas, Section, SetParts, Span, Tone, Tree,
-    TreeNode, TreeValue, UnreadKind, Usage, Value, Vital,
+    TreeNode, TreeValue, UnreadHealth, UnreadKind, Usage, Value, Vital,
 };
 pub use page::{PageId, SEND_HEADER};
 pub use report::{Fact, FactId, Hidden, OpenIssue, Report, SaveReport};

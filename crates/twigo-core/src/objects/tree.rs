@@ -13,8 +13,8 @@ use twigo_cache::table::Row;
 use twigo_cache::view::Judge;
 use twigo_extension::Extensions;
 use twigo_ipc::{
-    ErrorCode, IpcError, ObjectRef, OwnedObject, OwnerRef, Parts, PodsJoin, Tree, UnreadKind,
-    ViewState,
+    ErrorCode, IpcError, ObjectRef, OwnedObject, OwnerRef, Parts, PodsJoin, Tree, UnreadHealth,
+    UnreadKind, ViewState,
 };
 use twigo_kinds::{Kind, PODS, REPLICA_SETS};
 
@@ -141,7 +141,7 @@ impl Follower {
             return None;
         }
 
-        let (owned, reached) = self.walk();
+        let (owned, reached, health_unread) = self.walk();
         let (group, _) = twigo_kinds::group_version(object);
         let owner_kinds: Vec<(String, String, bool)> = std::iter::once((
             group.to_owned(),
@@ -235,6 +235,7 @@ impl Follower {
             owners: self.owners.clone(),
             owned,
             unavailable,
+            health_unread,
             listed: discovered
                 && self.kinds.iter().all(|followed| {
                     followed.rows.is_err()
@@ -290,8 +291,9 @@ impl Follower {
     }
 
     /// What the open object owns at every depth, each object once, an owner before what it owns,
-    /// and the places in `kinds` of those the tree has objects of.
-    fn walk(&mut self) -> (Vec<OwnedObject>, HashSet<usize>) {
+    /// the places in `kinds` of those the tree has objects of, and whose health an extension's rule
+    /// could not tell.
+    fn walk(&mut self) -> (Vec<OwnedObject>, HashSet<usize>, Vec<UnreadHealth>) {
         #[cfg(test)]
         WALKS.with(|walks| walks.set(walks.get() + 1));
         let direct = self.joined(&[PODS]);
@@ -378,12 +380,25 @@ impl Follower {
                 }
             })
             .collect();
-        for followed in &mut self.kinds {
-            if let Some(judge) = &mut followed.judge {
+        let mut health_unread: Vec<UnreadHealth> = self
+            .kinds
+            .iter_mut()
+            .filter_map(|followed| {
+                let judge = followed.judge.as_mut()?;
                 judge.retain(|uid| placed.contains(uid));
-            }
-        }
-        (owned, found.iter().map(|&(at, ..)| at).collect())
+                Some(UnreadHealth {
+                    unread: judge.health_unread()?,
+                    group: followed.owned.resource.group.clone(),
+                    kind: followed.owned.kind.clone(),
+                })
+            })
+            .collect();
+        health_unread.sort_by(|a, b| (&a.kind, &a.group).cmp(&(&b.kind, &b.group)));
+        (
+            owned,
+            found.iter().map(|&(at, ..)| at).collect(),
+            health_unread,
+        )
     }
 
     /// Follows the `wanted` kinds and lets go of the others, and says whether they are other ones

@@ -3211,6 +3211,10 @@ owned: Array<OwnedObject>,
  */
 unavailable: Array<UnreadKind>, 
 /**
+ * The kinds of which an extension's rule failed on an object here.
+ */
+health_unread: Array<UnreadHealth>, 
+/**
  * Each kind of the tree has been read or refused: false while some are
  * still coming.
  */
@@ -3256,6 +3260,15 @@ line: number,
  * The path its `# Source:` comment names, if it has one.
  */
 source: string | null, };
+
+/**
+ * A kind of owned objects of which an extension's rule could not tell the health of some.
+ */
+export type UnreadHealth = { group: string, kind: string, 
+/**
+ * Counts the objects of the kind in the tree.
+ */
+unread: HealthUnread, };
 
 /**
  * A kind of owned objects that could not be read.

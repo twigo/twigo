@@ -233,6 +233,7 @@ test("a part of an object that was never read says only that", async () => {
           events: { events: [], listed: false, unavailable: REFUSED },
           tree: {
             root: "uid-web",
+            health_unread: [],
             owners: [],
             owned: [],
             unavailable: [

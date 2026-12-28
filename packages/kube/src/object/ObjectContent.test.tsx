@@ -33,6 +33,7 @@ function tree(rest: Partial<Tree> = {}, clusterScoped = false) {
     owners: [],
     owned: [],
     unavailable: [],
+    health_unread: [],
     listed: true,
     ...rest,
   };

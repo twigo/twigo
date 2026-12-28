@@ -433,6 +433,24 @@ impl Judge {
         self.asked.retain(|uid, _| shown(uid));
     }
 
+    /// What an extension's rule could not tell of the rows asked, as [`QueryView::health_unread`]
+    /// says it of a list's.
+    pub fn health_unread(&mut self) -> Option<HealthUnread> {
+        let Some(Rule::Told(rule)) = &self.rule else {
+            return None;
+        };
+        let rows = self
+            .asked
+            .values()
+            .filter(|(_, health)| health.is_none())
+            .count();
+        if rows == 0 {
+            self.told.forget_why();
+        }
+        self.told
+            .unread_of(rule, u32::try_from(rows).unwrap_or(u32::MAX))
+    }
+
     #[cfg(test)]
     pub(super) fn evaluations(&self) -> u32 {
         self.told.evaluations
@@ -510,6 +528,15 @@ impl Told {
             }
         }
         None
+    }
+
+    /// What `rule` could not tell of `rows` rows, none where there are none.
+    fn unread_of(&self, rule: &HealthRule, rows: u32) -> Option<HealthUnread> {
+        (rows > 0).then(|| HealthUnread {
+            rows,
+            extension: rule.extension_title.to_string(),
+            message: self.message.clone().unwrap_or_default(),
+        })
     }
 
     /// Takes back a row it told no health of.
@@ -619,11 +646,7 @@ impl QueryView {
         let Some(Rule::Told(rule)) = &self.spec.health else {
             return None;
         };
-        (self.told.unread > 0).then(|| HealthUnread {
-            rows: self.told.unread,
-            extension: rule.extension_title.to_string(),
-            message: self.told.message.clone().unwrap_or_default(),
-        })
+        self.told.unread_of(rule, self.told.unread)
     }
 
     /// The health of a row as it is placed, and whether an extension's rule answered it. The

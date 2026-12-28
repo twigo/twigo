@@ -15,7 +15,8 @@ use twigo_cache::hub::{Hub, Query, RowFormat, Through};
 use twigo_cache::view::Spec;
 use twigo_extension::{Extension, Extensions};
 use twigo_ipc::{
-    ErrorCode, Gvr, ListQuery, ObjectBatch, ObjectParts, OwnedObject, RowHealth, Tree, ViewState,
+    ErrorCode, Gvr, ListQuery, ObjectBatch, ObjectParts, OwnedObject, RowHealth, Tree,
+    UnreadHealth, ViewState,
 };
 use twigo_kinds::{DEPLOYMENTS, Resource};
 use twigo_kube::client::{Budgets, Clients};
@@ -822,6 +823,56 @@ async fn a_node_takes_its_health_from_the_rule_of_an_extension_as_the_rule_comes
         |_| true,
     )
     .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_rule_of_an_extension_that_fails_is_said_by_kind_with_how_many_and_why_until_it_tells_them()
+ {
+    fn gadget(fake: &Fake, name: &str, phase: &str) {
+        let fields = json!({ "status": { "phase": phase } });
+        put_with(
+            fake,
+            "example.com",
+            "gadgets",
+            Some("a"),
+            name,
+            &["w"],
+            fields,
+        );
+    }
+    let fake = cluster();
+    gadget(&fake, "bad", "Down");
+    gadget(&fake, "worse", "Broken");
+    gadget(&fake, "fine", "healthy");
+    let extensions = vec![
+        says("one", "Widget", &[GADGET]),
+        gadget_health("cells.Phase"),
+    ];
+    let mut tab = Tab::open(fake, extensions);
+    let tree = tab.rest().await;
+    assert_eq!(said(&tree, "fine"), (Some(RowHealth::Healthy), None));
+    assert_eq!(said(&tree, "bad"), (None, None));
+    let [untold] = &tree.health_unread[..] else {
+        panic!("{tree:#?}");
+    };
+    let UnreadHealth {
+        group,
+        kind,
+        unread,
+    } = untold;
+    assert_eq!(
+        (group.as_str(), kind.as_str(), unread.rows),
+        ("example.com", "Gadget", 2)
+    );
+    assert_eq!(unread.extension, "Gadgets");
+    assert!(!unread.message.is_empty(), "{tree:#?}");
+
+    gadget(&tab.fake, "bad", "failing");
+    gadget(&tab.fake, "worse", "pending");
+    let tree = tab
+        .until(|tree| tree.health_unread.is_empty(), |_| true)
+        .await;
+    assert_eq!(said(&tree, "worse"), (Some(RowHealth::Pending), None));
 }
 
 #[tokio::test(start_paused = true)]

@@ -6,7 +6,9 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::{Gvr, History, IpcError, MetricsState, RowHealth, SubscriptionId, ViewState};
+use crate::{
+    Gvr, HealthUnread, History, IpcError, MetricsState, RowHealth, SubscriptionId, ViewState,
+};
 
 /// Names one object of a space.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -593,6 +595,8 @@ pub struct Tree {
     pub owned: Vec<OwnedObject>,
     /// The kinds of the tree that could not be read.
     pub unavailable: Vec<UnreadKind>,
+    /// The kinds of which an extension's rule failed on an object here.
+    pub health_unread: Vec<UnreadHealth>,
     /// Each kind of the tree has been read or refused: false while some are
     /// still coming.
     pub listed: bool,
@@ -630,4 +634,13 @@ pub struct UnreadKind {
     pub group: String,
     pub kind: String,
     pub error: IpcError,
+}
+
+/// A kind of owned objects of which an extension's rule could not tell the health of some.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct UnreadHealth {
+    pub group: String,
+    pub kind: String,
+    /// Counts the objects of the kind in the tree.
+    pub unread: HealthUnread,
 }
