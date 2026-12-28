@@ -206,6 +206,7 @@ export function registerKube(workbench: Workbench): void {
           connections={services.connections}
           overviews={services.overviews}
           pages={services.pages}
+          trees={services.trees}
           tabs={objectTabs}
           edits={services.edits}
           marks={services.marks}

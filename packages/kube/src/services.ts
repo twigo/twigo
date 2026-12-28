@@ -12,6 +12,7 @@ import { createEdits, type EditServices } from "./edit/services";
 import { UserExtensions } from "./extensions/service";
 import { OverviewStates } from "./object/overviewStates";
 import { PageStates } from "./object/pageStates";
+import { TreeStates } from "./object/tree/states";
 import { ReleaseStates } from "./helm/states";
 import { RevisionMarks } from "./rollout/marks";
 import { ListPresets } from "./presets";
@@ -41,6 +42,8 @@ export interface ListServices {
   readonly overviews: OverviewStates;
   /** Each Overview's filter and place, by its editor's URI. */
   readonly pages: PageStates;
+  /** How trees are shown and, by editor, what of each the person looks at. */
+  readonly trees: TreeStates;
   /** What RBAC lets the person do, for the `capability.*` keys. */
   readonly capabilities: Capabilities;
   /** Each YAML editor's working copy, preview and schema. */
@@ -61,12 +64,14 @@ export function createServices(workbench: Workbench): ListServices {
   const pages = new PageStates();
   const releases = new ReleaseStates();
   const marks = new RevisionMarks();
+  const trees = new TreeStates(workbench.state);
   workbench.editors.onClose((uri) => {
     states.closed(uri);
     capabilities.closed(uri);
     pages.closed(uri);
     releases.closed(uri);
     marks.closed(uri);
+    trees.closed(uri);
   });
   const discovery = new Discovery(workbench);
   const connections = new Connections();
@@ -89,6 +94,7 @@ export function createServices(workbench: Workbench): ListServices {
     totals,
     overviews: new OverviewStates(),
     pages,
+    trees,
     capabilities,
     edits: createEdits(workbench),
     releases,

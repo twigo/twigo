@@ -1,28 +1,14 @@
 import { ChevronRight } from "lucide-react";
 import type { ExtensionPreview, PreviewRow, RowHealth } from "@twigo/protocol";
-import {
-  Callout,
-  cn,
-  Count,
-  PropertyList,
-  StatusDot,
-  type Tone,
-} from "@twigo/ui";
-import { CAPTIONS } from "../list/items";
+import { Callout, cn, Count, PropertyList, StatusDot } from "@twigo/ui";
+import { CAPTIONS, HEALTH_TONE } from "../list/items";
 import { Sentence, ValueView } from "../object/values";
-
-const DOT: Readonly<Record<RowHealth, Tone>> = {
-  failing: "error",
-  pending: "warn",
-  healthy: "ok",
-  finished: "idle",
-};
 
 function HealthDot({ health }: { health: RowHealth | null }) {
   return health === null ? (
     <StatusDot tone="idle" />
   ) : (
-    <StatusDot tone={DOT[health]} label={CAPTIONS[health]} />
+    <StatusDot tone={HEALTH_TONE[health]} label={CAPTIONS[health]} />
   );
 }
 

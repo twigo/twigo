@@ -47,6 +47,8 @@ import { ObjectContent } from "./ObjectContent";
 import { ObjectHeader } from "./ObjectHeader";
 import { noContainerRuns } from "./noContainerRuns";
 import { ObjectViews } from "./ObjectViews";
+import { TreeTab } from "./tree/TreeTab";
+import type { TreeStates } from "./tree/states";
 import { FULL_PAGE, useHeld } from "./pageStage";
 import { PropertyColumns } from "./propertyColumns";
 import type { OverviewStates } from "./overviewStates";
@@ -85,6 +87,7 @@ type ObjectEditorProps = EditorProps & {
   connections: Connections;
   overviews: OverviewStates;
   pages: PageStates;
+  trees: TreeStates;
   tabs: ObjectTabs;
   edits: EditServices;
   marks: RevisionMarks;
@@ -99,6 +102,7 @@ function ObjectPage({
   connections,
   overviews,
   pages,
+  trees,
   tabs,
   edits,
   marks,
@@ -352,6 +356,22 @@ function ObjectPage({
               snapshot={snapshot}
               values={values}
               reveal={reveal}
+              tree={(tree) => (
+                <TreeTab
+                  tree={tree}
+                  self={{
+                    group: input.gvr.group,
+                    version: input.gvr.version,
+                    kind: known?.kind ?? input.gvr.resource,
+                    namespace: input.namespace ?? null,
+                    name: input.name,
+                  }}
+                  uri={uri}
+                  states={trees}
+                  resources={resources.state === "ready" ? resources.value : []}
+                  onOpen={open}
+                />
+              )}
               onOpen={open}
               onEvents={() => {
                 tabs.set(uri, "events");

@@ -172,6 +172,7 @@ export type {
   OwnedObject,
   OwnerRef,
   Tree,
+  UnreadHealth,
   ReplicaSetPods,
   Replicas,
   Revision,

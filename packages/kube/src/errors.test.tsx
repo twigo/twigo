@@ -7,9 +7,10 @@ import { testWorkbench } from "@twigo/workbench/fake";
 import { RequestDetail } from "./approvals/RequestDetail";
 import { FailedBar } from "./edit/answers";
 import { Previews } from "./edit/previews";
-import { ObjectContent, TreeView } from "./object/ObjectContent";
+import { ObjectContent } from "./object/ObjectContent";
 import { Events } from "./object/Overview";
 import { PageStates } from "./object/pageStates";
+import { TreeList } from "./object/tree/TreeList";
 import { registerKube } from "./register";
 import { ViewStatus } from "./ViewStatus";
 import { ending } from "./xterm/words";
@@ -89,6 +90,7 @@ test("an object that cannot be read says its code under the message too", () => 
       snapshot={{ ...INITIAL_OBJECT, status: { state: "error", error } }}
       values={{} as never}
       yaml={() => <p>the live editor</p>}
+      tree={() => null}
       onOpen={() => undefined}
       onEvents={() => undefined}
     />,
@@ -134,7 +136,7 @@ test("what could not be listed for an object, and a dry run's refusal in an appr
   } as const;
   const pods = { group: "", kind: "Pod", error: unavailable };
   render(
-    <TreeView
+    <TreeList
       tree={{
         root: "uid-a",
         owners: [],
@@ -144,6 +146,7 @@ test("what could not be listed for an object, and a dry run's refusal in an appr
         listed: true,
       }}
       clusterScoped={false}
+      notes={null}
       onOpen={() => undefined}
     />,
   );

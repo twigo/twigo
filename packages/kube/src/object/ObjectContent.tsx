@@ -7,22 +7,12 @@ import {
   type ObjectSnapshot,
   type Tree,
 } from "@twigo/protocol";
-import {
-  cn,
-  CutInTheMiddle,
-  EmptyState,
-  LinkButton,
-  Skeleton,
-} from "@twigo/ui";
-import {
-  ErrorMessage,
-  isClusterFailure,
-  useClusterLine,
-} from "@twigo/workbench";
+import { cn, EmptyState } from "@twigo/ui";
+import { useClusterLine } from "@twigo/workbench";
 import { NotRead, ViewStatus } from "../ViewStatus";
 import { objectProblem, type ObjectProblem } from "../viewProblem";
 import { Manifest } from "../edit/Manifest";
-import { FLOOR } from "./headerStage";
+import { Coming } from "./Coming";
 import { Events, Overview, type OverviewProps } from "./Overview";
 import type { PageStates } from "./pageStates";
 import { keepPlace } from "./place";
@@ -52,6 +42,7 @@ export function ObjectContent({
   yaml,
   kept,
   history,
+  tree,
   onOpen,
   onLogs,
   onEvents,
@@ -85,6 +76,8 @@ export function ObjectContent({
   kept?: (problem: ObjectProblem | undefined) => ReactNode;
   /** The History view of a workload, which draws its revisions. */
   history?: (history: History) => ReactNode;
+  /** The Tree view, which fills the panel. */
+  tree: (tree: Tree) => ReactNode;
   onOpen: (target: ObjectRef) => void;
   onLogs?: OverviewProps["onLogs"];
   onEvents: OverviewProps["onEvents"];
@@ -114,7 +107,7 @@ export function ObjectContent({
         tab === "yaml" || tab === "history"
           ? "overflow-hidden"
           : "overflow-auto",
-        (tab === "events" || tab === "tree") && "p-3 text-body",
+        tab === "events" && "p-3 text-body",
       )}
     >
       {tab === "overview" && (
@@ -181,13 +174,7 @@ export function ObjectContent({
           has={snapshot.tree !== undefined}
           onReopen={onReopen}
         >
-          {snapshot.tree && (
-            <TreeView
-              tree={snapshot.tree}
-              onOpen={onOpen}
-              clusterScoped={object.startsWith("/")}
-            />
-          )}
+          {snapshot.tree && tree(snapshot.tree)}
         </Shown>
       )}
     </div>
@@ -224,149 +211,4 @@ function Shown({
   if (!has && lined && !showsRows(status)) return <NotRead />;
   if (!has) return <Coming className="p-3" />;
   return children;
-}
-
-function Coming({ className }: { className?: string }) {
-  return (
-    <div aria-busy className={cn("flex flex-col gap-2", className)}>
-      <Skeleton className="h-4 w-1/3" />
-      <Skeleton className="h-4 w-1/2" />
-    </div>
-  );
-}
-
-/** An object's owners and all it owns, and what of those is not read. */
-export function TreeView({
-  tree,
-  clusterScoped,
-  onOpen,
-}: {
-  tree: Tree;
-  /** Whether the object has no namespace: it may then own objects in any, which each says. */
-  clusterScoped: boolean;
-  onOpen: (target: ObjectRef) => void;
-}) {
-  return (
-    <div className="flex flex-col gap-4">
-      <TreeList title="Owners">
-        {tree.owners.length === 0 ? (
-          <None />
-        ) : (
-          <Rows>
-            <Objects objects={tree.owners} onOpen={onOpen} />
-          </Rows>
-        )}
-      </TreeList>
-      <Owned tree={tree} clusterScoped={clusterScoped} onOpen={onOpen} />
-    </div>
-  );
-}
-
-/** What it owns: what was read, then each kind that was not, with why. */
-function Owned({
-  tree: { owned, unavailable, listed },
-  clusterScoped,
-  onOpen,
-}: {
-  tree: Tree;
-  clusterScoped: boolean;
-  onOpen: (target: ObjectRef) => void;
-}) {
-  const lined = useClusterLine();
-  const told = unavailable.filter(
-    ({ error }) => !(lined && isClusterFailure(error.code)),
-  );
-  const unread = !listed || told.length < unavailable.length;
-  return (
-    <TreeList title="Owns">
-      {owned.length + told.length > 0 && (
-        <Rows>
-          <Objects
-            objects={owned}
-            showsNamespace={clusterScoped}
-            onOpen={onOpen}
-          />
-          {told.map(({ group, kind, error }) => (
-            <Row key={`${group}/${kind}`} kind={kind}>
-              <span className="text-error">
-                <ErrorMessage error={error} />
-              </span>
-            </Row>
-          ))}
-        </Rows>
-      )}
-      {unread &&
-        (lined ? <p className="text-support">Not read yet.</p> : <Coming />)}
-      {!unread && owned.length + told.length === 0 && <None />}
-    </TreeList>
-  );
-}
-
-function TreeList({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <section aria-label={title}>
-      <h3 className="mb-1 text-xs font-semibold text-support">{title}</h3>
-      {children}
-    </section>
-  );
-}
-
-function None() {
-  return <p className="text-support">None</p>;
-}
-
-/** Rows whose second column starts past the longest of their kinds. */
-function Rows({ children }: { children: ReactNode }) {
-  return (
-    <ul className="grid grid-cols-[fit-content(50%)_minmax(0,1fr)] gap-x-2">
-      {children}
-    </ul>
-  );
-}
-
-function Row({ kind, children }: { kind: string; children: ReactNode }) {
-  return (
-    <li className="col-span-full grid grid-cols-subgrid items-baseline">
-      <span className="min-w-28 truncate text-support">{kind}</span> {children}
-    </li>
-  );
-}
-
-function Objects({
-  objects,
-  showsNamespace = false,
-  onOpen,
-}: {
-  objects: readonly { target: ObjectRef; controller?: boolean }[];
-  showsNamespace?: boolean;
-  onOpen: (target: ObjectRef) => void;
-}) {
-  return objects.map(({ target, controller }) => (
-    <Row
-      key={`${target.group}/${target.kind}/${target.namespace ?? ""}/${target.name}`}
-      kind={target.kind}
-    >
-      <span className="flex min-w-0 flex-wrap items-baseline gap-x-2">
-        <LinkButton
-          onClick={() => {
-            onOpen(target);
-          }}
-          className="max-w-full truncate"
-        >
-          {target.name}
-        </LinkButton>{" "}
-        {showsNamespace && target.namespace !== null && (
-          <span className="max-w-full text-support">
-            <CutInTheMiddle
-              inline
-              text={target.namespace}
-              floor={FLOOR}
-              separator="-"
-            />
-          </span>
-        )}{" "}
-        {controller && <span className="text-xs text-support">controller</span>}
-      </span>
-    </Row>
-  ));
 }

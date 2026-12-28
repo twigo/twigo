@@ -6,7 +6,7 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { createFake } from "@twigo/protocol/testing";
+import { createFake, objectBatch } from "@twigo/protocol/testing";
 import { withScreenSize } from "@twigo/ui/testing";
 import { serving } from "../../test/cluster";
 import { openList } from "../../test/fake";
@@ -70,6 +70,63 @@ test("the details and an editor show the same views, in a row above the object's
       .getAllByRole("tabpanel", { name: "Tree" })
       .some((each) => !each.closest("aside")),
   ).toBe(true);
+});
+
+test("the Tree view draws the object's tree, in the details and in an editor, where a card opens its object", async () => {
+  const fake = serving(createFake());
+  await openList(fake);
+  const [first] = screen.getAllByRole("row").slice(1);
+  if (!first) throw new Error("no rows");
+  fireEvent.click(first);
+  await settle();
+  const owned = {
+    uid: "uid-owned",
+    target: {
+      group: "",
+      version: "v1",
+      kind: "ConfigMap",
+      namespace: "default",
+      name: "settings",
+    },
+    owners: ["uid-root"],
+    health: null,
+    status: null,
+    created: null,
+  };
+  const drawn = async (place: HTMLElement) => {
+    fireEvent.click(within(place).getByRole("tab", { name: "Tree" }));
+    await settle();
+    const opens = fake.streams("object_open");
+    act(() => {
+      opens[opens.length - 1]?.push(
+        objectBatch({
+          tree: {
+            root: "uid-root",
+            owners: [],
+            owned: [owned],
+            unavailable: [],
+            health_unread: [],
+            listed: true,
+          },
+        }),
+      );
+    });
+    await act(() => vi.dynamicImportSettled());
+    await settle();
+  };
+
+  const details = screen.getByRole("complementary", { name: "Pod details" });
+  await drawn(details);
+  expect(
+    within(details).getByRole("button", { name: /^ConfigMap settings/ }),
+  ).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("button", { name: "Open in an editor" }));
+  await settle();
+  await drawn(document.body);
+  fireEvent.click(screen.getByRole("button", { name: /^ConfigMap settings/ }));
+  await settle();
+  expect(screen.getByRole("tab", { name: /settings/ })).toBeTruthy();
 });
 
 test("`/` with the focus in the details opens a filter in the views row, which hides what does not match and says what did; the list keeps its own `/`", async () => {

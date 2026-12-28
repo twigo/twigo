@@ -61,6 +61,10 @@
       "version": 1,
       "value": "prod-eu"
     },
+    "tree/view": {
+      "version": 1,
+      "value": "list"
+    },
     "window/zoom": {
       "version": 1,
       "value": 1.3

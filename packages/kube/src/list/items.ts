@@ -4,6 +4,7 @@ import {
   LINE_HEIGHT,
   ROW_HEIGHT,
   type GridRun,
+  type Tone,
 } from "@twigo/ui";
 
 /** What a caption says over the rows of each health. */
@@ -12,6 +13,13 @@ export const CAPTIONS: Readonly<Record<RowHealth, string>> = {
   pending: "Pending",
   healthy: "Healthy",
   finished: "Finished",
+};
+
+export const HEALTH_TONE: Readonly<Record<RowHealth, Tone>> = {
+  failing: "error",
+  pending: "warn",
+  healthy: "ok",
+  finished: "idle",
 };
 
 /** The id of a group's item in the grid: no row's id starts so, so the two never meet. */

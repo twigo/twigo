@@ -19,6 +19,7 @@ import { noContainerRuns } from "./object/noContainerRuns";
 import { ObjectHeader } from "./object/ObjectHeader";
 import { LABEL_COLUMN, ObjectContent } from "./object/ObjectContent";
 import { ObjectViews } from "./object/ObjectViews";
+import { TreeTab } from "./object/tree/TreeTab";
 import { objectTabs, viewOf } from "./object/tabs";
 import { Vitals } from "./object/Vitals";
 import { useHeader } from "./object/useHeader";
@@ -275,6 +276,22 @@ function Panel({
             snapshot={snapshot}
             values={values}
             reveal={reveal}
+            tree={(tree) => (
+              <TreeTab
+                tree={tree}
+                self={{
+                  group,
+                  version,
+                  kind,
+                  namespace: namespace ?? null,
+                  name,
+                }}
+                uri={uri}
+                states={services.trees}
+                resources={resources.state === "ready" ? resources.value : []}
+                onOpen={open}
+              />
+            )}
             history={(history) => (
               <RevisionHistory
                 editor={object}
