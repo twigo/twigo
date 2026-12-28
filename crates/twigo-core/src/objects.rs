@@ -656,15 +656,13 @@ impl Batches for Open {
                 self.history = history(json, revisions);
                 self.dirty.history = true;
             }
-            if self.parts.tree && held.tree.is_none() {
+            if self.parts.tree {
                 let namespace = self.target.namespace.as_deref();
-                let follower = tree::Follower::new(uid.clone(), json, namespace, &self.set);
-                self.tree = follower.unread();
-                self.dirty.tree = true;
-                held.tree = Some(follower);
-            }
-            if let Some(tree) = &mut held.tree
-                && let Some(found) = tree
+                let started = held.tree.is_none();
+                let tree = held.tree.get_or_insert_with(|| {
+                    tree::Follower::new(uid.clone(), json, namespace, &self.set)
+                });
+                let found = tree
                     .look(
                         json,
                         changed,
@@ -674,10 +672,11 @@ impl Batches for Open {
                         &self.target,
                     )
                     .await
-                && found != self.tree
-            {
-                self.tree = found;
-                self.dirty.tree = true;
+                    .or_else(|| started.then(|| tree.unread()));
+                if let Some(found) = found.filter(|found| *found != self.tree) {
+                    self.tree = found;
+                    self.dirty.tree = true;
+                }
             }
         }
 

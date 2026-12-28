@@ -5,8 +5,9 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
+use futures::FutureExt;
 use serde_json::Value;
-use twigo_cache::hub::{Delta, Hub, Query, RowFormat, Subscription, Through, pods_join};
+use twigo_cache::hub::{Delta, Hub, Query, RowFormat, Subscription, Through, pods_join, refused};
 use twigo_cache::owners::Owners;
 use twigo_cache::request::Selectors;
 use twigo_cache::table::Row;
@@ -141,7 +142,72 @@ impl Follower {
             return None;
         }
 
-        let (owned, reached, health_unread) = self.walk();
+        // A tree is told only of the kinds it was walked with, so that no object of a kind that was
+        // let go stays in it.
+        let (owned, unknown, health_unread) = loop {
+            let (owned, reached, health_unread) = self.walk();
+            let (wanted, unknown) = self.wanted(object, reached, discovery, target);
+            let held = self.kinds.len();
+            if !self.follow(wanted, hub, target).await {
+                break (owned, unknown, health_unread);
+            }
+            // What was let go a moment ago, or is shown elsewhere, is read already and goes into
+            // this tree; for the rest a look comes by itself.
+            self.drain();
+            if self.kinds.len() <= held || !self.settled() {
+                self.stale = true;
+                return None;
+            }
+        };
+
+        let mut unavailable: Vec<UnreadKind> = self
+            .kinds
+            .iter()
+            .filter_map(|followed| {
+                let error = match &followed.rows {
+                    Ok(_) => left_out(&followed.owned.kind, followed.stood.as_ref()?),
+                    Err(error) => Some(error.clone()),
+                }?;
+                Some(UnreadKind {
+                    group: followed.owned.resource.group.clone(),
+                    kind: followed.owned.kind.clone(),
+                    error,
+                })
+            })
+            .collect();
+        unavailable.extend(unknown);
+        unavailable.sort_by(|a, b| (&a.kind, &a.group).cmp(&(&b.kind, &b.group)));
+
+        Some(Tree {
+            root: self.uid.to_string(),
+            owners: self.owners.clone(),
+            owned,
+            unavailable,
+            health_unread,
+            listed: self.settled()
+                && self
+                    .served
+                    .as_ref()
+                    .is_none_or(|served| served.answer().is_some()),
+        })
+    }
+
+    /// Each kind has been read or refused.
+    fn settled(&self) -> bool {
+        self.kinds.iter().all(|followed| {
+            followed.rows.is_err() || followed.stood.as_ref().is_some_and(|stood| stood.settled)
+        })
+    }
+
+    /// The kinds that the open object and those of the tree, at the places `reached` in `kinds`,
+    /// may own, and those of them that discovery failed to find.
+    fn wanted(
+        &mut self,
+        object: &Value,
+        reached: HashSet<usize>,
+        discovery: &(dyn Fn() -> Following + Send + Sync),
+        target: &Target,
+    ) -> (Vec<OwnedKind>, Vec<UnreadKind>) {
         let (group, _) = twigo_kinds::group_version(object);
         let owner_kinds: Vec<(String, String, bool)> = std::iter::once((
             group.to_owned(),
@@ -160,12 +226,15 @@ impl Follower {
         .collect();
         let said: Vec<_> = owner_kinds
             .iter()
-            .map(|(group, kind, _)| set.owns(group, kind))
+            .map(|(group, kind, _)| self.set.owns(group, kind))
             .collect();
         if said.iter().all(Vec::is_empty) {
             self.served = None;
         } else if self.served.is_none() {
-            self.served = Some(Served::new(discovery()));
+            let mut served = Served::new(discovery());
+            // What the context's follower holds already is known at once.
+            let _ = served.changed().now_or_never();
+            self.served = Some(served);
         }
         let answer = self.served.as_ref().and_then(Served::answer);
         let resources = answer.and_then(Result::ok).unwrap_or_default();
@@ -181,46 +250,15 @@ impl Follower {
                 }
             }
         }
-        let discovered = self.served.is_none() || answer.is_some();
-        let failed = answer.and_then(Result::err).cloned();
-        // A tree is told only of the kinds it was walked with, so that no object of a kind that was
-        // let go stays in it; the look that walks the new ones comes by itself.
-        if self.follow(wanted, hub, target).await {
-            self.stale = true;
-            return None;
-        }
-
-        let mut unavailable: Vec<UnreadKind> = self
-            .kinds
-            .iter()
-            .filter_map(|followed| {
-                let error = match &followed.rows {
-                    Ok(_) => followed.stood.as_ref().and_then(|stood| {
-                        stood
-                            .status
-                            .refusal()
-                            .or_else(|| left_out(&followed.owned.kind, stood.parts.omitted))
-                    }),
-                    Err(error) => Some(error.clone()),
-                }?;
-                Some(UnreadKind {
-                    group: followed.owned.resource.group.clone(),
-                    kind: followed.owned.kind.clone(),
-                    error,
-                })
-            })
-            .collect();
-        if let Some(error) = failed {
+        let mut unknown: Vec<UnreadKind> = Vec::new();
+        if let Some(Err(error)) = answer {
             for said in said.iter().flatten() {
-                let known = self
-                    .kinds
-                    .iter()
-                    .any(|followed| followed.owned.is(&said.group, &said.kind))
-                    || unavailable
+                let known = wanted.iter().any(|one| one.is(&said.group, &said.kind))
+                    || unknown
                         .iter()
                         .any(|unread| unread.group == said.group && unread.kind == said.kind);
                 if !known {
-                    unavailable.push(UnreadKind {
+                    unknown.push(UnreadKind {
                         group: said.group.clone(),
                         kind: said.kind.clone(),
                         error: error.clone(),
@@ -228,20 +266,7 @@ impl Follower {
                 }
             }
         }
-        unavailable.sort_by(|a, b| (&a.kind, &a.group).cmp(&(&b.kind, &b.group)));
-
-        Some(Tree {
-            root: self.uid.to_string(),
-            owners: self.owners.clone(),
-            owned,
-            unavailable,
-            health_unread,
-            listed: discovered
-                && self.kinds.iter().all(|followed| {
-                    followed.rows.is_err()
-                        || followed.stood.as_ref().is_some_and(|stood| stood.settled)
-                }),
-        })
+        (wanted, unknown)
     }
 
     /// Takes in what changed in each kind's rows, and says whether any did.
@@ -313,7 +338,7 @@ impl Follower {
             .kinds
             .iter()
             .enumerate()
-            .filter_map(|(at, followed)| Some((at, followed.rows.as_ref().ok()?.items())))
+            .filter_map(|(at, followed)| Some((at, followed.rows.as_ref().ok()?.shown_items())))
             .collect();
         let mut by_owner: HashMap<&str, Vec<(usize, &Arc<Row>)>> = HashMap::new();
         for (at, rows) in &rows {
@@ -454,19 +479,33 @@ impl Follower {
     }
 }
 
-/// Why the objects of a kind are not all known where the person may list it in some namespaces
-/// alone.
-fn left_out(kind: &str, namespaces: u32) -> Option<IpcError> {
-    let kinds = plural(&kind_words(kind));
-    let within = match namespaces {
-        0 => return None,
+/// Why the objects of a kind are not all known: the cluster refuses them, or those of some
+/// namespaces, or the person may list them in others alone.
+fn left_out(kind: &str, stood: &Stood) -> Option<IpcError> {
+    if let Some(error) = stood.status.refusal() {
+        return Some(error);
+    }
+    let several = |count: usize| match count {
         1 => "1 namespace".to_owned(),
-        several => format!("{several} namespaces"),
+        count => format!("{count} namespaces"),
     };
-    Some(IpcError::new(
-        ErrorCode::ServerForbidden,
-        format!("These credentials may not list {kinds} in {within}."),
-    ))
+    let mut parts = refused(&stood.parts);
+    if let Some((namespace, mut error)) = parts.next() {
+        let within = match parts.count() {
+            0 => format!("the namespace {namespace}"),
+            others => several(others + 1),
+        };
+        error.message = format!("In {within}: {}", error.message);
+        return Some(error);
+    }
+    (stood.parts.omitted > 0).then(|| {
+        let kinds = plural(&kind_words(kind));
+        let within = several(stood.parts.omitted as usize);
+        IpcError::new(
+            ErrorCode::ServerForbidden,
+            format!("These credentials may not list {kinds} in {within}."),
+        )
+    })
 }
 
 fn owners(object: &Value, namespace: Option<&str>) -> Vec<OwnerRef> {

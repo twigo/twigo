@@ -242,7 +242,7 @@ pub fn pods_join<'a>(reads: impl Iterator<Item = (&'a ViewState, &'a Parts)> + C
 }
 
 /// The namespaces of the parts the cluster refused, each with what it answered.
-fn refused(parts: &Parts) -> impl Iterator<Item = (&str, IpcError)> {
+pub fn refused(parts: &Parts) -> impl Iterator<Item = (&str, IpcError)> {
     parts.unready.iter().filter_map(|part| match &part.part {
         Part::Namespace { name } => Some((name.as_str(), part.state.refusal()?)),
         Part::Cluster => None,

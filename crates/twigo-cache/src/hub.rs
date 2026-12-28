@@ -59,7 +59,7 @@ use subscription::settle;
 pub use crate::rejected::{Refusal, Try};
 pub use crate::upstream::{Connect, ConnectError, RETRY_WITHIN, backoff, refusal_pause};
 pub use access::{allows, authorized_in};
-pub use join::{Join, Read as JoinRead, Through, pods_join};
+pub use join::{Join, Read as JoinRead, Through, pods_join, refused};
 pub use subscription::{Delta, Shown, Subscription, combine};
 
 /// How long an upstream outlives its last subscription.

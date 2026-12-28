@@ -222,6 +222,7 @@ struct Tab {
     hub: Hub,
     _clients: Arc<Clients>,
     _cache: tempfile::TempDir,
+    followers: Arc<Followers>,
     set: watch::Sender<Arc<Extensions>>,
     opened: Opened,
     batches: mpsc::UnboundedReceiver<ObjectBatch>,
@@ -255,6 +256,7 @@ impl Tab {
             .object("kind-test", resource, namespace.map(str::to_owned), name)
             .unwrap();
         let set = watch::Sender::new(Arc::new(Extensions::new(extensions)));
+        let shared = Arc::clone(&followers);
         let (sender, batches) = mpsc::unbounded_channel();
         let opened = Opened::spawn(
             hub.clone(),
@@ -268,7 +270,7 @@ impl Tab {
             Lent {
                 extensions: set.subscribe(),
                 discovery: Box::new(move || {
-                    let followers = Arc::clone(&followers);
+                    let followers = Arc::clone(&shared);
                     Box::pin(async move {
                         followers
                             .get("kind-test", async { watch::channel(None).1 })
@@ -285,6 +287,7 @@ impl Tab {
             hub,
             _clients: clients,
             _cache: cache,
+            followers,
             set,
             opened,
             batches,
@@ -656,6 +659,7 @@ async fn a_kind_that_a_node_may_own_is_read_and_said_once_however_many_owners_as
         .until(|tree| !tree.unavailable.is_empty(), |_| true)
         .await;
     assert_eq!(unread(&tree), [("", "Secret", ErrorCode::ServerForbidden)]);
+    assert_eq!(owned(&tree), [("Gadget", Some("a"), "g")]);
 }
 
 #[tokio::test(start_paused = true)]
@@ -1085,6 +1089,63 @@ async fn a_kind_that_may_be_listed_in_some_namespaces_alone_says_how_many_it_lea
     );
     let message = &tree.unavailable[0].error.message;
     assert!(message.contains("deployments in 2 namespaces"), "{message}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_kind_that_one_namespace_refuses_says_which_beside_what_the_others_hold() {
+    let fake = cluster();
+    put(&fake, "example.com", "fleets", None, "all", "");
+    for namespace in ["a", "b"] {
+        fake.add("namespaces", None, namespace);
+        fake.allow(Some(namespace), "list", "deployments");
+    }
+    put(&fake, "apps", "deployments", Some("a"), "near", "all");
+    put(&fake, "apps", "deployments", Some("b"), "away", "all");
+    for path in ["deployments", "namespaces/b/deployments"] {
+        let path = format!("/apis/apps/v1/{path}");
+        fake.state().forbidden.insert(path);
+    }
+    let mut tab = Tab::of(
+        fake,
+        ("example.com", "fleets"),
+        None,
+        "all",
+        vec![says("one", "Fleet", &[DEPLOYMENT])],
+    );
+    let tree = tab.rest().await;
+    assert_eq!(owned(&tree), [("Deployment", Some("a"), "near")]);
+    assert_eq!(
+        unread(&tree),
+        [("apps", "Deployment", ErrorCode::ServerForbidden)]
+    );
+    let message = &tree.unavailable[0].error.message;
+    assert!(message.starts_with("In the namespace b: "), "{message}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_tree_shown_again_is_whole_at_once() {
+    let fake = cluster();
+    replica_set(&fake, "a", "web-1", "web", 1, 1);
+    pod(&fake, "a", "web-1-a", "web-1", "Running");
+    let mut tab = Tab::open(fake, vec![says("one", "Widget", &[DEPLOYMENT, SECRET])]);
+    // As the side bar follows it.
+    let discovery = tab
+        .followers
+        .get("kind-test", async { watch::channel(None).1 })
+        .await;
+    let _followed = discovery.follow();
+    let whole = tab.rest().await;
+    assert_eq!(whole.owned.len(), 4);
+
+    let away = ObjectParts {
+        overview: true,
+        tree: false,
+        ..TREE
+    };
+    tab.opened.set_parts(away);
+    assert_eq!(tab.next(Duration::from_secs(5)).await, None);
+    tab.opened.set_parts(TREE);
+    assert_eq!(tab.next(Duration::from_secs(5)).await, Some(whole));
 }
 
 #[tokio::test(start_paused = true)]
