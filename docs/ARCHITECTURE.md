@@ -1627,8 +1627,8 @@ A resolver maps a kind to an editor pane by priority, as VS Code's editor resolv
   A card has its kind's icon on a tile; the open object's is tinted in the brand, as the place where the person is, and one that fails or waits has the band of its row in a list, with its edge and its icon in the tone.
   Two fingers pan; a pinch, or the wheel with ⌘ (Ctrl on Linux), zooms, as do the buttons, one of which fits the tree.
   The view is the person's: it opens on the whole tree where its text stays readable, else on the open object, and follows the cards only while they are first read; no change after that moves it.
-  A card with more than 100 children starts folded.
-  The canvas is one tab stop: the arrows go to the owner, the first child and the card above or below, Enter opens the card's object and Space folds what it owns.
+  Past five childless objects of one kind that one object alone owns, those that are well are a stack, one card with their number, which a click opens and folds; those that fail or wait stand beside it, and past five in one state are a stack of their own.
+  The canvas is one tab stop: the arrows go to the owner, the first child and the card above or below, Enter opens the card's object, or its stack, and Space folds what it owns or holds.
   A card that goes with the focus leaves it to the open object's.
   Its other view is rows, the owners and then what it owns by kind, and one button changes between the two, a choice kept for all objects.
   A kind that could not be read, whole or in some namespaces, and a health that an extension's rule could not tell, are said over the canvas or under the rows; of what the cluster no longer lets the person read nothing stays, as in a list.

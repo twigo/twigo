@@ -3,11 +3,9 @@ import { List, Network } from "lucide-react";
 import type { ObjectRef, Resource, Tree, UnreadHealth } from "@twigo/protocol";
 import { IconButton, StatusDot } from "@twigo/ui";
 import { ErrorMessage, useChanges, useClusterLine } from "@twigo/workbench";
-import { inWords } from "../../kinds";
 import { NotRead } from "../../ViewStatus";
 import { Coming } from "../Coming";
-import { refResource } from "../useObject";
-import { treeShape } from "./model";
+import { counted, treeShape } from "./model";
 import { readOf } from "./read";
 import type { TreeStates } from "./states";
 import { TreeList } from "./TreeList";
@@ -166,15 +164,11 @@ function Untold({
   unread: { rows, extension, message },
   resources,
 }: UnreadHealth & { resources: readonly Resource[] }) {
-  const ref = { group, version: "", kind, namespace: null, name: "" };
-  const resource = refResource(resources, ref) ?? {
-    kind,
-    gvr: { group, version: "", resource: `${kind.toLowerCase()}s` },
-  };
   return (
     <p>
       <StatusDot tone="warn" className="mr-1.5 align-middle" />
-      Health unknown for {rows} {inWords(resource, rows)}
+      Health unknown for{" "}
+      {counted(resources, { group, version: "", kind }, rows)}
       <span className="block text-support">
         {extension}: {message}
       </span>

@@ -27,8 +27,8 @@ import type { ObjectRef, Resource } from "@twigo/protocol";
 import { IconButton } from "@twigo/ui";
 import { kindIcon } from "../../kinds";
 import { refResource } from "../useObject";
-import { Card, GROUND, type CardNode } from "./Card";
-import type { TreeCard, TreeShape } from "./model";
+import { Card, GROUND, STACK, type CardNode } from "./Card";
+import { counted, type TreeCard, type TreeShape } from "./model";
 import {
   CARD,
   openingView,
@@ -40,7 +40,6 @@ import {
 } from "./places";
 
 const NODES: NodeTypes = { card: Card };
-// Fit has to show in one column the most children a card opens with, FOLDS_PAST.
 const [MIN_ZOOM, MAX_ZOOM] = [0.05, 1.5];
 const ORIGIN: Point = { x: 0, y: 0 };
 
@@ -260,7 +259,8 @@ function Flow({
     const id = element?.dataset.card ?? element?.dataset.fold;
     const card = shape.cards.find((card) => card.id === id);
     if (!card) return;
-    if (element?.dataset.fold !== undefined) fold(card);
+    if (element?.dataset.fold !== undefined || card.role === "stack")
+      fold(card);
     else if (card.role !== "root") onOpen(card.target);
   };
 
@@ -268,6 +268,10 @@ function Flow({
     shape.cards.map((card): CardNode => {
       const resource = refResource(resources, card.target);
       const position = at.get(card.id) ?? ORIGIN;
+      const name =
+        card.role === "stack"
+          ? counted(resources, card.target, card.children)
+          : card.target.name;
       const namespace =
         showsNamespace && card.role === "owned"
           ? (card.target.namespace ?? undefined)
@@ -277,14 +281,15 @@ function Flow({
         id: card.id,
         type: "card",
         position,
-        className: GROUND,
+        className: card.role === "stack" && card.folded ? STACK : GROUND,
         ...CARD,
         data: {
           card,
+          name,
           icon: resource ? kindIcon(resource.gvr) : Hexagon,
           namespace,
           tabbable,
-          read: JSON.stringify([position, card, namespace, tabbable]),
+          read: JSON.stringify([position, card, name, namespace, tabbable]),
         },
         style: { pointerEvents: "all" },
         domAttributes: { "aria-roledescription": undefined },

@@ -67,8 +67,8 @@ Findings that belong to no step yet.
     Keeping the last object's page drawn until the next comes was not tried.
   - A screen reader takes the pieces of a text cut in its middle for words: Chrome's accessibility tree gave a card of the tree as `payment s-md-0- 7vdhh` (2026-12-28) before it said its name whole beside the cut, as the header's lines and the side bar's spaces do.
     A value's link (`values.tsx`) and an editor tab's title (`EditorArea.tsx`) take their names from the cut's pieces and were not checked in a browser.
-  - The rows of a tree are all drawn, and so are the cards of a fold once opened: a Deployment of 5,000 pods eight minutes old took a task of up to 114 ms in its rows and 165 ms on its canvas each second as the ages ticked ([decision](docs/decisions/object-tree.md)).
-    Folding the rows as the canvas folds, or drawing only what is in view, was not tried.
+  - The rows of a tree are all drawn, and so are the cards of a stack once opened: a Deployment of 5,000 pods eight minutes old took a task of up to 114 ms in its rows and 165 ms on its canvas each second as the ages ticked ([decision](docs/decisions/object-tree.md)).
+    Stacking the rows as the canvas does, or drawing only what is in view, was not tried.
   - WebKit reports `ResizeObserver loop completed with undelivered notifications` as the details beside a list are resized with the Tree view open, which the log keeps as an error: once in each of four runs of 300 steps of their edge, and never with the Overview open or in Chrome 159 (Playwright's WebKit 2388, the browser mode, one run each, 2026-12-28).
     React Flow renders inside the observer's delivery, since its connection line, which is never drawn here, reads the canvas's size from the store ([`ConnectionLineWrapper`](https://github.com/xyflow/xyflow/blob/@xyflow/react@13.1.0/packages/react/src/components/ConnectionLine/index.tsx#L31-L32)), and that render takes along what `useWidth` has pending ([decision](docs/decisions/parts-give-way-by-width.md)).
     The widths it leaves are delivered in the next frame, and nothing else was seen to come of it.

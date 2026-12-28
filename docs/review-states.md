@@ -17,7 +17,7 @@ On 2026-12-23, after the title bar went, the words that had stood in it were com
 The debug container's recipes in [Shells](#shells) were first run on 2026-12-24 on kind 1.37.0, with the page in Chromium headless, each step's words compared with the page's.
 [An extension](#an-extension) was first run on 2026-12-26 on kind 1.37.0 in a cluster with other objects than the base's, with the page in Google Chrome headless, each step's words compared with the page's.
 [The store of extensions](#the-store-of-extensions) was first run on 2026-12-27 on kind 1.37.0, in a cluster without the base's pods, with the page in Google Chrome headless, each step's words compared with the page's, and with it the steps of [An extension](#an-extension) on the Extensions page.
-[The Tree view](#the-tree-view) was first run on 2026-12-28 on kind 1.37.0, with the page in Google Chrome 159 headless in the dark theme and Playwright's WebKit 2388 in the light, each step's words compared with the page's, and its undo after them.
+[The Tree view](#the-tree-view) was first run on 2026-12-28 on kind 1.37.0, with the page in Google Chrome 159 headless in the dark theme and Playwright's WebKit 2388 in the light, each step's words compared with the page's, and its undo after them; its fourth step again on 2026-12-29, since pods stand in a stack.
 [The last section](#states-no-recipe-reaches) lists the states no recipe reaches.
 
 ## The base
@@ -1121,7 +1121,7 @@ Undo: stop the server; `rm -r $TWIGO_BENCH_DIR/store $TWIGO_BENCH_DIR/site $TWIG
 
 ### The Tree view
 
-All an object owns, on a canvas and as rows: many children folded into one card, an object that two own, a loop of owners, a health that cannot be told and a kind that cannot be read ([ARCHITECTURE 4.3](ARCHITECTURE.md#43-editor-model)).
+All an object owns, on a canvas and as rows: alike objects in one stack, an object that two own, a loop of owners, a health that cannot be told and a kind that cannot be read ([ARCHITECTURE 4.3](ARCHITECTURE.md#43-editor-model)).
 
 ```sh
 seed=$TWIGO_BENCH_DIR/seeds/tree
@@ -1193,7 +1193,7 @@ Open the cluster `$base`; its side bar has `Parts`, whose list is `engine`, `nut
 2. `Show as list`: `Owners` says `None`; `Owns` lists `ConfigMap seal`, `Part piston` with `Healthy` and `Part valve`, and under them the same two lines.
    `Show as tree` goes back.
 3. Open `nut`, then `Tree`: `screw` with `controller` on the left of `nut`, and `screw` again with `Healthy` on its right.
-4. Open the Deployment `bench`, then `Tree`: `bench`, its ReplicaSet with `5000/5000`, and on that card `+5000`, whose hover says `Show what bench-… owns`.
+4. Open the Deployment `bench`, then `Tree`: `bench`, its ReplicaSet with `5000/5000`, and a stack, `5,000 pods`, which a click opens and another folds.
    `Show as list` lists the ReplicaSet and its 5,000 pods.
    `Show as tree` goes back.
 5. Open the cluster `kind-parts-only`, then `engine` from its `Parts`, then `Tree`: no `seal`, and at the bottom `ConfigMap: You may not watch configmaps.` with `server.forbidden` over the health's lines.

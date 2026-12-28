@@ -66,7 +66,7 @@ export function objectQuery(
  */
 export function refResource(
   resources: readonly Resource[],
-  target: ObjectRef,
+  target: Pick<ObjectRef, "group" | "version" | "kind">,
 ): Resource | undefined {
   const candidates = resources.filter(
     (resource) =>

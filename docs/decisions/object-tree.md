@@ -28,7 +28,13 @@ An extension says what a custom kind owns (`owns`), so the objects of a product 
 - **The view is the person's.**
   It opens on the whole tree where its text stays readable, else on the open object, and until the person moves it follows the cards while they are first read and the size of the tab.
   No change after the first reading moves it, and a card that folds or opens stays where it is.
-- **A card with more than 100 children starts folded.**
+- **Alike objects are a stack**, by the owner's choice of 2026-12-29.
+  Past five childless objects of one kind that one object alone owns, those that are well are one card with their number, which a click opens and folds.
+  Those that fail or wait are what a person looks for, so they stand beside it, and past five in one state they are a stack of their own, in its tone.
+  The five are counted over the kind, so that a pod that fails leaves the others stacked.
+  An object with children or a second owner stands alone, for its edges.
+  A custom resource that owns 26 Secrets and 7 NetworkPolicies among the rest has 33 cards so, and had 64 (kind, 2026-12-28).
+  Argo CD does so from two objects on, where the person asks for it ([`groupNodes`](https://github.com/argoproj/argo-cd/blob/v3.6.7/ui/src/app/applications/components/application-resource-tree/application-resource-tree.tsx#L158-L252)), and shows what a group holds as a list in a panel.
 - **Rows are the second view** of the same data, at every depth.
   One button changes between the two, and the choice is one for all objects and is kept.
   The details beside a list start with the tree too, by the owner's choice: at their narrowest, 320 px, they show the open object and the edge of the next column, and the rest by a pan.
@@ -79,7 +85,7 @@ A time ends at the first task after the frame that holds the change, and the fir
 
 A Deployment of 5,000 pods eight minutes old, whose ages tick each second, was also run in the browser mode on kind 1.37.0 with the same Chrome, 2026-12-28.
 Its rows, at rest, took 10 tasks over 50 ms in 10 s, the longest 114 ms.
-Opening its fold drew 5,000 cards in 3.4 s, and those, at rest, took 10 such tasks in 10 s, the longest 165 ms.
+Drawing its 5,000 cards took 3.4 s, and those, at rest, took 10 such tasks in 10 s, the longest 165 ms.
 
 The chunk of the canvas is 302 kB of JavaScript, 103 kB gzipped, and 12 kB of CSS, 2 kB gzipped (`pnpm --filter @twigo/desktop build`, 2026-12-28); the app's entry names it only as a lazy import.
 
@@ -87,7 +93,7 @@ The chunk of the canvas is 302 kB of JavaScript, 103 kB gzipped, and 12 kB of CS
 
 - That chunk.
 - Every card is an element of the page: React Flow's `onlyRenderVisibleElements` is off, since the arrow keys move the focus to cards out of sight, so the first drawing grows with the tree.
-- The rows are all drawn, however many: only the canvas folds.
+- The rows are all drawn, however many: only the canvas stacks them.
 - The zoom stops at 5 %, where the button that fits the tree shows a column of about 170 cards in a window 880 pixels high, and of a longer one its middle.
 - Two views of one tree, each of which says what it cannot show.
 

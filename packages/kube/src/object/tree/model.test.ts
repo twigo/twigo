@@ -76,11 +76,59 @@ test("a folded card leaves out what is below it, but what another owner shows", 
   expect(shape.of("a")).toMatchObject({ folded: true, children: 2 });
 });
 
-test("the open object is never folded, however many it owns", () => {
-  const owned = Array.from({ length: 101 }, (_, at) => node(`p${at}`, ["w"]));
-  const shape = shaped(tree(owned));
-  expect(shape.cards).toHaveLength(102);
-  expect(shape.of("w")).toMatchObject({ folded: false, children: 101 });
+const several = (count: number, of: Partial<OwnedObject> = {}, of_ = "Pod") =>
+  Array.from({ length: count }, (_, at) => ({
+    ...node(`${of_}${of.health ?? ""}${at}`, ["w"], of_),
+    ...of,
+  }));
+
+test("past five childless objects of one kind that one object alone owns are a stack, in the place of the first, which the person opens", () => {
+  const owned = [
+    ...several(5, {}, "ConfigMap"),
+    node("shared", ["w", "web"], "Secret"),
+    ...several(6, {}, "Secret"),
+    node("web", ["w"], "Secret"),
+    node("last", ["w"]),
+  ];
+  const before = ["w", "ConfigMap0", "ConfigMap1", "ConfigMap2", "ConfigMap3"];
+  const stack = "stack:w/example.com/Secret/";
+  const folded = shaped(tree(owned));
+  expect(folded.cards).toEqual([
+    ...[...before, "ConfigMap4", "shared", stack, "web", "last"],
+  ]);
+  expect(folded.of(stack)).toEqual({
+    role: "stack",
+    id: stack,
+    target: { group: "example.com", version: "v1", kind: "Secret" },
+    health: null,
+    children: 6,
+    folded: true,
+  });
+  expect(folded.edges).toContain(`w>${stack}`);
+
+  const opened = shaped(tree(owned), [[stack, false]]);
+  expect(opened.cards).toHaveLength(folded.cards.length + 6);
+  expect(opened.of(stack)).toMatchObject({ folded: false });
+  expect(opened.edges).toContain(`${stack}>Secret0`);
+  expect(opened.edges).not.toContain("w>Secret0");
+
+  expect(shaped(tree(owned), [["w", true]]).cards).toEqual(folded.cards);
+});
+
+test("an object that fails or waits stands beside the stack of those that are well, and past five of them in a stack of their own", () => {
+  const cards = (failing: number, pending: number, well: number) =>
+    shaped(
+      tree([
+        ...several(failing, { health: "failing" }),
+        ...several(pending, { health: "pending" }),
+        ...several(well, { health: "healthy" }),
+      ]),
+    ).cards.slice(1);
+  const stack = "stack:w/example.com/Pod/";
+  expect(cards(1, 1, 3)).toHaveLength(5);
+  expect(cards(1, 1, 4)).toEqual(["Podfailing0", "Podpending0", stack]);
+  expect(cards(6, 0, 1)).toEqual([`${stack}failing`, "Podhealthy0"]);
+  expect(cards(0, 7, 2)).toEqual([`${stack}pending`, stack]);
 });
 
 test("rows go by kind, then namespace and name", () => {

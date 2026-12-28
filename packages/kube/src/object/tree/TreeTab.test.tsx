@@ -255,50 +255,73 @@ test("a card out of view comes into it with the focus, but not as the window get
   expect(view()).toBe(theirs);
 });
 
-const many = (count: number, owner: string) =>
-  Array.from({ length: count }, (_, at) => node("Pod", `pod-${at}`, [owner]));
+const many = (count: number, owner: string, rest: Partial<OwnedObject> = {}) =>
+  Array.from({ length: count }, (_, at) =>
+    node("ConfigMap", `config-${at}`, [owner], rest),
+  );
 
-test("a card with more than 100 children starts folded, and what the person opens or folds stays for its object", async () => {
+test("what the person folds or opens stays for its object", async () => {
   const { tab } = await setup();
   const tree = treeOf({
-    owned: [node("ReplicaSet", "web-1", ["w"]), ...many(101, "web-1")],
+    owned: [node("ReplicaSet", "web-1", ["w"]), node("Pod", "one", ["web-1"])],
   });
   const { unmount } = render(tab(tree));
   await card("web-1");
+  expect(cards()).toHaveLength(3);
+  fireEvent.click(screen.getByRole("button", { name: "Fold what web-1 owns" }));
   expect(cards()).toHaveLength(2);
-  const fold = () => screen.getByRole("button", { expanded: false });
-  expect(fold().textContent).toBe("+101 owned by web-1");
-
-  fireEvent.click(fold());
-  expect(cards()).toHaveLength(103);
   unmount();
   const again = render(tab(tree));
   await card("web-1");
-  expect(cards()).toHaveLength(103);
+  expect(cards()).toHaveLength(2);
+  const fold = screen.getByRole("button", { expanded: false });
+  expect(fold.textContent).toBe("+1 owned by web-1");
 
   (await card("web-1")).focus();
+  fireEvent.keyDown(focused(), { key: "ArrowRight" });
+  expect(cards()).toHaveLength(3);
   fireEvent.keyDown(focused(), { key: " " });
   expect(cards()).toHaveLength(2);
-  fireEvent.keyDown(focused(), { key: "ArrowRight" });
-  expect(cards()).toHaveLength(103);
 
-  const other = [node("ReplicaSet", "web-1", ["x"]), ...many(101, "web-1")];
+  const other = [
+    node("ReplicaSet", "web-1", ["x"]),
+    node("Pod", "one", ["web-1"]),
+  ];
   again.rerender(tab(treeOf({ root: "x", owned: other })));
   await card("web-1");
-  expect(cards()).toHaveLength(2);
+  expect(cards()).toHaveLength(3);
 });
 
-test("a card with 100 children starts open", async () => {
-  const { tab } = await setup();
-  render(
-    tab(
-      treeOf({
-        owned: [node("ReplicaSet", "web-1", ["w"]), ...many(100, "web-1")],
-      }),
-    ),
+test("a stack says how many it holds and what state they are in, and a click or a key opens it, not an object", async () => {
+  const { tab, onOpen } = await setup();
+  const { rerender } = render(tab(treeOf({ owned: many(1200, "w") })));
+  const stack = await screen.findByTitle("1,200 config maps");
+  expect(said(stack)).toBe("1,200 config maps ConfigMap");
+  expect(cards()).toHaveLength(2);
+
+  const seven = treeOf({ owned: many(7, "w", { health: "failing" }) });
+  rerender(tab(seven));
+  const failing = screen.getByTitle("7 config maps");
+  expect(said(failing)).toBe("7 config maps ConfigMap Failing");
+  expect(failing.dataset.tone).toBe("error");
+  expect(failing.getAttribute("aria-expanded")).toBe("false");
+
+  fireEvent.click(failing);
+  expect(cards()).toHaveLength(9);
+  expect(failing.getAttribute("aria-expanded")).toBe("true");
+  fireEvent.click(
+    screen.getByRole("button", { name: "Fold the 7 config maps" }),
   );
-  await card("web-1");
-  expect(cards()).toHaveLength(102);
+  expect(cards()).toHaveLength(2);
+
+  failing.focus();
+  fireEvent.keyDown(focused(), { key: "ArrowRight" });
+  expect(cards()).toHaveLength(9);
+  fireEvent.keyDown(focused(), { key: "ArrowRight" });
+  expect(focused().getAttribute("title")).toBe("ConfigMap config-0");
+  fireEvent.keyDown(focused(), { key: "ArrowLeft" });
+  expect(focused()).toBe(failing);
+  expect(onOpen).not.toHaveBeenCalled();
 });
 
 test("the canvas says what it cannot show: that nothing is there, what is still read, a refused kind and health unknown", async () => {
