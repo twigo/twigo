@@ -81,6 +81,7 @@ function Panel({
   space,
   services,
   docked,
+  onSecondPress,
   onOpen,
   onClose,
   onReopen,
@@ -92,6 +93,7 @@ function Panel({
   services: ListServices;
   /** Beside the list rather than over it. */
   docked: boolean;
+  onSecondPress?: (() => void) | undefined;
   /** Opens an object's editor beside the list. */
   onOpen: (uri: string) => void;
   onClose: () => void;
@@ -193,6 +195,7 @@ function Panel({
     <DetailsFrame
       label={`${kind} details`}
       docked={docked}
+      onSecondPress={onSecondPress}
       onElement={setElement}
     >
       <ObjectHeader
@@ -327,12 +330,15 @@ function Panel({
 export function DetailsFrame({
   label,
   docked,
+  onSecondPress,
   onElement,
   children,
 }: {
   label: string;
   /** Beside the list rather than over it. */
   docked: boolean;
+  /** Runs where the double click ends whose first press docked these under it; while given, they take no press. */
+  onSecondPress: (() => void) | undefined;
   onElement: (element: HTMLElement | null) => void;
   children: ReactNode;
 }) {
@@ -393,6 +399,15 @@ export function DetailsFrame({
         className="absolute inset-y-0 -left-1 z-10 w-2 cursor-col-resize"
       />
       {children}
+      {onSecondPress && (
+        <div
+          onMouseDown={(event) => {
+            event.preventDefault();
+          }}
+          onDoubleClick={onSecondPress}
+          className="absolute inset-0 z-20"
+        />
+      )}
     </aside>
   );
 }

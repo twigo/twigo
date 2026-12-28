@@ -817,6 +817,50 @@ test("a double click on a row opens its object in a tab of its own, keeps the li
   ]);
 });
 
+test("a double click whose first press docks the details under the second opens the row's object, and a later one there does not", async () => {
+  const workbench = await openList();
+  const [first] = rows();
+  if (!first) throw new Error("no rows");
+  const name = nameOf(first);
+  const press = (target: Element, detail: number) => {
+    const taken = !fireEvent.mouseDown(target, { detail });
+    fireEvent.click(target, { detail });
+    return taken;
+  };
+  const over = () => shown().lastElementChild ?? shown();
+  press(first, 1);
+  // What takes the press lies over all else in them, and has nothing in it.
+  expect(over().childNodes).toHaveLength(0);
+  expect(press(over(), 2)).toBe(true);
+  fireEvent.doubleClick(over(), { detail: 2 });
+  await settle();
+  const object = expect.stringMatching(
+    new RegExp(`^twigo://prod-eu/object//v1/pods/.*/${name}$`),
+  ) as unknown;
+  expect(workbench.editors.active).toEqual(object);
+
+  act(() => {
+    workbench.editors.open("twigo://prod-eu/list/v1/pods");
+  });
+  await settle();
+  const list = workbench.editors.active;
+  key("Escape");
+  await settle();
+  expect(details()).toBeNull();
+  const [again] = rows();
+  if (!again) throw new Error("no rows");
+  press(again, 1);
+  act(() => {
+    vi.advanceTimersByTime(500);
+  });
+  expect(over().childNodes).not.toHaveLength(0);
+  press(over(), 1);
+  press(over(), 2);
+  fireEvent.doubleClick(over(), { detail: 2 });
+  await settle();
+  expect(workbench.editors.active).toBe(list);
+});
+
 test("the details say why the object cannot open, over the row's cells", async () => {
   const fake = viewing(createFake());
   fake.reject(

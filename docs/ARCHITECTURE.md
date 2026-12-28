@@ -1606,6 +1606,7 @@ A resolver maps a kind to an editor pane by priority, as VS Code's editor resolv
   - The ways are a double-click on a list's row, ⌘Enter on the selected one (`k8s.resource.openEditor`, which the row's menu shows as Open in Editor), the icon in the details' header, a link to the object in another object's page, a row of a list inside an Overview, and the target's and the pod's links in a port-forward's tab.
   - Opening from a list's tab or a port-forward's tab pins that tab, and a link followed in an object's page pins that page's tab, so the object opens beside the tab and never in its place.
   - A double-click opens a row only when both its presses were on that row, and not from its mark cell or a button, link or field in it.
+    The details that the first press docks may come under the second, so for 500 ms they take no press, and a double-click that ends on them opens the row.
   - Quick access keeps its own ⌘Enter, which opens to the side and only while it has the focus (4.5).
   - No object opens as a preview tab; a list does, by a single click on a kind in the side bar and by Go to Resource's pick of a pod (4.5), which opens the pods list filtered to that name with the row selected, the workload over it open and its details shown.
 - **Views.**

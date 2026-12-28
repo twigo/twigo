@@ -139,7 +139,8 @@ function Grid({
   details: "beside" | "over" | undefined;
   /** Free room after the last row, for what floats over the list's foot. */
   endRoom: number;
-  onActivate: () => void;
+  /** A row shows its details; `open` opens its object, as a double click on it does. */
+  onActivate: (open: () => void) => void;
   onRetry: () => void;
 }) {
   const workbench = useWorkbench();
@@ -562,6 +563,19 @@ function Grid({
     );
     return true;
   };
+  const open = (listed: Listed) => {
+    select(listed);
+    if (openSpoken(listed) || !subjectOf(listed)) return;
+    void commands.execute(
+      isHelmList(gvr) ? "k8s.helm.release.open" : "k8s.resource.openEditor",
+      keys.lookup(grid),
+    );
+  };
+  const activate = (listed: Listed) => {
+    onActivate(() => {
+      open(listed);
+    });
+  };
   const filter = JSON.stringify([
     text,
     picked ?? null,
@@ -757,7 +771,7 @@ function Grid({
       }}
       {...(speaks !== undefined && {
         onEnter: (_: string, listed: Listed) => {
-          if (!openSpoken(listed)) onActivate();
+          if (!openSpoken(listed)) activate(listed);
         },
       })}
       selected={
@@ -775,16 +789,11 @@ function Grid({
         else {
           // One that opened no object when the cursor came to it.
           if (!current) select(listed);
-          onActivate();
+          activate(listed);
         }
       }}
       onOpen={(_, listed) => {
-        select(listed);
-        if (openSpoken(listed) || !subjectOf(listed)) return;
-        void commands.execute(
-          isHelmList(gvr) ? "k8s.helm.release.open" : "k8s.resource.openEditor",
-          lookup,
-        );
+        open(listed);
       }}
       marked={selection.marks(uri)}
       onMark={(ids, marked) => {
