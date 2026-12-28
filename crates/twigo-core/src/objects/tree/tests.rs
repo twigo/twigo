@@ -1129,6 +1129,21 @@ async fn a_kind_that_one_namespace_refuses_says_which_beside_what_the_others_hol
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_tree_says_that_nobody_tells_what_its_kind_owns_until_an_extension_does() {
+    let mut tab = Tab::open(cluster(), Vec::new());
+    let tree = tab.rest().await;
+    assert!(tree.unsaid && tree.owned.is_empty(), "{tree:#?}");
+
+    tab.take(vec![says("one", "Widget", &[DEPLOYMENT])]);
+    let tree = tab.rest().await;
+    assert!(!tree.unsaid && !tree.owned.is_empty(), "{tree:#?}");
+
+    let own = ("apps", "deployments");
+    let mut tab = Tab::of(cluster(), own, Some("a"), "web", Vec::new());
+    assert!(!tab.rest().await.unsaid);
+}
+
+#[tokio::test(start_paused = true)]
 async fn the_tree_shown_again_is_whole_at_once() {
     let fake = cluster();
     replica_set(&fake, "a", "web-1", "web", 1, 1);

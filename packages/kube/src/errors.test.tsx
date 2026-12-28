@@ -143,9 +143,11 @@ test("what could not be listed for an object, and a dry run's refusal in an appr
         owned: [],
         unavailable: [pods],
         health_unread: [],
+        unsaid: false,
         listed: true,
       }}
       clusterScoped={false}
+      unsaid={undefined}
       notes={null}
       onOpen={() => undefined}
     />,

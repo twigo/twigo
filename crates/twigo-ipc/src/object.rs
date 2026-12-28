@@ -593,6 +593,9 @@ pub struct Tree {
     /// What it owns at every depth, an object after the first of its owners
     /// here.
     pub owned: Vec<OwnedObject>,
+    /// Nobody says what its kind owns, neither Kubernetes nor an extension, so
+    /// that `owned` is empty whatever it owns.
+    pub unsaid: bool,
     /// The kinds of the tree that could not be read.
     pub unavailable: Vec<UnreadKind>,
     /// The kinds of which an extension's rule failed on an object here.

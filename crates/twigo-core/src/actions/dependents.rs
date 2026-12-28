@@ -17,7 +17,7 @@ use twigo_kube::client::Clients;
 
 use super::{Target, kind_words, plural};
 use crate::Core;
-use crate::owned::{OwnedKind, owned_kinds};
+use crate::owned::{OwnedKind, is_known, owned_kinds};
 use crate::served;
 
 /// An object that is deleted.
@@ -103,13 +103,21 @@ pub(crate) async fn dependents(
         .collect();
     let mut reads: Vec<Read> = Vec::new();
     let mut found = Vec::new();
-    let mut unknown = Vec::new();
+    let mut unknown: Vec<String> = Vec::new();
+    for Deleted { group, kind, .. } in deleted {
+        let kinds = plural(&kind_words(kind));
+        let said =
+            format!("No extension says what {kinds} own, so Twigo cannot say what goes with it.");
+        if !is_known(&set, group, kind) && !unknown.contains(&said) {
+            unknown.push(said);
+        }
+    }
     // The kinds that discovery, unread, leaves unknown.
     let mut unserved: Vec<String> = Vec::new();
     loop {
         let mut wanted: Vec<(OwnedKind, Option<String>)> = Vec::new();
         for (group, kind, namespace) in std::mem::take(&mut reached) {
-            let said = set.owns(&group, &kind);
+            let said = set.owns(&group, &kind).unwrap_or_default();
             if !said.is_empty() && served.is_none() {
                 served = Some(served::read(core, clients).await);
             }

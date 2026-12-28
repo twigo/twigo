@@ -21,7 +21,7 @@ use twigo_kinds::{Kind, PODS, REPLICA_SETS};
 
 use super::{Target, moved};
 use crate::actions::{kind_words, plural};
-use crate::owned::{OwnedKind, owned_kinds};
+use crate::owned::{OwnedKind, is_known, owned_kinds};
 use crate::served::{Following, Served};
 
 #[cfg(test)]
@@ -178,9 +178,12 @@ impl Follower {
         unavailable.extend(unknown);
         unavailable.sort_by(|a, b| (&a.kind, &a.group).cmp(&(&b.kind, &b.group)));
 
+        let (group, _) = twigo_kinds::group_version(object);
+        let kind = object["kind"].as_str().unwrap_or_default();
         Some(Tree {
             root: self.uid.to_string(),
             owners: self.owners.clone(),
+            unsaid: !is_known(&self.set, group, kind),
             owned,
             unavailable,
             health_unread,
@@ -226,7 +229,7 @@ impl Follower {
         .collect();
         let said: Vec<_> = owner_kinds
             .iter()
-            .map(|(group, kind, _)| self.set.owns(group, kind))
+            .map(|(group, kind, _)| self.set.owns(group, kind).unwrap_or_default())
             .collect();
         if said.iter().all(Vec::is_empty) {
             self.served = None;

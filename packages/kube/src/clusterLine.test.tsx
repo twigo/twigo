@@ -237,6 +237,7 @@ test.each([
           tree: {
             root,
             health_unread: [],
+            unsaid: false,
             owners: [],
             owned: [],
             unavailable: [

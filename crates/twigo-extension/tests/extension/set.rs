@@ -37,11 +37,21 @@ fn what_a_kind_owns_is_what_each_extension_says_of_it_each_kind_once() {
 
     let owns: Vec<_> = set
         .owns("example.com", "Widget")
+        .unwrap()
         .into_iter()
         .map(|owned| (owned.group.as_str(), owned.kind.as_str()))
         .collect();
     assert_eq!(owns, [("apps", "Deployment"), ("", "Secret")]);
-    assert!(set.owns("apps", "Deployment").is_empty());
+    assert!(set.owns("apps", "Deployment").is_none());
+}
+
+#[test]
+fn a_kind_owns_none_where_an_extension_says_so_and_is_not_known_where_none_does() {
+    let silent = extension("a", "");
+    let set = Extensions::new([Arc::clone(&silent)]);
+    assert!(set.owns("example.com", "Widget").is_none());
+    let set = Extensions::new([silent, extension("b", "owns: []")]);
+    assert_eq!(set.owns("example.com", "Widget"), Some(Vec::new()));
 }
 
 #[test]

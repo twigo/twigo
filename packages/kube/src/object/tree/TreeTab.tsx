@@ -68,6 +68,11 @@ export function TreeTab({
       resources={resources}
     />
   ));
+  const unsaid = tree.unsaid ? (
+    <p className="text-support">
+      Twigo cannot tell what this {self.kind} owns: no extension says.
+    </p>
+  ) : undefined;
   // Before the object has come nothing is known of its owners.
   if (tree.root === "") return lined ? <NotRead /> : <Coming className="p-3" />;
   if (as === "list")
@@ -77,6 +82,7 @@ export function TreeTab({
         <TreeList
           tree={tree}
           clusterScoped={clusterScoped}
+          unsaid={unsaid}
           notes={untold}
           onOpen={onOpen}
         />
@@ -106,7 +112,7 @@ export function TreeTab({
           {switcher}
         </Canvas>
       </Suspense>
-      <Notes tree={tree} untold={untold} />
+      <Notes tree={tree} unsaid={unsaid} untold={untold} />
     </div>
   );
 }
@@ -114,17 +120,21 @@ export function TreeTab({
 /** What the canvas does not show: what is still to come or could not be read. */
 function Notes({
   tree,
+  unsaid,
   untold,
 }: {
   tree: Tree;
+  unsaid: React.ReactNode;
   untold: readonly React.ReactNode[];
 }) {
   const lined = useClusterLine();
   const { told, unread } = readOf(tree, lined);
   const none =
     !unread &&
+    !tree.unsaid &&
     tree.owners.length + tree.owned.length + tree.unavailable.length === 0;
-  if (!unread && !none && told.length + untold.length === 0) return null;
+  if (!unread && !tree.unsaid && !none && told.length + untold.length === 0)
+    return null;
   return (
     <div
       aria-live="polite"
@@ -133,6 +143,7 @@ function Notes({
       {none && (
         <p className="text-support">Nothing owns it, and it owns nothing.</p>
       )}
+      {unsaid}
       {unread && (
         <p aria-busy={!lined} className="text-support">
           {lined ? "Not read yet." : "Reading what it owns…"}

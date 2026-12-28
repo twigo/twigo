@@ -29,6 +29,7 @@ const tree = (owned: OwnedObject[], rest: Partial<Tree> = {}): Tree => ({
   owned,
   unavailable: [],
   health_unread: [],
+  unsaid: false,
   listed: true,
   ...rest,
 });

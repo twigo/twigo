@@ -49,7 +49,7 @@ const BUILT_IN: [&str; 24] = [
 ];
 
 /// Whether kube-apiserver serves `group` itself, with no APIService read.
-pub(crate) fn built_in(group: &str) -> bool {
+pub fn built_in(group: &str) -> bool {
     BUILT_IN.contains(&group)
 }
 

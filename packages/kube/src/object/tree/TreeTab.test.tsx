@@ -64,6 +64,7 @@ const treeOf = (rest: Partial<Tree> = {}): Tree => ({
   owned: [],
   unavailable: [],
   health_unread: [],
+  unsaid: false,
   listed: true,
   ...rest,
 });
@@ -364,6 +365,23 @@ test("the button that switches keeps the focus it was pressed with, and takes no
   fireEvent.click(await button("list"));
   await button("tree");
   expect(focused()).toBe(document.body);
+});
+
+test("where nobody says what its kind owns, both views say that, and never that it owns nothing", async () => {
+  const { tab, states } = await setup();
+  const owners = [{ target: ref("Fleet", "f"), controller: true }];
+  const { container, rerender } = render(tab(treeOf({ unsaid: true })));
+  const SAID = "Twigo cannot tell what this Widget owns: no extension says.";
+  expect(await screen.findByText(SAID)).toBeTruthy();
+  expect(container.textContent).not.toContain("owns nothing");
+  rerender(tab(treeOf({ unsaid: true, owners })));
+  expect(screen.getByText(SAID)).toBeTruthy();
+
+  act(() => {
+    states.showAs("list");
+  });
+  expect(within(owns()).getByText(SAID)).toBeTruthy();
+  expect(within(owns()).queryByText("None")).toBeNull();
 });
 
 test("neither view says anything of an object that has not come", async () => {

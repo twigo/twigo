@@ -3154,6 +3154,7 @@ It is a file of declarations, with a logo and examples beside it, and what it ha
   An open object's tree follows them while the Tree view is shown, at every depth: a kind from the moment an object of the tree may own objects of it until none may, once for all of them, in the object's namespace, or in all namespaces for a cluster-scoped object.
   A kind is read as a Table where its list has a Health and else as metadata (3.3), and discovery is asked only while an extension says what a kind of the tree owns.
   One look goes as deep as what is read already, so a tree shown again after a moment comes whole.
+  Where neither Kubernetes, whose own groups the policy lists (6.4), nor an extension says what the open object's kind owns, the view says that, since an empty tree would read as a whole one, and so does a delete's plan of what is deleted; `owns: []` says that a kind owns nothing.
   An object stands once, after the first of its owners in the tree, with an edge to each of them, and the open object is never among its own descendants.
   A delete's and a recreate's plan walk them at every depth too, reading discovery at most once, with the plan's own clients.
   Both say which kinds they could not read, and for a cluster-scoped owner the view says how many namespaces it leaves out, where the person may list a kind in some alone, while the plan asks for all of them and says that it could not.

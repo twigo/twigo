@@ -13,12 +13,15 @@ import { readOf } from "./read";
 export function TreeList({
   tree,
   clusterScoped,
+  unsaid,
   notes,
   onOpen,
 }: {
   tree: Tree;
   /** Whether the object has no namespace: it may then own objects in any, which each says. */
   clusterScoped: boolean;
+  /** What is said where nobody knows what its kind owns. */
+  unsaid: ReactNode;
   /** What is said of the kinds read, under them. */
   notes: ReactNode;
   onOpen: (target: ObjectRef) => void;
@@ -80,11 +83,7 @@ export function TreeList({
               )}
             </Note>
           )}
-          {!unread && none && (
-            <Note>
-              <None />
-            </Note>
-          )}
+          {!unread && none && <Note>{unsaid ?? <None />}</Note>}
           {tree.health_unread.length > 0 && (
             <Note>
               <div className="pt-2">{notes}</div>

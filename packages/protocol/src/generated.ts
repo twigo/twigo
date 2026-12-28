@@ -3207,6 +3207,11 @@ owners: Array<OwnerRef>,
  */
 owned: Array<OwnedObject>, 
 /**
+ * Nobody says what its kind owns, neither Kubernetes nor an extension, so
+ * that `owned` is empty whatever it owns.
+ */
+unsaid: boolean, 
+/**
  * The kinds of the tree that could not be read.
  */
 unavailable: Array<UnreadKind>, 

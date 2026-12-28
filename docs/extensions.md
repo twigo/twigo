@@ -193,6 +193,9 @@ The plan that deletes this one lists it under With it go, unless another of its 
 It holds for every served version of the kind, as `place` does.
 It adds to what Twigo knows the kind owns, and to what other extensions say.
 
+Of a custom kind that no extension gives `owns`, Twigo does not know what its objects own: their Tree tab and the plan that deletes them say so.
+Write `owns: []` for a kind whose controller makes nothing.
+
 A kind the cluster does not serve is passed over, since no object of it can exist.
 A namespaced object owns only in its namespace, so a cluster-scoped kind is passed over for it, while a cluster-scoped one owns objects of every namespace.
 Twigo reads them with the person's own rights, as a list does where their list has a Health and else their metadata alone, as it does for Secrets, and says which kinds it cannot read.
