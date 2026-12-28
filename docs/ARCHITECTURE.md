@@ -910,6 +910,7 @@ It reads no pod and no log for the line under a cause, whose `logs` stay empty.
   The word is what the health is read from: the `Status` a pod or another kind prints, a workload's ready of wanted, the column of a rule that reads one; an extension's health has none.
   A workload's comes from the pods and ReplicaSets the tree itself follows, through an index of the same kind, so a pod that its ReplicaSet replaced counts as it does in the list; where they are refused it says what the list says then, and no share bounds them, since the tree shows them.
   A kind whose list has no Health has none in the tree.
+  An object that an extension's rule failed on has none either, and the tree says of which kind, of how many objects, whose rule and why (`health_unread`), as a list says of its rows.
 - `crates/twigo-cache/tests/cases/query-cases.json` holds the cases of the query view's sort, filter, counts, groups, captions and runs, those of Health and Workload among them.
 - The webview's `parseText` reads the same text filter for the object page's filter and for quick access.
   Its regexes are the browser's, which agree with Rust's `regex` crate only where both the pattern and the text are ASCII, without carriage returns, in the syntax both have, since the crate's `\d`, `\w`, `\s` and case folding follow Unicode and its `.` matches a carriage return: `packages/protocol/src/text-cases.json` keeps to what both read alike, and `parseText` refuses what the crate refuses in the two families the cases hold, a look-around and a back-reference (`\1`, `\k<name>`, `\0`), with `filter.invalid-regex`.
@@ -1618,6 +1619,16 @@ A resolver maps a kind to an editor pane by priority, as VS Code's editor resolv
   Rust follows the object's Overview whichever view is shown, so that the pill, the sentence, the verbs' state, `resource.noContainerRuns` and an editor's subject are right on every view and the keys that read the Overview hold (`useObject`); the vitals' strip is drawn on the Overview alone.
   It follows the manifest while the YAML view is shown or an edit is held, which only an editor has, the tree only while the Tree view is shown, the revisions only while History is shown, and a pod's or a node's usage while the Overview is shown in a visible window.
   The object's events are watched while its Overview is followed, which is on every view, and the batch's own `events` part, which the Events view draws, goes only while that view is shown.
+- **The Tree view.**
+  It draws the open object's owners, the object, and all it owns at every depth (5.3), left to right, as cards on a canvas: the kind, the name, the state that the object's own list shows and the age ([decision](decisions/object-tree.md)).
+  The open object and its owners carry no state, the object's being in the header above and an owner known by its reference alone.
+  React Flow draws the canvas and dagre places the cards, both in a chunk of their own.
+  Two fingers pan; a pinch, or the wheel with ⌘ (Ctrl on Linux), zooms, as do the buttons, one of which fits the tree.
+  The view is the person's: it opens on the whole tree where its text stays readable, else on the open object, and follows the cards only while they are first read; no change after that moves it.
+  A card with more than 100 children starts folded.
+  The canvas is one tab stop: the arrows go to the owner, the first child and the card above or below, Enter opens the card's object and Space folds what it owns.
+  Its other view is rows, the owners and then what it owns by kind, and one button changes between the two, a choice kept for all objects.
+  A kind that could not be read, and a health that an extension's rule could not tell, are said over the canvas or under the rows.
 - **History and rolling back.**
   History lists a workload's revisions newest first in a grid named Revisions: a Deployment's ReplicaSets, a StatefulSet's or a DaemonSet's ControllerRevisions.
   A rollback gives the revision it returns to the next number, so a revision is named by its object in every address, mark and request, never by its number.
@@ -3163,8 +3174,8 @@ It is a file of declarations, with a logo and examples beside it, and what it ha
 | `variables`, `overview` | The object, the lists read and the time                           | The page's sentence, vitals, findings and sections, after the describer's or before the generic ones (4.3), for the window and for an agent alike (6.6) |
 
 - **A failure stays in its place.**
-  The expressions of an extension that fail on an object are one warning finding, a line each with the place in the file and the error, and a list the cluster refuses is one that names the list; a row whose rule fails has no health, and the list says how many and why.
-  A rule that ran out of its budget is not asked again for that list until the extension changes.
+  The expressions of an extension that fail on an object are one warning finding, a line each with the place in the file and the error, and a list the cluster refuses is one that names the list; a row whose rule fails has no health, and the list, or the tree, says how many and why.
+  A rule that ran out of its budget is not asked again for that list or tree until the extension changes.
 - **Another version of the kind** than those its expressions were written for gets the page Twigo has without the extension, whose Summary, or Metadata where the core describes the kind, says so, and no health.
 - **An agent** gets what the object's page shows, evaluated over the object and lists as they are masked for it, the credentials in their texts too (6.6), so an expression cannot carry a value past the masks.
 

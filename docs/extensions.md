@@ -136,16 +136,16 @@ A file with a fault is not used at all, and the "Extensions" page says the fault
 
 What an expression finds in an object is known only then.
 Those that fail are one warning on the object's page, a line each with the place in the file and the error, and the rest of the page stays: a finding without a `message` that failed is still a finding.
-A row whose `health` fails has none, and the list says how many do and why.
+A row whose `health` fails has none, and the list says how many do and why, as a Tree tab does of the objects in its tree.
 
 A page's expressions have 100 ms of the processor's time together and a row's `health` 5 ms, and one expression may take 100,000 steps of `map`, `filter` and the like.
-Past that they stop, and for a list the rule is not asked again.
+Past that they stop, and the rule is not asked again for that list or Tree tab.
 The time is looked at between expressions and between such steps, so one call over a very long text or list runs to its end.
 
 ## Health
 
 `health` is one of `failing`, `pending`, `healthy` and `finished`.
-With it the list gets the Health column, its order from the worst and its counts.
+With it the list gets the Health column, its order from the worst and its counts, and a Tree tab shows it on each owned object of the kind.
 
 It sees only `cells`, because Twigo keeps lists as the server prints them and not as whole objects.
 `kubectl get <resource> -o wide` prints the same columns.
@@ -188,7 +188,7 @@ owns:
 ```
 
 The kinds whose objects the controller of this kind makes, each by its group and its kind: the cluster says at what version, under what resource and in what scope it serves them.
-An object of one of them whose owner references name this one is listed under Owns in its Tree tab, and so is what that object owns in turn, at every depth.
+An object of one of them whose owner references name this one stands under it in its Tree tab, and so does what that object owns in turn, at every depth, each with the health its own kind's list shows.
 The plan that deletes this one lists it under With it go, unless another of its owners stays, and what it owns in turn.
 It holds for every served version of the kind, as `place` does.
 It adds to what Twigo knows the kind owns, and to what other extensions say.

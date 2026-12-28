@@ -1,0 +1,90 @@
+# An object's Tree view draws all it owns, on React Flow, placed by dagre
+
+Decided 2026-12-27 with the owner, from a study of Argo CD's tree, and built 2026-12-28 (ARCHITECTURE 4.3 and 5.3).
+
+## Context
+
+An object's page had a Related view: its owners, and what it owned one level down, as rows.
+What a person asks of a Deployment, or of a custom resource, is what it consists of down to the pods, and which of that is not well.
+An extension says what a custom kind owns (`owns`), so the objects of a product can be followed to any depth.
+
+## Decision
+
+- **A Tree view replaces Related**: the open object's owners, the object, and all it owns at every depth, each with the state that its own list shows.
+  The open object and its owners carry none: the object's is in the header above, and an owner is known by its reference alone.
+- **The core makes the tree** (`objects/tree.rs`); an extension gives kinds only, and cannot shape or colour a card.
+- **React Flow draws the canvas and dagre places the cards**, both in a chunk of their own that loads as a tree is first drawn.
+  A card is 282 by 52, with 80 between columns and 25 between cards, as Argo CD draws them ([`NODE_WIDTH`](https://github.com/argoproj/argo-cd/blob/v3.6.7/ui/src/app/applications/components/application-resource-tree/application-resource-tree.tsx#L127-L128), [`setGraph`](https://github.com/argoproj/argo-cd/blob/v3.6.7/ui/src/app/applications/components/application-resource-tree/application-resource-tree.tsx#L1045)).
+- **Cards keep the core's order.**
+  dagre's order heuristic is off ([`disableOptimalOrderHeuristic`](https://github.com/dagrejs/dagre/blob/v3.1.5/lib/order/index.ts#L41)), which would move them to cross fewer edges as others come and go.
+- **The view is the person's.**
+  It opens on the whole tree where its text stays readable, else on the open object, and until the person moves it follows the cards while they are first read and the size of the tab.
+  No change after the first reading moves it, and a card that folds or opens stays where it is.
+- **A card with more than 100 children starts folded.**
+- **Rows are the second view** of the same data, at every depth.
+  One button changes between the two, and the choice is one for all objects and is kept.
+- **The rows are one table.**
+  Both of its lists' names start past the longest kind of either, and WebKit lays a table out again where it changed, a grid in whole.
+- **No menu on a card, no selection, no dragging, no minimap**: a click opens the object.
+- **No listener for a pinch.**
+  WKWebView sends one both as WebKit's gesture events and as wheel events with `ctrlKey`, which React Flow zooms by, and a `preventDefault` on a gesture event takes the wheel's away (synthesized magnify events in a WKWebView, macOS 27.3, 2026-12-28).
+- **React Flow's own label is hidden** (`proOptions.hideAttribution`), the owner's choice, which its MIT licence allows.
+  Its authors ask that only subscribers of React Flow Pro hide it, and a development build says so in the console ([`attribution.ts`](https://github.com/xyflow/xyflow/blob/@xyflow/system@1.0.2/packages/system/src/utils/attribution.ts)).
+
+## Why
+
+- **More than one level.**
+  One level cannot show a Deployment's pods under their ReplicaSets, or what a controller made under what it made first.
+- **A graph, not a list of branches.**
+  An object with two owners is one card with two edges, and owner references may form a loop, which dagre breaks before it ranks the cards ([`layout.ts`](https://github.com/dagrejs/dagre/blob/v3.1.5/lib/layout.ts#L371)).
+- **Not a drawing of our own.**
+  The canvas needs a pan, a zoom by wheel and pinch, routed edges and a way to bring a card into view, which React Flow has; drawn here, they would be that code again.
+- **Only what changed is drawn again.**
+  React Flow keeps its node for a node object it has seen ([`adoptUserNodes`](https://github.com/xyflow/xyflow/blob/@xyflow/system@1.0.2/packages/system/src/utils/store.ts#L195-L196)), so the canvas keeps the object of each card that reads the same.
+
+## Measurements
+
+| Cards | Engine | First drawing | One card's state changes | One card is added |
+| ----- | ------ | ------------- | ------------------------ | ----------------- |
+| 501   | WebKit | 520 ms        | 12 ms (56 ms)            | 49 ms (80 ms)     |
+| 501   | Chrome | 476 ms        | 7 ms (47 ms)             | 39 ms (75 ms)     |
+| 1,501 | WebKit | 831 ms        | 27 ms (166 ms)           | 123 ms (249 ms)   |
+| 1,501 | Chrome | 728 ms        | 17 ms (150 ms)           | 102 ms (219 ms)   |
+
+In brackets, the same with every node object made anew.
+
+The same trees as rows, in the table they are and, in brackets, in one CSS grid:
+
+| Rows  | Engine | First drawing   | One row's state changes | One row is added |
+| ----- | ------ | --------------- | ----------------------- | ---------------- |
+| 500   | WebKit | 105 ms (144 ms) | 21 ms (57 ms)           | 18 ms (56 ms)    |
+| 500   | Chrome | 68 ms (62 ms)   | 15 ms (16 ms)           | 14 ms (14 ms)    |
+| 1,500 | WebKit | 268 ms (390 ms) | 51 ms (165 ms)          | 44 ms (163 ms)   |
+| 1,500 | Chrome | 162 ms (143 ms) | 31 ms (36 ms)           | 31 ms (37 ms)    |
+
+The runs are of a production build (Vite) of a page that draws the Tree view over made-up objects, 5 or 15 ReplicaSets of 99 pods each, all open, in a window of 1140 by 700 at twice the pixels, the median of 5: Playwright 1.66.1's WebKit 2388 and Google Chrome 159.0.8154.113 headless, an Apple M4 Max, macOS 27.3, 2026-12-28.
+The page was made for the runs and is not kept.
+A time ends at the first task after the frame that holds the change, and the first drawing includes the load of the chunk from a local server.
+
+A Deployment of 5,000 pods eight minutes old, whose ages tick each second, was also run in the browser mode on kind 1.37.0 with the same Chrome, 2026-12-28.
+Its rows, at rest, took 10 tasks over 50 ms in 10 s, the longest 114 ms.
+Opening its fold drew 5,000 cards in 3.4 s, and those, at rest, took 10 such tasks in 10 s, the longest 165 ms.
+
+The chunk of the canvas is 302 kB of JavaScript, 103 kB gzipped, and 12 kB of CSS, 2 kB gzipped (`pnpm --filter @twigo/desktop build`, 2026-12-28); the app's entry names it only as a lazy import.
+
+## What it costs
+
+- That chunk.
+- Every card is an element of the page: React Flow's `onlyRenderVisibleElements` is off, since the arrow keys move the focus to cards out of sight, so the first drawing grows with the tree.
+- The rows are all drawn, however many: only the canvas folds.
+- The zoom stops at 5 %, where the button that fits the tree shows a column of about 170 cards in a window 880 pixels high, and of a longer one its middle.
+- Two views of one tree, each of which says what it cannot show.
+
+## What it replaces
+
+The Related view, `ObjectParts::related` and `RelatedObject` on the wire, and the one-level reading in the core.
+
+## Where it is implemented
+
+- `crates/twigo-core/src/objects/tree.rs`: the walk and what it follows.
+- `packages/kube/src/object/tree`: the cards and edges (`model.ts`), the places and views (`places.ts`), the canvas and its card (`Canvas.tsx`, `Card.tsx`), the rows (`TreeList.tsx`), the view that holds both (`TreeTab.tsx`) and what is kept (`states.ts`).
