@@ -131,7 +131,7 @@ function Row({
   children: ReactNode;
 }) {
   return (
-    <tr className="align-baseline">
+    <tr className="align-baseline [&>td]:py-0.75">
       <td className="pr-3 whitespace-nowrap">
         <span
           title={kind}
