@@ -1,4 +1,4 @@
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, useRef } from "react";
 import { List, Network } from "lucide-react";
 import type { ObjectRef, Resource, Tree, UnreadHealth } from "@twigo/protocol";
 import { IconButton, StatusDot } from "@twigo/ui";
@@ -39,11 +39,22 @@ export function TreeTab({
   const clusterScoped = self.namespace === null;
   const as = states.as();
   const other = as === "tree" ? "list" : "tree";
+  // Each view has the button in a place of its own, so the one that comes takes
+  // the focus of the one that was pressed.
+  const button = useRef<HTMLButtonElement>(null);
+  const focused = useRef(false);
   const switcher = (
     <IconButton
+      ref={(element) => {
+        button.current = element;
+        if (!element || !focused.current) return;
+        focused.current = false;
+        element.focus();
+      }}
       icon={as === "tree" ? List : Network}
       label={`Show as ${other}`}
       onClick={() => {
+        focused.current = document.activeElement === button.current;
         states.showAs(other);
       }}
     />
@@ -55,6 +66,8 @@ export function TreeTab({
       resources={resources}
     />
   ));
+  // Before the object has come nothing is known of its owners.
+  if (tree.root === "") return <Coming className="p-3" />;
   if (as === "list")
     return (
       <div className="relative p-3 text-body">
@@ -67,8 +80,6 @@ export function TreeTab({
         />
       </div>
     );
-  // Before the object has come there is no card to draw the tree around.
-  if (tree.root === "") return <Coming className="p-3" />;
   const { root } = tree;
   return (
     <div className="relative h-full">

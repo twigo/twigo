@@ -163,6 +163,18 @@ function Flow({
     });
   }, [flow, at]);
 
+  const element = (id: string) =>
+    [
+      ...(area.current?.querySelectorAll<HTMLElement>("[data-card]") ?? []),
+    ].find((card) => card.dataset.card === id);
+
+  // A card that goes while it has the focus leaves it to the open object's.
+  const holds = useRef(false);
+  useLayoutEffect(() => {
+    if (current !== focused && holds.current)
+      element(current)?.focus({ preventScroll: true });
+  });
+
   const reveal = (id: string) => {
     theirs.current = true;
     const view = flow.getViewport();
@@ -170,10 +182,7 @@ function Flow({
     if (next !== view) void flow.setViewport(next);
   };
   const focus = (id: string) => {
-    const card = [
-      ...(area.current?.querySelectorAll<HTMLElement>("[data-card]") ?? []),
-    ].find((element) => element.dataset.card === id);
-    card?.focus({ preventScroll: true });
+    element(id)?.focus({ preventScroll: true });
     reveal(id);
   };
 
@@ -219,13 +228,16 @@ function Flow({
   const onFocus = (event: FocusEvent) => {
     const id = (event.target as HTMLElement).dataset.card;
     if (id === undefined) return;
-    setFocused(id);
     // Tab may land on a card the person panned away from.
-    if (
-      !area.current?.contains(event.relatedTarget) &&
-      event.target.matches(":focus-visible")
-    )
-      reveal(id);
+    if (!holds.current && event.target.matches(":focus-visible")) reveal(id);
+    holds.current = true;
+    setFocused(id);
+  };
+  const onBlur = (event: FocusEvent) => {
+    // The window that loses the focus leaves it with the card.
+    if (event.target === document.activeElement) return;
+    const to = event.relatedTarget as HTMLElement | null;
+    holds.current = to?.dataset.card !== undefined;
   };
 
   // One handler for every card, so that a node changes only with what it shows.
@@ -297,6 +309,7 @@ function Flow({
       onClick={onClick}
       onKeyDown={onKeyDown}
       onFocus={onFocus}
+      onBlur={onBlur}
     >
       <ReactFlow
         aria-label={label}

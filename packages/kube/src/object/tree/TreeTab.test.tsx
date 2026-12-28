@@ -172,6 +172,22 @@ test("the canvas is one tab stop, which the arrows move to the owner, the first 
   expect(fireEvent.keyDown(focused(), { key: "Enter" })).toBe(true);
 });
 
+test("a card that goes with the focus leaves it to the open object's, and one that goes without it takes none", async () => {
+  const { tab } = await setup();
+  const web = node("Deployment", "web", ["w"]);
+  const pod = node("Pod", "web-1", ["web"]);
+  const { rerender } = render(tab(treeOf({ owned: [web, pod] })));
+  (await card("web-1")).focus();
+  rerender(tab(treeOf({ owned: [web] })));
+  expect(focused().getAttribute("title")).toBe("Widget w");
+
+  (await card("web")).focus();
+  const zoom = screen.getByRole("button", { name: "Zoom in" });
+  zoom.focus();
+  rerender(tab(treeOf()));
+  expect(focused()).toBe(zoom);
+});
+
 const many = (count: number, owner: string) =>
   Array.from({ length: count }, (_, at) => node("Pod", `pod-${at}`, [owner]));
 
@@ -265,6 +281,36 @@ test("one button switches between the tree and the rows, and the choice is kept 
   render(tab(tree, ref("Widget", "other")));
   fireEvent.click(screen.getByRole("button", { name: "Show as tree" }));
   expect(await card("web")).toBeTruthy();
+});
+
+test("the button that switches keeps the focus it was pressed with, and takes none it had not", async () => {
+  const { tab } = await setup();
+  render(tab(treeOf()));
+  const button = (as: string) =>
+    screen.findByRole("button", { name: `Show as ${as}` });
+  (await button("list")).focus();
+  fireEvent.click(await button("list"));
+  expect(focused()).toBe(await button("tree"));
+  fireEvent.click(await button("tree"));
+  expect(focused()).toBe(await button("list"));
+
+  (await button("list")).blur();
+  fireEvent.click(await button("list"));
+  await button("tree");
+  expect(focused()).toBe(document.body);
+});
+
+test("neither view says anything of an object that has not come", async () => {
+  const { tab, states } = await setup("list");
+  const { container } = render(tab(treeOf({ root: "", listed: false })));
+  const coming = () => container.querySelector("[aria-busy]");
+  expect(coming()).not.toBeNull();
+  expect(container.textContent).toBe("");
+  act(() => {
+    states.showAs("tree");
+  });
+  expect(coming()).not.toBeNull();
+  expect(container.textContent).toBe("");
 });
 
 const view = () =>

@@ -1627,8 +1627,9 @@ A resolver maps a kind to an editor pane by priority, as VS Code's editor resolv
   The view is the person's: it opens on the whole tree where its text stays readable, else on the open object, and follows the cards only while they are first read; no change after that moves it.
   A card with more than 100 children starts folded.
   The canvas is one tab stop: the arrows go to the owner, the first child and the card above or below, Enter opens the card's object and Space folds what it owns.
+  A card that goes with the focus leaves it to the open object's.
   Its other view is rows, the owners and then what it owns by kind, and one button changes between the two, a choice kept for all objects.
-  A kind that could not be read, and a health that an extension's rule could not tell, are said over the canvas or under the rows.
+  A kind that could not be read, whole or in some namespaces, and a health that an extension's rule could not tell, are said over the canvas or under the rows; of what the cluster no longer lets the person read nothing stays, as in a list.
 - **History and rolling back.**
   History lists a workload's revisions newest first in a grid named Revisions: a Deployment's ReplicaSets, a StatefulSet's or a DaemonSet's ControllerRevisions.
   A rollback gives the revision it returns to the next number, so a revision is named by its object in every address, mark and request, never by its number.
@@ -3150,6 +3151,7 @@ It is a file of declarations, with a logo and examples beside it, and what it ha
   The core finds each in the context's discovery, passes over one the cluster does not serve, and follows the owner references itself (`twigo_core::owned`).
   An open object's tree follows them while the Tree view is shown, at every depth: a kind from the moment an object of the tree may own objects of it until none may, once for all of them, in the object's namespace, or in all namespaces for a cluster-scoped object.
   A kind is read as a Table where its list has a Health and else as metadata (3.3), and discovery is asked only while an extension says what a kind of the tree owns.
+  One look goes as deep as what is read already, so a tree shown again after a moment comes whole.
   An object stands once, after the first of its owners in the tree, with an edge to each of them, and the open object is never among its own descendants.
   A delete's and a recreate's plan walk them at every depth too, reading discovery at most once, with the plan's own clients.
   Both say which kinds they could not read, and for a cluster-scoped owner the view says how many namespaces it leaves out, where the person may list a kind in some alone, while the plan asks for all of them and says that it could not.
