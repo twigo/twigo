@@ -116,6 +116,7 @@ test("a card says its object's state in its list's words, and opens it; the open
             status: "1/2",
           }),
           node("Gadget", "told", ["w"], { health: "failing" }),
+          node("Pod", "well", ["w"], { health: "healthy" }),
           node("Secret", "key", ["w"]),
         ],
       }),
@@ -126,6 +127,14 @@ test("a card says its object's state in its list's words, and opens it; the open
   expect(await words("told")).toBe("told Gadget Failing");
   expect(await words("key")).toBe("key Secret");
   expect(await words("f")).toBe("f Fleet controller");
+  expect(cards().map(({ dataset }) => [dataset.card, dataset.tone])).toEqual([
+    [expect.stringContaining("Fleet"), undefined],
+    ["w", undefined],
+    ["web", "warn"],
+    ["told", "error"],
+    ["well", undefined],
+    ["key", undefined],
+  ]);
   expect(screen.queryByRole("button", { name: /^w / })).toBeNull();
   const root = document.querySelector("[aria-current=page]");
   expect(root && said(root)).toBe("w Widget");
@@ -210,6 +219,21 @@ test("a card that goes takes no focus from a card of another tree", async () => 
   theirs.focus();
   rerender(both(treeOf()));
   expect(focused()).toBe(theirs);
+});
+
+test("two trees on the page draw the dots each of its own view", async () => {
+  const { tab } = await setup();
+  render(
+    <>
+      {tab(treeOf())}
+      {tab(treeOf())}
+    </>,
+  );
+  await waitFor(() => {
+    expect(document.querySelectorAll("pattern")).toHaveLength(2);
+  });
+  const [one, two] = [...document.querySelectorAll("pattern")];
+  expect(one?.id).not.toBe(two?.id);
 });
 
 test("a card out of view comes into it with the focus, but not as the window gets the focus back", async () => {

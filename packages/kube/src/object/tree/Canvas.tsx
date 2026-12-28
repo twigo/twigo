@@ -2,6 +2,7 @@ import "@xyflow/react/dist/base.css";
 import {
   useCallback,
   useEffect,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -12,6 +13,7 @@ import {
   type ReactNode,
 } from "react";
 import {
+  Background,
   MarkerType,
   ReactFlow,
   ReactFlowProvider,
@@ -25,7 +27,7 @@ import type { ObjectRef, Resource } from "@twigo/protocol";
 import { IconButton } from "@twigo/ui";
 import { kindIcon } from "../../kinds";
 import { refResource } from "../useObject";
-import { Card, type CardNode } from "./Card";
+import { Card, GROUND, type CardNode } from "./Card";
 import type { TreeCard, TreeShape } from "./model";
 import {
   CARD,
@@ -275,6 +277,7 @@ function Flow({
         id: card.id,
         type: "card",
         position,
+        className: GROUND,
         ...CARD,
         data: {
           card,
@@ -296,7 +299,7 @@ function Flow({
         source,
         target,
         type: "smoothstep",
-        pathOptions: { borderRadius: 6 },
+        pathOptions: { borderRadius: 10 },
         markerEnd: {
           type: MarkerType.ArrowClosed,
           color: "var(--quiet)",
@@ -308,6 +311,8 @@ function Flow({
     );
   }, [key]);
 
+  // The dots and the arrows are found in the page by it, and two trees may be open.
+  const id = useId();
   const zoom = (by: () => Promise<boolean>) => () => {
     theirs.current = true;
     void by();
@@ -322,6 +327,7 @@ function Flow({
       onBlur={onBlur}
     >
       <ReactFlow
+        id={id}
         aria-label={label}
         className="[--xy-background-color:transparent] [--xy-edge-stroke:var(--quiet)]"
         nodes={nodes}
@@ -352,7 +358,9 @@ function Flow({
         onMoveEnd={(_, view) => {
           if (theirs.current) onLook(view);
         }}
-      />
+      >
+        <Background gap={20} size={2} color="var(--canvas-dot)" />
+      </ReactFlow>
       <div className="absolute top-2 right-2 flex gap-0.5 rounded-lg bg-popover p-0.5 shadow-md">
         <IconButton
           icon={Minus}

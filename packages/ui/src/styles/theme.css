@@ -102,6 +102,7 @@
 
   /* Hairlines in alpha tiers. */
   --border-subtle: oklch(0 0 0 / 4%);
+  --canvas-dot: oklch(0 0 0 / 15%);
 
   /* The shell carries the tab strips, the window's top row among them.
      The side bar and the panel share its tone; the editor is the one
@@ -238,6 +239,7 @@
   --keycap: oklch(1 0 0 / 5%);
 
   --border-subtle: oklch(1 0 0 / 5%);
+  --canvas-dot: oklch(1 0 0 / 13%);
 
   --sidebar: oklch(0.218 0.008 250);
   --sidebar-border: oklch(1 0 0 / 8%);
@@ -312,6 +314,7 @@
   --color-content: var(--content);
   --color-support: var(--support);
   --color-quiet: var(--quiet);
+  --color-canvas-dot: var(--canvas-dot);
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
   --color-editor: var(--editor);

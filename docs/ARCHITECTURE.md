@@ -1623,6 +1623,8 @@ A resolver maps a kind to an editor pane by priority, as VS Code's editor resolv
   It draws the open object's owners, the object, and all it owns at every depth (5.3), left to right, as cards on a canvas: the name, the kind, the state that the object's own list shows and the age ([decision](decisions/object-tree.md)).
   The open object and its owners carry no state, the object's being in the header above and an owner known by its reference alone.
   React Flow draws the canvas and dagre places the cards, both in a chunk of their own.
+  The canvas is dotted, and the dots move and scale with the cards.
+  A card has its kind's icon on a tile; the open object's is tinted in the brand, as the place where the person is, and one that fails or waits has the band of its row in a list, with its edge and its icon in the tone.
   Two fingers pan; a pinch, or the wheel with ⌘ (Ctrl on Linux), zooms, as do the buttons, one of which fits the tree.
   The view is the person's: it opens on the whole tree where its text stays readable, else on the open object, and follows the cards only while they are first read; no change after that moves it.
   A card with more than 100 children starts folded.
@@ -2683,7 +2685,7 @@ The design language lives in `packages/ui`: the tokens, and primitives that draw
   An instant-in, gentle-out ladder (`--dur-instant` 100 ms to `--dur-slow` 300 ms).
   Anything bound to a key is instant.
 - **Depth.**
-  Shadows only on floating layers.
+  Shadows only on floating layers, and a slight one under the cards of a tree (4.3).
   Popovers, dialogs, menus and toasts are glass (popover at 90 % + backdrop blur + `--shadow-lg`).
 - **Restraint, as a rule.**
   - Data stays near-monochrome.
@@ -2692,7 +2694,7 @@ The design language lives in `packages/ui`: the tokens, and primitives that draw
     A tone has a shape too, so no state rests on hue alone (WCAG 1.4.1): error a filled dot, warn a ring, and a pulse only while a state is in flight.
     Namespaces and labels are never coloured, and a row only when it fails or waits: a band, a 3 px edge and a faint wash in its tone, its status at weight 600 (4.4).
   - Syntax colour lives in Monaco only, from the tokens: keys in the brand, numbers, booleans and null in `--ansi-cyan`, comments in support, and strings and punctuation in content (4.6).
-  - Big canvases stay plain.
+  - Big canvases stay plain, but for the faint dots under a tree, which show that it can be moved (4.3).
   - About one primary action per panel.
   - The density target is the JetBrains/Fleet/Linear end, not an airy admin panel.
 - **States are designed, not defaulted.**

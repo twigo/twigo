@@ -5,14 +5,14 @@ import { expect, test } from "vitest";
 
 type Theme = "dark" | "light";
 type Tone = "error" | "warn";
-type Ground = "editor" | "sidebar";
+type Ground = "editor" | "sidebar" | "card";
 type Band = `${Tone} band on ${Ground}` | `hovered ${Tone} band on ${Ground}`;
-type Surface = "shell" | Ground | "card" | "popover" | "selected" | Band;
+type Surface = "shell" | Ground | "popover" | "selected" | Band;
 
 const THEMES: readonly Theme[] = ["dark", "light"];
 const ROLES = ["strong", "content", "support", "quiet"] as const;
 const TONES: readonly Tone[] = ["error", "warn"];
-const GROUNDS: readonly Ground[] = ["editor", "sidebar"];
+const GROUNDS: readonly Ground[] = ["editor", "sidebar", "card"];
 const BANDS: readonly Band[] = GROUNDS.flatMap((ground) =>
   TONES.flatMap((tone): Band[] => [
     `${tone} band on ${ground}`,
@@ -22,7 +22,6 @@ const BANDS: readonly Band[] = GROUNDS.flatMap((ground) =>
 const SURFACES: readonly Surface[] = [
   "shell",
   ...GROUNDS,
-  "card",
   "popover",
   "selected",
   ...BANDS,
@@ -122,7 +121,7 @@ function over(top: Color, base: Color) {
   );
 }
 
-const BAND = /^(hovered )?(error|warn) band on (editor|sidebar)$/;
+const BAND = /^(hovered )?(error|warn) band on (editor|sidebar|card)$/;
 
 function surface(name: Surface, theme: Theme): Color {
   if (name === "selected") {
@@ -152,7 +151,7 @@ const lightness = (name: (typeof ROLES)[number], theme: Theme, on: Surface) =>
   Math.abs(surface(on, theme).contrast(role(name, theme, on), "APCA"));
 
 test.each(THEMES)(
-  "%s: every role reads at 4.5:1 or more on the shell, the editor, the side bar, a card, a popover, a selected row and a problem row's band on the editor and on the side bar, at rest and hovered",
+  "%s: every role reads at 4.5:1 or more on the shell, the editor, the side bar, a card, a popover, a selected row and a problem row's band on the editor, the side bar and a card, at rest and hovered",
   (theme) => {
     const short = SURFACES.flatMap((on) =>
       ROLES.map((name) => ({ name, on, ratio: ratio(name, theme, on) })),
@@ -169,7 +168,7 @@ const PINNED_SHORT_TONED: Record<Theme, readonly string[]> = {
 };
 
 test.each(THEMES)(
-  "%s: text in a tone reads at 4.5:1 or more on its own band on the editor and the side bar, at rest and hovered, and on a selected row, but for the pair pinned above",
+  "%s: text in a tone reads at 4.5:1 or more on its own band on the editor, the side bar and a card, at rest and hovered, and on a selected row, but for the pair pinned above",
   (theme) => {
     const short = TONES.flatMap((tone) =>
       [...BANDS.filter((on) => BAND.exec(on)?.[2] === tone), "selected"].map(

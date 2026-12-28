@@ -17,6 +17,12 @@ An extension says what a custom kind owns (`owns`), so the objects of a product 
 - **A card says its object's whole kind**, under the name, with the age and the state at its right end, by the owner's choice of 2026-12-28.
   Argo CD puts it under the icon, by a table of short names, else whole in lower case ([`ResourceLabel`](https://github.com/argoproj/argo-cd/blob/v3.6.7/ui/src/app/applications/components/resource-label.ts)), and a column that narrow leaves of a custom kind its start or a code, such as `kcp`.
   Without that column a card is 256 by 52 with 56 between columns, where Argo CD has 282 by 52 with 80 ([`NODE_WIDTH`](https://github.com/argoproj/argo-cd/blob/v3.6.7/ui/src/app/applications/components/application-resource-tree/application-resource-tree.tsx#L127-L128), [`setGraph`](https://github.com/argoproj/argo-cd/blob/v3.6.7/ui/src/app/applications/components/application-resource-tree/application-resource-tree.tsx#L1045)), and 25 between cards as there.
+- **The canvas is dotted, and a card stands off it**, at the owner's word of 2026-12-28 that the first, plain look be made nicer.
+  The dots are React Flow's `Background`, so they move and scale with the cards, and a pan shows on an empty part of the canvas too.
+  A card has a slight shadow and its icon on a tile.
+  The open object's is tinted in the brand, which was a grey fill, and its edge is weaker than the focus ring, which is blue too.
+  A card whose object fails or waits has its row's band (`--band-error`, `--band-warn`) and an edge in the tone, so that it is found in a large tree at a zoom where its words do not read.
+  A pan of the 39 cards of a Cluster API cluster keeps 60 frames a second with the dots and without (p95 18 ms in each, Playwright's WebKit 2388 and Google Chrome 159 headless at twice the pixels, an Apple M4 Max, 2026-12-28).
 - **Cards keep the core's order.**
   dagre's order heuristic is off ([`disableOptimalOrderHeuristic`](https://github.com/dagrejs/dagre/blob/v3.1.5/lib/order/index.ts#L41)), which would move them to cross fewer edges as others come and go.
 - **The view is the person's.**

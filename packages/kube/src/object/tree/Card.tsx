@@ -20,16 +20,43 @@ export type CardNode = Node<
   "card"
 >;
 
+/** The node under a card, opaque over the canvas's dots; the card's own fills lie on it. */
+export const GROUND = "rounded-lg bg-card shadow-sm";
+
 const CARD =
-  "flex size-full items-center gap-1 rounded-lg pr-4 text-left outline-none focus-visible:shadow-[var(--focus-ring)]";
+  "flex size-full items-center gap-2.5 rounded-lg pr-4 pl-3 text-left outline-none focus-visible:shadow-[var(--focus-ring)]";
+const TILE = "flex size-7 shrink-0 items-center justify-center rounded-md";
+
+/** A card whose object is not well stands out as its row in a list does. */
+const TROUBLE =
+  "bg-(--band) shadow-[inset_0_0_0_1px_color-mix(in_oklab,var(--edge)_55%,transparent)]";
+const TROUBLE_ICON = { error: "text-error", warn: "text-warn-foreground" };
+
+function trouble(card: TreeCard) {
+  const health = card.role === "owned" ? card.owned.health : null;
+  const tone = health && HEALTH_TONE[health];
+  return tone === "error" || tone === "warn" ? tone : undefined;
+}
 
 /** An object of the tree: its name, kind, age and state. */
 export function Card({ data }: NodeProps<CardNode>) {
   const { card, icon: Icon, namespace, tabbable } = data;
   const { target } = card;
+  const tone = trouble(card);
   const content = (
     <>
-      <Icon aria-hidden className="mx-2.5 size-4.5 shrink-0 text-support" />
+      <span
+        className={cn(
+          TILE,
+          card.role === "root"
+            ? "bg-brand/20 text-brand"
+            : tone
+              ? ["bg-(--edge)/16", TROUBLE_ICON[tone]]
+              : "bg-well text-support",
+        )}
+      >
+        <Icon aria-hidden className="size-4" />
+      </span>
       <span className="flex min-w-0 flex-1 flex-col">
         <span className="flex items-baseline gap-2">
           <span
@@ -71,7 +98,7 @@ export function Card({ data }: NodeProps<CardNode>) {
           aria-current="page"
           className={cn(
             CARD,
-            "bg-selected shadow-[inset_0_0_0_1.5px_var(--quiet)]",
+            "bg-brand/10 shadow-[inset_0_0_0_1.5px_color-mix(in_oklab,var(--brand)_70%,transparent)]",
           )}
         >
           {content}
@@ -80,9 +107,11 @@ export function Card({ data }: NodeProps<CardNode>) {
         <button
           {...shared}
           type="button"
+          data-tone={tone}
           className={cn(
             CARD,
-            "bg-card shadow-[inset_0_0_0_1px_var(--border)] hover:bg-(image:--row-hover-layer)",
+            "hover:bg-(image:--row-hover-layer)",
+            tone ? TROUBLE : "shadow-[inset_0_0_0_1px_var(--input)]",
           )}
         >
           {content}
