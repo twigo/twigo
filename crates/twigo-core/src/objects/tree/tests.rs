@@ -1095,8 +1095,10 @@ async fn a_kind_that_may_be_listed_in_some_namespaces_alone_says_how_many_it_lea
 async fn a_kind_that_one_namespace_refuses_says_which_beside_what_the_others_hold() {
     let fake = cluster();
     put(&fake, "example.com", "fleets", None, "all", "");
-    for namespace in ["a", "b"] {
+    for namespace in ["a", "b", "c"] {
         fake.add("namespaces", None, namespace);
+    }
+    for namespace in ["a", "b"] {
         fake.allow(Some(namespace), "list", "deployments");
     }
     put(&fake, "apps", "deployments", Some("a"), "near", "all");
@@ -1119,7 +1121,11 @@ async fn a_kind_that_one_namespace_refuses_says_which_beside_what_the_others_hol
         [("apps", "Deployment", ErrorCode::ServerForbidden)]
     );
     let message = &tree.unavailable[0].error.message;
-    assert!(message.starts_with("In the namespace b: "), "{message}");
+    let left_out = "These credentials may not list deployments in 1 namespace. ";
+    assert!(
+        message.starts_with(&format!("{left_out}In the namespace b: ")),
+        "{message}"
+    );
 }
 
 #[tokio::test(start_paused = true)]

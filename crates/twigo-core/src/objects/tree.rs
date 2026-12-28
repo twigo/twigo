@@ -489,23 +489,25 @@ fn left_out(kind: &str, stood: &Stood) -> Option<IpcError> {
         1 => "1 namespace".to_owned(),
         count => format!("{count} namespaces"),
     };
-    let mut parts = refused(&stood.parts);
-    if let Some((namespace, mut error)) = parts.next() {
-        let within = match parts.count() {
-            0 => format!("the namespace {namespace}"),
-            others => several(others + 1),
-        };
-        error.message = format!("In {within}: {}", error.message);
-        return Some(error);
-    }
-    (stood.parts.omitted > 0).then(|| {
+    let omitted = (stood.parts.omitted > 0).then(|| {
         let kinds = plural(&kind_words(kind));
         let within = several(stood.parts.omitted as usize);
         IpcError::new(
             ErrorCode::ServerForbidden,
             format!("These credentials may not list {kinds} in {within}."),
         )
-    })
+    });
+    let mut parts = refused(&stood.parts);
+    if let Some((namespace, mut error)) = parts.next() {
+        let within = match parts.count() {
+            0 => format!("the namespace {namespace}"),
+            others => several(others + 1),
+        };
+        let omitted = omitted.map_or_else(String::new, |error| format!("{} ", error.message));
+        error.message = format!("{omitted}In {within}: {}", error.message);
+        return Some(error);
+    }
+    omitted
 }
 
 fn owners(object: &Value, namespace: Option<&str>) -> Vec<OwnerRef> {

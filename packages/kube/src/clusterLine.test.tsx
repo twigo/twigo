@@ -222,7 +222,10 @@ test.each([
   },
 );
 
-test("a part of an object that was never read says only that", async () => {
+test.each([
+  ["a part of an object that was never read", "uid-web"],
+  ["the tree of an object that never came", ""],
+])("%s says only that", async (_, root) => {
   const fake = createFake();
   fake.reply("object_open", (_open, stream) => {
     queueMicrotask(() => {
@@ -232,7 +235,7 @@ test("a part of an object that was never read says only that", async () => {
           exists: true,
           events: { events: [], listed: false, unavailable: REFUSED },
           tree: {
-            root: "uid-web",
+            root,
             health_unread: [],
             owners: [],
             owned: [],

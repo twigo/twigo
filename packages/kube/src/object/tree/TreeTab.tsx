@@ -4,6 +4,7 @@ import type { ObjectRef, Resource, Tree, UnreadHealth } from "@twigo/protocol";
 import { IconButton, StatusDot } from "@twigo/ui";
 import { ErrorMessage, useChanges, useClusterLine } from "@twigo/workbench";
 import { inWords } from "../../kinds";
+import { NotRead } from "../../ViewStatus";
 import { Coming } from "../Coming";
 import { refResource } from "../useObject";
 import { treeShape } from "./model";
@@ -36,6 +37,7 @@ export function TreeTab({
   onOpen: (target: ObjectRef) => void;
 }) {
   useChanges(states.changes);
+  const lined = useClusterLine();
   const clusterScoped = self.namespace === null;
   const as = states.as();
   const other = as === "tree" ? "list" : "tree";
@@ -67,7 +69,7 @@ export function TreeTab({
     />
   ));
   // Before the object has come nothing is known of its owners.
-  if (tree.root === "") return <Coming className="p-3" />;
+  if (tree.root === "") return lined ? <NotRead /> : <Coming className="p-3" />;
   if (as === "list")
     return (
       <div className="relative p-3 text-body">

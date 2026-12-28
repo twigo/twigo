@@ -167,11 +167,16 @@ function Flow({
     [
       ...(area.current?.querySelectorAll<HTMLElement>("[data-card]") ?? []),
     ].find((card) => card.dataset.card === id);
+  /** The id of the card that `target` is, if it is one of this canvas. */
+  const cardOf = (target: EventTarget | null) =>
+    target instanceof HTMLElement && area.current?.contains(target)
+      ? target.dataset.card
+      : undefined;
 
   // A card that goes while it has the focus leaves it to the open object's.
-  const holds = useRef(false);
+  // React Flow takes it off the page only after this.
   useLayoutEffect(() => {
-    if (current !== focused && holds.current)
+    if (current !== focused && cardOf(document.activeElement) !== undefined)
       element(current)?.focus({ preventScroll: true });
   });
 
@@ -225,19 +230,24 @@ function Flow({
     if (to !== undefined) focus(to);
   };
 
+  // The window that loses the focus leaves it with the card, and gives it back.
+  const away = useRef(false);
+  const onBlur = (event: FocusEvent) => {
+    away.current = event.target === document.activeElement;
+  };
   const onFocus = (event: FocusEvent) => {
-    const id = (event.target as HTMLElement).dataset.card;
+    const back = away.current;
+    away.current = false;
+    const id = cardOf(event.target);
     if (id === undefined) return;
     // Tab may land on a card the person panned away from.
-    if (!holds.current && event.target.matches(":focus-visible")) reveal(id);
-    holds.current = true;
+    if (
+      !back &&
+      cardOf(event.relatedTarget) === undefined &&
+      event.target.matches(":focus-visible")
+    )
+      reveal(id);
     setFocused(id);
-  };
-  const onBlur = (event: FocusEvent) => {
-    // The window that loses the focus leaves it with the card.
-    if (event.target === document.activeElement) return;
-    const to = event.relatedTarget as HTMLElement | null;
-    holds.current = to?.dataset.card !== undefined;
   };
 
   // One handler for every card, so that a node changes only with what it shows.

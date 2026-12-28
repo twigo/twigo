@@ -99,6 +99,9 @@ const said = (element: Element) => {
 
 const focused = () => document.activeElement ?? document.body;
 
+const view = () =>
+  document.querySelector<HTMLElement>(".react-flow__viewport")?.style.transform;
+
 const cards = () => [...document.querySelectorAll<HTMLElement>("[data-card]")];
 
 test("a card says its object's state in its list's words, and opens it; the open object is marked and is no link", async () => {
@@ -186,6 +189,45 @@ test("a card that goes with the focus leaves it to the open object's, and one th
   zoom.focus();
   rerender(tab(treeOf()));
   expect(focused()).toBe(zoom);
+});
+
+test("a card that goes takes no focus from a card of another tree", async () => {
+  const { tab } = await setup();
+  const { tab: other } = await setup();
+  const both = (tree: Tree) => (
+    <>
+      {tab(tree)}
+      <section aria-label="Other">{other(treeOf())}</section>
+    </>
+  );
+  const { rerender } = render(
+    both(treeOf({ owned: [node("Pod", "one", ["w"])] })),
+  );
+  const theirs = await within(
+    screen.getByRole("region", { name: "Other" }),
+  ).findByTitle("Widget w");
+  (await card("one")).focus();
+  theirs.focus();
+  rerender(both(treeOf()));
+  expect(focused()).toBe(theirs);
+});
+
+test("a card out of view comes into it with the focus, but not as the window gets the focus back", async () => {
+  const { tab, states } = await setup();
+  states.look("twigo://test/object", "w", { x: -5000, y: 0, zoom: 1 });
+  render(tab(treeOf({ owned: [node("Pod", "one", ["w"])] })));
+  const pod = await card("one");
+  const zoom = screen.getByRole("button", { name: "Zoom in" });
+  const away = view();
+  zoom.focus();
+  pod.focus();
+  expect(view()).not.toBe(away);
+
+  fireEvent.click(zoom);
+  const theirs = view();
+  fireEvent.blur(pod);
+  fireEvent.focus(pod);
+  expect(view()).toBe(theirs);
 });
 
 const many = (count: number, owner: string) =>
@@ -312,9 +354,6 @@ test("neither view says anything of an object that has not come", async () => {
   expect(coming()).not.toBeNull();
   expect(container.textContent).toBe("");
 });
-
-const view = () =>
-  document.querySelector<HTMLElement>(".react-flow__viewport")?.style.transform;
 
 test("the view follows the cards while they are first read, then is left where it is, and stays the person's once they moved it", async () => {
   const { tab, states } = await setup();
