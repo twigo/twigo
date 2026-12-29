@@ -1632,7 +1632,7 @@ A resolver maps a kind to an editor pane by priority, as VS Code's editor resolv
   Past five childless objects of one kind that one object alone owns, those that are well are a stack, one card with their number, which a click opens and folds; those that fail or wait stand beside it, and past five in one state are a stack of their own.
   The canvas is one tab stop: the arrows go to the owner, the first child and the card above or below, Enter opens the card's object, or its stack, and Space folds what it owns or holds.
   A card that goes with the focus leaves it to the open object's.
-  The branches are rows, each under its owner and 18 px to its right, with the same stacks, folds and bands; an object that several own stands once, under the first of them.
+  The branches are rows, each under its owner and 18 px to its right, with the same folds and bands; an object that several own stands once, under the first of them, the open object under the last of its owners, and in a stack with those that are alike under that owner.
   They are one tab stop, which the list commands walk (4.4): Left folds a branch or goes to its owner, Right opens it or goes to the first under it, and Enter does what a click does.
   A kind that could not be read, whole or in some namespaces, and a health that an extension's rule could not tell, are said over the canvas or under the branches; of what the cluster no longer lets the person read nothing stays, as in a list.
 - **History and rolling back.**

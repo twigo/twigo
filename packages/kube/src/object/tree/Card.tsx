@@ -4,8 +4,8 @@ import { cn } from "@twigo/ui";
 import { HEALTH_TONE } from "../../list/items";
 import { Age } from "../values";
 import { Cut } from "./Cut";
-import { troubleOf, type TreeCard } from "./model";
-import { State, TROUBLE_ICON } from "./State";
+import { TROUBLE_ICON, troubleOf, type TreeCard } from "./model";
+import { State } from "./State";
 
 export type CardNode = Node<
   {

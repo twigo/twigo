@@ -6,8 +6,8 @@ import { useListRegistration } from "@twigo/workbench";
 import { HEALTH_TONE } from "../../list/items";
 import { Age } from "../values";
 import { Cut } from "./Cut";
-import { faceOf, troubleOf, type Branch } from "./model";
-import { State, TROUBLE_ICON } from "./State";
+import { faceOf, TROUBLE_ICON, troubleOf, type Branch } from "./model";
+import { State } from "./State";
 
 /** The keys of the list around them act on its row, not on a branch. */
 const KEYS = { "resource.selected": false, listMarked: false };

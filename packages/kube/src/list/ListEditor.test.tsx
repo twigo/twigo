@@ -768,6 +768,47 @@ test("the object's tab opens on the view the details show, and on its own while 
   expect(pageView()).toBe("YAML");
 });
 
+test.each(["the row", "the details that the first docks over it"])(
+  "a double click that docks the details, its second press on %s, opens the object's tab on its own view",
+  async (where) => {
+    const workbench = await openList();
+    const views = (scope: HTMLElement) =>
+      within(
+        within(scope).getByRole("tablist", { name: "Views of the object" }),
+      );
+    const page = () => screen.getByRole("region", { name: /^Pod / });
+    const [row] = rows();
+    if (!row) throw new Error("no rows");
+    doubleClick(row);
+    await settle();
+    fireEvent.click(views(page()).getByRole("tab", { name: "YAML" }));
+    await settle();
+    act(() => {
+      workbench.editors.open("twigo://prod-eu/list/v1/pods");
+    });
+    await settle();
+    focusGrid();
+    if (details()) key("Escape");
+    await settle();
+    expect(details()).toBeNull();
+
+    const [again] = rows();
+    if (!again) throw new Error("no rows");
+    if (where === "the row") doubleClick(again);
+    else {
+      fireEvent.click(again, { detail: 1 });
+      const over = shown().lastElementChild ?? shown();
+      fireEvent.mouseDown(over, { detail: 2 });
+      fireEvent.click(over, { detail: 2 });
+      fireEvent.doubleClick(over, { detail: 2 });
+    }
+    await settle();
+    expect(views(page()).getByRole("tab", { selected: true }).textContent).toBe(
+      "YAML",
+    );
+  },
+);
+
 test("the context menu shows the key that opens a row's object", async () => {
   await openList();
   const [row] = rows();

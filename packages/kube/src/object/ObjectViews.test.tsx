@@ -72,9 +72,9 @@ test("the details and an editor show the same views, in a row above the object's
   ).toBe(true);
 });
 
-test("the Tree view draws the object's tree, as branches in the details and as cards in the tab they open, where one opens its object", async () => {
+test("the Tree view draws the object's tree, as branches in the details and as cards in the tab they open; either opens its object, and not on the Tree", async () => {
   const fake = serving(createFake());
-  await openList(fake);
+  const workbench = await openList(fake);
   const [first] = screen.getAllByRole("row").slice(1);
   if (!first) throw new Error("no rows");
   fireEvent.click(first);
@@ -115,18 +115,30 @@ test("the Tree view draws the object's tree, as branches in the details and as c
     await settle();
   };
 
-  const details = screen.getByRole("complementary", { name: "Pod details" });
-  fireEvent.click(within(details).getByRole("tab", { name: "Tree" }));
+  const opened = async (link: HTMLElement) => {
+    fireEvent.click(link);
+    await settle();
+    expect(
+      within(screen.getByRole("region", { name: "ConfigMap settings" }))
+        .getByRole("tablist", { name: "Views of the object" })
+        .querySelector('[aria-selected="true"]')?.textContent,
+    ).toBe("Overview");
+  };
+  const details = () =>
+    screen.getByRole("complementary", { name: "Pod details" });
+  fireEvent.click(within(details()).getByRole("tab", { name: "Tree" }));
   await drawn();
-  expect(
-    within(details).getByRole("treeitem", { name: /^settings ConfigMap/ }),
-  ).toBeTruthy();
+  await opened(
+    within(details()).getByRole("treeitem", { name: /^settings ConfigMap/ }),
+  );
 
+  act(() => {
+    workbench.editors.open("twigo://prod-eu/list/v1/pods");
+  });
+  await settle();
   fireEvent.click(screen.getByRole("button", { name: "Open in an editor" }));
   await drawn();
-  fireEvent.click(screen.getByRole("button", { name: /^settings ConfigMap/ }));
-  await settle();
-  expect(screen.getByRole("tab", { name: /settings/ })).toBeTruthy();
+  await opened(screen.getByRole("button", { name: /^settings ConfigMap/ }));
 });
 
 test("`/` with the focus in the details opens a filter in the views row, which hides what does not match and says what did; the list keeps its own `/`", async () => {

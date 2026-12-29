@@ -2,11 +2,6 @@ import type { OwnedObject } from "@twigo/protocol";
 import { cn, StatusLabel } from "@twigo/ui";
 import { CAPTIONS, HEALTH_TONE } from "../../list/items";
 
-export const TROUBLE_ICON = {
-  failing: "text-error",
-  pending: "text-warn-foreground",
-};
-
 /** An object's state in its list's words, where that list says one. */
 export function State({
   health,

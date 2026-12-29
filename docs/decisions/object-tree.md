@@ -13,7 +13,7 @@ An extension says what a custom kind owns (`owns`), so the objects of a product 
 - **A Tree view replaces Related**: the open object's owners, the object, and all it owns at every depth, each with the state that its own list shows.
   The open object and its owners carry none: the object's is in the header above, and an owner is known by its reference alone.
 - **The core makes the tree** (`objects/tree.rs`); an extension gives kinds only, and cannot shape or colour a card.
-- **React Flow draws the canvas and dagre places the cards**, both in a chunk of their own that loads as a tree is first drawn.
+- **React Flow draws the canvas and dagre places the cards**, both in a chunk of their own that loads as a canvas is first drawn.
 - **A card says its object's whole kind**, under the name, with the age and the state at its right end, by the owner's choice of 2026-12-28.
   Argo CD puts it under the icon, by a table of short names, else whole in lower case ([`ResourceLabel`](https://github.com/argoproj/argo-cd/blob/v3.6.7/ui/src/app/applications/components/resource-label.ts)), and a column that narrow leaves of a custom kind its start or a code, such as `kcp`.
   Without that column a card is 256 by 52 with 56 between columns, where Argo CD has 282 by 52 with 80 ([`NODE_WIDTH`](https://github.com/argoproj/argo-cd/blob/v3.6.7/ui/src/app/applications/components/application-resource-tree/application-resource-tree.tsx#L127-L128), [`setGraph`](https://github.com/argoproj/argo-cd/blob/v3.6.7/ui/src/app/applications/components/application-resource-tree/application-resource-tree.tsx#L1045)), and 25 between cards as there.
@@ -39,8 +39,9 @@ An extension says what a custom kind owns (`owns`), so the objects of a product 
   The place decides, so there is no button and no kept choice.
   A column of cards takes 312 px of the 470 px that the details have at first, while a level of branches takes 18 px and an object a line of 28 px.
   Of the 1,164 objects of three clusters that have an owner or own something, none has a tree that is whole at 470 px as cards, and 98 % have one that is as branches; in a tab of 1,404 px 99 % are whole as cards (calculated from the sizes of cards and rows, the cards at a zoom of 0.9 or more, 2026-12-29).
-- **A branch is a row under its owner**: the same cards, stacks and folds, with the kind, the state and, from 360 px, the age.
-  An object with several owners stands once, under the first of its references that the core has before it, and the canvas shows the others.
+- **A branch is a row under its owner**: what a card says, with the kind, the state and, from 360 px, the age, and the same folds.
+  An object with several owners stands once, under the first of its references that the core has before it, and the open object under the last of its owners; the canvas shows the others.
+  So a second owner keeps no object out of a stack here, as it does on the canvas.
   The name gives way first, cut in its middle, and then the kind.
 - **What the details show opens in the tab**: the icon in their header, a double-click and ⌘Enter open the object on the details' view, so that the tree goes from the branches to the canvas in one step.
   With the details closed the tab keeps its own view.

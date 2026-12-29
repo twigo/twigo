@@ -17,6 +17,11 @@ type ObjectKind = Pick<ObjectRef, "group" | "version" | "kind">;
 
 export type Trouble = Extract<RowHealth, "failing" | "pending">;
 
+export const TROUBLE_ICON: Readonly<Record<Trouble, string>> = {
+  failing: "text-error",
+  pending: "text-warn-foreground",
+};
+
 export type TreeCard = {
   /** The uid, but for an owner, which is known by its reference alone, and a stack. */
   readonly id: string;
@@ -50,7 +55,7 @@ export interface TreeShape {
   readonly edges: readonly (readonly [from: string, to: string])[];
 }
 
-export function objectKey({ group, kind, namespace, name }: ObjectRef): string {
+function objectKey({ group, kind, namespace, name }: ObjectRef): string {
   return `${group}/${kind}/${namespace ?? ""}/${name}`;
 }
 

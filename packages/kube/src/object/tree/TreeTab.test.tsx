@@ -482,6 +482,7 @@ test("the list's keys walk the branches from the open object, fold and open them
   render(
     tab(
       treeOf({
+        owners: [{ target: ref("Fleet", "f", null), controller: true }],
         owned: [
           node("Deployment", "web", ["w"]),
           node("Secret", "key", ["w"]),
@@ -507,31 +508,43 @@ test("the list's keys walk the branches from the open object, fold and open them
   expect(run("list.collapse")).toBe("Deployment web");
   expect(run("list.collapse")).toBe("Deployment web");
   expect(row("Deployment web").ariaExpanded).toBe("false");
-  expect(rows()).toHaveLength(3);
+  expect(rows()).toHaveLength(4);
   expect(run("list.collapse")).toBe("Widget w");
-  expect(run("list.collapse")).toBe("Widget w");
-  expect(rows()).toHaveLength(3);
   run("list.select");
   expect(onOpen).not.toHaveBeenCalled();
   run("list.focusLast");
   run("list.select");
   expect(onOpen.mock.calls).toEqual([[ref("Secret", "key")]]);
+  run("list.focusFirst");
+  expect(at()).toBe("Fleet f");
+  expect(run("list.collapse")).toBe("Fleet f");
+  expect(rows()).toHaveLength(4);
 });
 
 test("from the branches no key acts on the row of the list around them", async () => {
   const { tab, workbench } = await setup("branches");
   const peek = vi.fn();
+  const filter = vi.fn();
   const { container } = render(tab(treeOf()));
-  onTestFinished(workbench.lists.register(container, { peek }));
+  onTestFinished(workbench.lists.register(container, { peek, filter }));
+  const around = workbench.keys.scope(container);
+  onTestFinished(() => {
+    around.dispose();
+  });
+  around.set("resource.selected", true);
+  around.set("listMarked", true);
   const tree = screen.getByRole("tree");
   tree.focus();
   const lookup = workbench.keys.lookup(tree);
   void workbench.commands.execute("list.togglePeek", lookup);
+  void workbench.commands.execute("list.find", lookup);
   expect(peek).not.toHaveBeenCalled();
+  expect(filter).not.toHaveBeenCalled();
   expect(lookup("resource.selected")).toBe(false);
+  expect(lookup("listMarked")).toBe(false);
 });
 
-test("a branch's chevron folds it and opens nothing, and the fold stays for its object", async () => {
+test("a branch's chevron folds it under the cursor and opens nothing, and the fold stays for its object", async () => {
   const { tab, onOpen } = await setup("branches");
   const tree = treeOf({
     owned: [node("ReplicaSet", "web-1", ["w"]), node("Pod", "one", ["web-1"])],
@@ -543,6 +556,9 @@ test("a branch's chevron folds it and opens nothing, and the fold stays for its 
   if (!chevron) throw new Error("no chevron");
   fireEvent.click(chevron);
   expect(rows()).toHaveLength(2);
+  expect(screen.getByRole("tree").getAttribute("aria-activedescendant")).toBe(
+    row("ReplicaSet web-1").id,
+  );
   expect(onOpen).not.toHaveBeenCalled();
   unmount();
   render(tab(tree));
