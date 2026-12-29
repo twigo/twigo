@@ -51,6 +51,7 @@ export function ReleaseDetails({
   release,
   services,
   docked,
+  onSecondPress,
   onOpen,
   onClose,
 }: {
@@ -59,6 +60,7 @@ export function ReleaseDetails({
   release: ReleaseInput;
   services: ListServices;
   docked: boolean;
+  onSecondPress: (() => void) | undefined;
   onOpen: (release: ReleaseInput) => void;
   onClose: () => void;
 }) {
@@ -77,6 +79,7 @@ export function ReleaseDetails({
     <DetailsFrame
       label="Helm release details"
       docked={docked}
+      onSecondPress={onSecondPress}
       onElement={() => undefined}
     >
       {rested === key && (
