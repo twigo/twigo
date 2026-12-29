@@ -80,6 +80,7 @@ export {
   type PlaceRow,
   type PlaceRowNumbers,
 } from "./tree/PlaceList";
+export { useTreeCursor, type TreeRow } from "./tree/useTreeCursor";
 export * from "./components/histogram";
 export {
   LineList,

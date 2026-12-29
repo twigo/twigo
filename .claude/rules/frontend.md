@@ -11,5 +11,5 @@ paths:
 - Draw every recurring pattern (dots, counts, keys, buttons, menus, fields, rows, sections, empty states) with a `ui` primitive; feature code colours text only through the text roles and tones and otherwise only lays things out.
 - Map Kubernetes values to a `Tone` as data in `packages/kube`; `ui` draws the tone.
 - Keep editor state in a service keyed by the editor's URI, not in component state.
-- Lists are `ui`'s `DataGrid` and `PlaceList`, driven by the workbench's list service.
+- Lists are `ui`'s `DataGrid` and `PlaceList`, and a tree of another look takes its cursor from `useTreeCursor`, all driven by the workbench's list service.
 - Build a `ListQuery` with `listQuery()` from `@twigo/protocol`, never as a literal, so a field the wire gains is added in one place; read a list's first rows once with `list_query`, not with a `ListView` closed after them.
