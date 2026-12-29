@@ -77,7 +77,6 @@ Findings that belong to no step yet.
   - An Overview's printer columns, the generic overview's (`twigo_describe`), carry no stamp, so a duration among them reads as the server printed it until the object changes.
 - Lists (`packages/kube/src/list`, ARCHITECTURE 4.4):
   - A list opened with a health in its URI (`?h=error`) cannot go back to All: `ListStates.setHealth(uri, null)` (`packages/kube/src/listState.ts`) compares the choice with the list's own, still undefined, through optional chaining, takes them for the same and changes nothing.
-  - A double-click on the part of a row that the details then cover opens nothing: the first click docks them under the pointer, and the second lands in them, once on their More button (a window 1480 px wide, from 0.6 of the row's width on, Playwright's WebKit 2388 and Chrome 159, 2026-12-28).
   - An editor group narrower than its list's actions at their last stage lets the actions overlap the list's tab, since nothing gives way past that stage (`ListActions.tsx`); reported while the actions held a scope chip, which has left them, and not measured since.
 - Tabs and views (`packages/workbench/src/styles.css`, `packages/ui/src/components/tab-bar.tsx`, ARCHITECTURE 4.9):
   - A row of views narrower than its shown tab cut to its 2em floor and More together lets More overflow the row (`TabBar`), and an editor group can be that narrow, as dockview 8.11.1 lets a group narrow to 100 px (`MINIMUM_DOCKVIEW_GROUP_PANEL_WIDTH`); the width where it starts was not measured on this tree.

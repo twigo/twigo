@@ -36,6 +36,8 @@ import { ResourceGrid } from "./ResourceGrid";
 
 /** Below this width the details slide over the list instead of beside it. */
 const DOCK_WIDTH = 960;
+/** The time a second press may take to make a double click: macOS's own default. */
+const DOUBLE_CLICK_MS = 500;
 /** The room the marks bar takes over the list's foot, with the space under it. */
 const MARKS_ROOM = 52;
 
@@ -183,6 +185,17 @@ function Loaded({
     setRevealed(selected);
     if (selected?.reveal) setOpen(true);
   }
+  // Opens the row whose press docked the details, while its second may come.
+  const [pressed, setPressed] = useState<() => void>();
+  useEffect(() => {
+    if (!pressed) return;
+    const timer = setTimeout(() => {
+      setPressed(undefined);
+    }, DOUBLE_CLICK_MS);
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [pressed]);
   const [wrapper, setWrapper] = useState<HTMLDivElement | null>(null);
   const width = useWidth(wrapper);
   const docked = width >= DOCK_WIDTH;
@@ -257,7 +270,8 @@ function Loaded({
           services={services}
           details={details}
           endRoom={marks.size > 0 ? MARKS_ROOM : 0}
-          onActivate={() => {
+          onActivate={(openRow) => {
+            if (!open) setPressed(() => openRow);
             setOpen(true);
           }}
         />
@@ -291,6 +305,7 @@ function Loaded({
             }}
             services={services}
             docked={docked}
+            onSecondPress={pressed}
             onOpen={(release) => {
               editors.pin(uri);
               editors.open(helmUri(release));
@@ -306,6 +321,7 @@ function Loaded({
             space={input.space}
             services={services}
             docked={docked}
+            onSecondPress={pressed}
             onOpen={(object) => {
               editors.pin(uri);
               editors.open(object);
