@@ -101,7 +101,7 @@ export function ReleaseDetails({
                 icon={SquareArrowOutUpRight}
                 label="Open in an editor"
                 onClick={() => {
-                  onOpen(release);
+                  run("k8s.helm.release.open");
                 }}
               />
               <IconButton

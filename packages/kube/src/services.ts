@@ -12,6 +12,7 @@ import { createEdits, type EditServices } from "./edit/services";
 import { UserExtensions } from "./extensions/service";
 import { OverviewStates } from "./object/overviewStates";
 import { PageStates } from "./object/pageStates";
+import { ObjectTabs } from "./object/tabs";
 import { TreeStates } from "./object/tree/states";
 import { ReleaseStates } from "./helm/states";
 import { RevisionMarks } from "./rollout/marks";
@@ -42,7 +43,9 @@ export interface ListServices {
   readonly overviews: OverviewStates;
   /** Each Overview's filter and place, by its editor's URI. */
   readonly pages: PageStates;
-  /** How trees are shown and, by editor, what of each the person looks at. */
+  /** The view each object editor shows. */
+  readonly tabs: ObjectTabs;
+  /** What of each editor's tree the person folded and looks at. */
   readonly trees: TreeStates;
   /** What RBAC lets the person do, for the `capability.*` keys. */
   readonly capabilities: Capabilities;
@@ -64,7 +67,7 @@ export function createServices(workbench: Workbench): ListServices {
   const pages = new PageStates();
   const releases = new ReleaseStates();
   const marks = new RevisionMarks();
-  const trees = new TreeStates(workbench.state);
+  const trees = new TreeStates();
   workbench.editors.onClose((uri) => {
     states.closed(uri);
     capabilities.closed(uri);
@@ -94,6 +97,7 @@ export function createServices(workbench: Workbench): ListServices {
     totals,
     overviews: new OverviewStates(),
     pages,
+    tabs: new ObjectTabs(),
     trees,
     capabilities,
     edits: createEdits(workbench),

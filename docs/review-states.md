@@ -1121,7 +1121,7 @@ Undo: stop the server; `rm -r $TWIGO_BENCH_DIR/store $TWIGO_BENCH_DIR/site $TWIG
 
 ### The Tree view
 
-All an object owns, on a canvas and as rows: alike objects in one stack, an object that two own, a loop of owners, a health that cannot be told and a kind that cannot be read ([ARCHITECTURE 4.3](ARCHITECTURE.md#43-editor-model)).
+All an object owns, on a canvas and as branches: alike objects in one stack, an object that two own, a loop of owners, a health that cannot be told and a kind that cannot be read ([ARCHITECTURE 4.3](ARCHITECTURE.md#43-editor-model)).
 
 ```sh
 seed=$TWIGO_BENCH_DIR/seeds/tree
@@ -1190,14 +1190,13 @@ Open the cluster `$base`; its side bar has `Parts`, whose list is `engine`, `nut
 
 1. Open `engine`, then `Tree`: the cards `engine`, `piston` with `Healthy`, `valve` and `seal`, the last two with no word, and `seal` once, with a line from `piston` and one from `valve`.
    At the bottom, `Health unknown for 1 part` over `Parts: No such key: Missing`.
-2. `Show as list`: `Owners` says `None`; `Owns` lists `ConfigMap seal`, `Part piston` with `Healthy` and `Part valve`, and under them the same two lines.
-   `Show as tree` goes back.
+2. In the list of `Parts` select `engine` and choose `Tree` in its details: `engine`, under it `piston` with `Healthy` and `valve`, and `seal` under `piston` alone, then the same two lines.
+   Right after, the icon `Open in an editor` shows the tab of `engine` on its canvas.
 3. Open `nut`, then `Tree`: `screw` with `controller` on the left of `nut`, and `screw` again with `Healthy` on its right.
 4. Open the Deployment `bench`, then `Tree`: `bench`, its ReplicaSet with `5000/5000`, and a stack, `5,000 pods`, which a click opens and another folds.
-   `Show as list` lists the ReplicaSet and its 5,000 pods.
-   `Show as tree` goes back.
+   The details of `bench` have the same three as branches, and a click on the stack opens it there too.
 5. Open the cluster `kind-parts-only`, then `engine` from its `Parts`, then `Tree`: no `seal`, and at the bottom `ConfigMap: You may not watch configmaps.` with `server.forbidden` over the health's lines.
-   `Show as list` gives the refusal a row of its own.
+   The details say the same under the branches.
 
 Undo: `k delete crd parts.review.example.com; k delete clusterrole review-parts; k delete clusterrolebinding review-parts; k -n review-rbac delete serviceaccount parts; w config delete-context kind-parts-only; w config delete-user parts; rm -r $seed`.
 `seal` goes with the parts that own it.

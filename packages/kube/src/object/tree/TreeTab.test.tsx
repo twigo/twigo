@@ -7,16 +7,19 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, expect, onTestFinished, test, vi } from "vitest";
 import type { ObjectRef, OwnedObject, Tree } from "@twigo/protocol";
 import { createFake } from "@twigo/protocol/testing";
 import { withScreenSize } from "@twigo/ui/testing";
-import { stored, testWorkbench } from "@twigo/workbench/fake";
+import { testWorkbench } from "@twigo/workbench/fake";
+import { inWorkbench } from "@twigo/workbench/testing";
+import { KUBE_KEYS } from "../../contextKeys";
 import { TreeStates } from "./states";
 import { TreeTab } from "./TreeTab";
 
 afterEach(cleanup);
-withScreenSize(800);
+const screenSize = withScreenSize(800);
+Element.prototype.scrollIntoView = () => undefined;
 
 const ref = (
   kind: string,
@@ -69,23 +72,26 @@ const treeOf = (rest: Partial<Tree> = {}): Tree => ({
   ...rest,
 });
 
-async function setup(as: "tree" | "list" = "tree") {
-  const fake = createFake();
-  const workbench = await testWorkbench(fake);
-  const states = new TreeStates(workbench.state);
-  states.showAs(as);
+async function setup(as: "canvas" | "branches" = "canvas") {
+  const workbench = await testWorkbench(createFake());
+  workbench.keys.registry.register(KUBE_KEYS);
+  const states = new TreeStates();
   const onOpen = vi.fn();
+  const InWorkbench = inWorkbench(workbench);
   const tab = (tree: Tree, self = WIDGET) => (
-    <TreeTab
-      tree={tree}
-      self={self}
-      uri="twigo://test/object"
-      states={states}
-      resources={[]}
-      onOpen={onOpen}
-    />
+    <InWorkbench>
+      <TreeTab
+        as={as}
+        tree={tree}
+        self={self}
+        uri="twigo://test/object"
+        states={states}
+        resources={[]}
+        onOpen={onOpen}
+      />
+    </InWorkbench>
   );
-  return { fake, workbench, states, onOpen, tab };
+  return { workbench, states, onOpen, tab };
 }
 
 const card = (name: string) =>
@@ -358,40 +364,8 @@ test("the canvas says what it cannot show: that nothing is there, what is still 
   expect(container.textContent).not.toContain("owns nothing");
 });
 
-test("one button switches between the tree and the rows, and the choice is kept for every object", async () => {
-  const { tab, fake, workbench } = await setup();
-  const tree = treeOf({ owned: [node("Deployment", "web", ["w"])] });
-  render(tab(tree));
-  fireEvent.click(await screen.findByRole("button", { name: "Show as list" }));
-  expect(screen.getByRole("rowgroup", { name: "Owns" })).toBeTruthy();
-  await workbench.state.settled();
-  expect(stored(fake).app["tree/view"]).toContain('"list"');
-  cleanup();
-
-  render(tab(tree, ref("Widget", "other")));
-  fireEvent.click(screen.getByRole("button", { name: "Show as tree" }));
-  expect(await card("web")).toBeTruthy();
-});
-
-test("the button that switches keeps the focus it was pressed with, and takes none it had not", async () => {
+test("where nobody says what its kind owns, a view says that, and never that it owns nothing", async () => {
   const { tab } = await setup();
-  render(tab(treeOf()));
-  const button = (as: string) =>
-    screen.findByRole("button", { name: `Show as ${as}` });
-  (await button("list")).focus();
-  fireEvent.click(await button("list"));
-  expect(focused()).toBe(await button("tree"));
-  fireEvent.click(await button("tree"));
-  expect(focused()).toBe(await button("list"));
-
-  (await button("list")).blur();
-  fireEvent.click(await button("list"));
-  await button("tree");
-  expect(focused()).toBe(document.body);
-});
-
-test("where nobody says what its kind owns, both views say that, and never that it owns nothing", async () => {
-  const { tab, states } = await setup();
   const owners = [{ target: ref("Fleet", "f"), controller: true }];
   const { container, rerender } = render(tab(treeOf({ unsaid: true })));
   const SAID = "Twigo cannot tell what this Widget owns: no extension says.";
@@ -399,26 +373,17 @@ test("where nobody says what its kind owns, both views say that, and never that 
   expect(container.textContent).not.toContain("owns nothing");
   rerender(tab(treeOf({ unsaid: true, owners })));
   expect(screen.getByText(SAID)).toBeTruthy();
-
-  act(() => {
-    states.showAs("list");
-  });
-  expect(within(owns()).getByText(SAID)).toBeTruthy();
-  expect(within(owns()).queryByText("None")).toBeNull();
 });
 
-test("neither view says anything of an object that has not come", async () => {
-  const { tab, states } = await setup("list");
-  const { container } = render(tab(treeOf({ root: "", listed: false })));
-  const coming = () => container.querySelector("[aria-busy]");
-  expect(coming()).not.toBeNull();
-  expect(container.textContent).toBe("");
-  act(() => {
-    states.showAs("tree");
-  });
-  expect(coming()).not.toBeNull();
-  expect(container.textContent).toBe("");
-});
+test.each(["canvas", "branches"] as const)(
+  "the %s say nothing of an object that has not come",
+  async (as) => {
+    const { tab } = await setup(as);
+    const { container } = render(tab(treeOf({ root: "", listed: false })));
+    expect(container.querySelector("[aria-busy]")).not.toBeNull();
+    expect(container.textContent).toBe("");
+  },
+);
 
 test("the view follows the cards while they are first read, then is left where it is, and stays the person's once they moved it", async () => {
   const { tab, states } = await setup();
@@ -459,47 +424,152 @@ test("the view follows the cards while they are first read, then is left where i
   expect(view()).toBe(zoomed);
 });
 
-const owns = () => screen.getByRole("rowgroup", { name: "Owns" });
+const rows = () => screen.getAllByRole("treeitem");
 
-const rows = (list: HTMLElement) =>
-  [...list.querySelectorAll("tr")]
-    .filter((row) => row.cells.length > 1)
-    .map((row) => [...row.cells].map(said).join(" ").trim());
+const row = (title: string) => screen.getByTitle(title);
 
-test("the rows are the owners, then all it owns by kind, each with its state", async () => {
-  const { tab, onOpen } = await setup("list");
+test("the branches are the owners, the object and what it owns, each a level in from its owner, with its state in its list's words", async () => {
+  const { tab, onOpen } = await setup("branches");
   render(
     tab(
       treeOf({
         owners: [{ target: ref("Fleet", "f", null), controller: true }],
         owned: [
-          node("Secret", "key", ["w"]),
-          node("Deployment", "web", ["w"]),
-          node("Pod", "web-1-b", ["web"], {
-            health: "failing",
-            status: "Error",
+          node("Deployment", "web", ["w"], {
+            health: "pending",
+            status: "1/2",
           }),
-          node("Pod", "web-1-a", ["web"], { health: "healthy" }),
+          node("Secret", "key", ["w"]),
+          node("Pod", "web-1", ["web"], { health: "failing" }),
         ],
       }),
     ),
   );
-  expect(rows(screen.getByRole("rowgroup", { name: "Owners" }))).toEqual([
-    "Fleet f controller",
+  expect(screen.getByRole("tree", { name: "Tree of Widget w" })).toBeTruthy();
+  expect(
+    rows().map((each) => [each.ariaLevel, said(each), each.dataset.tone]),
+  ).toEqual([
+    ["1", "f Fleet controller", undefined],
+    ["2", "w Widget", undefined],
+    ["3", "web Deployment 1/2", "warn"],
+    ["4", "web-1 Pod Failing", "error"],
+    ["3", "key Secret", undefined],
   ]);
-  expect(rows(owns())).toEqual([
-    "Deployment web",
-    "Pod web-1-a Healthy",
-    "Pod web-1-b Error",
-    "Secret key",
+  expect(row("Widget w").getAttribute("aria-current")).toBe("page");
+
+  fireEvent.click(row("Widget w"));
+  fireEvent.click(row("Pod web-1"));
+  fireEvent.click(row("Fleet f"));
+  expect(onOpen.mock.calls).toEqual([
+    [ref("Pod", "web-1")],
+    [ref("Fleet", "f", null)],
   ]);
-  fireEvent.click(within(owns()).getByRole("button", { name: "web-1-b" }));
-  expect(onOpen).toHaveBeenCalledWith(ref("Pod", "web-1-b"));
 });
 
-test("in the rows, what was read stands beside each kind that was not, with why, and whose health is unknown", async () => {
-  const { tab } = await setup("list");
+test("the branches say each object's age where they have room for it", async () => {
+  const { tab } = await setup("branches");
+  const created = new Date(Date.now() - 3 * 86_400_000).toISOString();
+  render(tab(treeOf({ owned: [node("Secret", "key", ["w"], { created })] })));
+  expect(said(row("Secret key"))).toBe("key Secret 3d");
+  const box = screen.getByRole("tree").parentElement;
+  if (!box) throw new Error("no box");
+  screenSize.resize(box, 300);
+  expect(said(row("Secret key"))).toBe("key Secret");
+});
+
+test("the list's keys walk the branches from the open object, fold and open them, and open an object", async () => {
+  const { tab, workbench, onOpen } = await setup("branches");
   render(
+    tab(
+      treeOf({
+        owned: [
+          node("Deployment", "web", ["w"]),
+          node("Secret", "key", ["w"]),
+          node("ReplicaSet", "web-1", ["web"]),
+        ],
+      }),
+    ),
+  );
+  const tree = screen.getByRole("tree");
+  tree.focus();
+  const at = () =>
+    document.getElementById(tree.getAttribute("aria-activedescendant") ?? "")
+      ?.title;
+  const run = (command: string) => {
+    act(() => {
+      void workbench.commands.execute(command, workbench.keys.lookup(tree));
+    });
+    return at();
+  };
+  expect(at()).toBe("Widget w");
+  expect(run("list.expand")).toBe("Deployment web");
+  expect(run("list.expand")).toBe("ReplicaSet web-1");
+  expect(run("list.collapse")).toBe("Deployment web");
+  expect(run("list.collapse")).toBe("Deployment web");
+  expect(row("Deployment web").ariaExpanded).toBe("false");
+  expect(rows()).toHaveLength(3);
+  expect(run("list.collapse")).toBe("Widget w");
+  expect(run("list.collapse")).toBe("Widget w");
+  expect(rows()).toHaveLength(3);
+  run("list.select");
+  expect(onOpen).not.toHaveBeenCalled();
+  run("list.focusLast");
+  run("list.select");
+  expect(onOpen.mock.calls).toEqual([[ref("Secret", "key")]]);
+});
+
+test("from the branches no key acts on the row of the list around them", async () => {
+  const { tab, workbench } = await setup("branches");
+  const peek = vi.fn();
+  const { container } = render(tab(treeOf()));
+  onTestFinished(workbench.lists.register(container, { peek }));
+  const tree = screen.getByRole("tree");
+  tree.focus();
+  const lookup = workbench.keys.lookup(tree);
+  void workbench.commands.execute("list.togglePeek", lookup);
+  expect(peek).not.toHaveBeenCalled();
+  expect(lookup("resource.selected")).toBe(false);
+});
+
+test("a branch's chevron folds it and opens nothing, and the fold stays for its object", async () => {
+  const { tab, onOpen } = await setup("branches");
+  const tree = treeOf({
+    owned: [node("ReplicaSet", "web-1", ["w"]), node("Pod", "one", ["web-1"])],
+  });
+  const { unmount } = render(tab(tree));
+  const chevron = row("ReplicaSet web-1").querySelector(
+    ".lucide-chevron-right",
+  );
+  if (!chevron) throw new Error("no chevron");
+  fireEvent.click(chevron);
+  expect(rows()).toHaveLength(2);
+  expect(onOpen).not.toHaveBeenCalled();
+  unmount();
+  render(tab(tree));
+  expect(rows()).toHaveLength(2);
+});
+
+test("a stack among the branches says how many it holds and their state, and a click or Enter opens it, not an object", async () => {
+  const { tab, onOpen, workbench } = await setup("branches");
+  render(tab(treeOf({ owned: many(7, "w", { health: "failing" }) })));
+  const stack = row("7 config maps");
+  expect(said(stack)).toBe("7 config maps Failing");
+  expect(stack.dataset.tone).toBe("error");
+  expect(stack.ariaExpanded).toBe("false");
+  fireEvent.click(stack);
+  expect(rows()).toHaveLength(9);
+  const tree = screen.getByRole("tree");
+  tree.focus();
+  act(() => {
+    void workbench.commands.execute("list.select", workbench.keys.lookup(tree));
+  });
+  expect(rows()).toHaveLength(2);
+  expect(onOpen).not.toHaveBeenCalled();
+});
+
+test("under the branches stands what they cannot show: a refused kind, health unknown and what is still read", async () => {
+  const { tab } = await setup("branches");
+  const { rerender, container } = render(
     tab(
       treeOf({
         owned: [node("Deployment", "web", ["w"])],
@@ -514,50 +584,50 @@ test("in the rows, what was read stands beside each kind that was not, with why,
       }),
     ),
   );
-  expect(rows(owns())).toEqual([
-    "Deployment web",
-    expect.stringMatching(/^Secret You may not list secrets\./),
-  ]);
-  expect(owns().textContent).toContain("Health unknown for 1 gadgetGadgets");
-  expect(within(owns()).queryByText("None")).toBeNull();
-});
-
-test("a name too long for its card or its row is cut in its middle, keeping the end that tells two apart", async () => {
-  const { tab, states } = await setup();
-  const name = "web-frontend-canary-9qsg9-5wvt6";
-  render(tab(treeOf({ owned: [node("Deployment", name, ["w"])] })));
-  const drawn = (where: Element) =>
-    where.querySelector("[aria-hidden]:not(svg)")?.lastElementChild
-      ?.textContent;
-  expect(drawn(await card(name))).toBe("5wvt6");
-
-  act(() => {
-    states.showAs("list");
-  });
-  expect(drawn(within(owns()).getByRole("button", { name }))).toBe("5wvt6");
-});
-
-test("what a cluster-scoped object owns says its namespace, which tells two of one name apart", async () => {
-  const { tab } = await setup("list");
-  const owned = [
-    node("Deployment", "web", ["w"], { uid: "a-web" }),
-    node("Deployment", "web", ["w"], {
-      uid: "b-web",
-      target: ref("Deployment", "web", "b"),
-    }),
-  ];
-  const { rerender } = render(tab(treeOf({ owned }), ref("Widget", "w", null)));
-  expect(rows(owns())).toEqual(["Deployment web a", "Deployment web b"]);
-  rerender(tab(treeOf({ owned: owned.slice(0, 1) })));
-  expect(rows(owns())).toEqual(["Deployment web"]);
-});
-
-test("the rows own none only once each kind it may own was read", async () => {
-  const { tab } = await setup("list");
-  const { rerender } = render(tab(treeOf({ listed: false })));
-  expect(owns().querySelector("[aria-busy]")).not.toBeNull();
-  expect(within(owns()).queryByText("None")).toBeNull();
+  expect(container.textContent).toContain("Secret: You may not list secrets.");
+  expect(container.textContent).toContain(
+    "Health unknown for 1 gadgetGadgets: why",
+  );
+  rerender(tab(treeOf({ listed: false })));
+  expect(screen.getByText("Reading what it owns…")).toBeTruthy();
   rerender(tab(treeOf()));
-  expect(owns().querySelector("[aria-busy]")).toBeNull();
-  expect(within(owns()).getByText("None")).toBeTruthy();
+  expect(
+    screen.getByText("Nothing owns it, and it owns nothing."),
+  ).toBeTruthy();
 });
+
+test.each(["canvas", "branches"] as const)(
+  "on the %s a name too long for its place is cut in its middle, keeping the end that tells two apart",
+  async (as) => {
+    const { tab } = await setup(as);
+    const name = "web-frontend-canary-9qsg9-5wvt6";
+    render(tab(treeOf({ owned: [node("Deployment", name, ["w"])] })));
+    const drawn = await screen.findByTitle(`Deployment ${name}`);
+    expect(
+      drawn.querySelector("[aria-hidden]:has(> .text-ellipsis)")
+        ?.lastElementChild?.textContent,
+    ).toBe("5wvt6");
+  },
+);
+
+test.each(["canvas", "branches"] as const)(
+  "on the %s what a cluster-scoped object owns says its namespace, which tells two of one name apart",
+  async (as) => {
+    const { tab } = await setup(as);
+    const owned = [
+      node("Deployment", "web", ["w"], { uid: "a-web" }),
+      node("Deployment", "web", ["w"], {
+        uid: "b-web",
+        target: ref("Deployment", "web", "b"),
+      }),
+    ];
+    const words = async () =>
+      (await screen.findAllByTitle("Deployment web")).map(said);
+    const { rerender } = render(
+      tab(treeOf({ owned }), ref("Widget", "w", null)),
+    );
+    expect(await words()).toEqual(["web Deployment a", "web Deployment b"]);
+    rerender(tab(treeOf({ owned: owned.slice(0, 1) })));
+    expect(await words()).toEqual(["web Deployment"]);
+  },
+);

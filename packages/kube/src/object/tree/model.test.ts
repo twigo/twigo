@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import type { ObjectRef, OwnedObject, Tree } from "@twigo/protocol";
-import { byKind, treeShape } from "./model";
+import { branchesOf, treeShape } from "./model";
 
 const ref = (kind: string, name: string): ObjectRef => ({
   group: "example.com",
@@ -131,11 +131,60 @@ test("an object that fails or waits stands beside the stack of those that are we
   expect(cards(0, 7, 2)).toEqual([`${stack}pending`, stack]);
 });
 
-test("rows go by kind, then namespace and name", () => {
+const rowsOf = (of: Tree, chosen: [string, boolean][] = []) =>
+  branchesOf(of, ref("Widget", "w"), new Map(chosen)).map(
+    ({ card, depth, parent }) => [depth, card.id, parent],
+  );
+
+test("the branches are each object once, under the first of its owners that is before it, and the open object under its own", () => {
+  const owners = ["f", "g"].map((name) => ({
+    target: ref("Fleet", name),
+    controller: name === "g",
+  }));
+  const [f, g] = ["f", "g"].map((name) => `owner:example.com/Fleet/a/${name}`);
   const owned = [
-    node("b", ["w"], "Secret"),
-    node("c", ["w"], "Pod"),
-    node("a", ["w"], "Secret"),
+    node("a", ["w"]),
+    node("b", ["c", "w"]),
+    node("under", ["b", "a"]),
+    node("c", ["b"]),
   ];
-  expect(byKind(owned).map(({ uid }) => uid)).toEqual(["c", "a", "b"]);
+  expect(rowsOf(tree(owned, { owners }))).toEqual([
+    [0, f, undefined],
+    [0, g, undefined],
+    [1, "w", g],
+    [2, "a", "w"],
+    [2, "b", "w"],
+    [3, "under", "b"],
+    [3, "c", "b"],
+  ]);
+});
+
+test("a folded branch leaves out all below it, what another object owns too, and no other branch says it holds that", () => {
+  const owned = [
+    node("a", ["w"]),
+    node("b", ["w"]),
+    node("shared", ["a", "b"]),
+    node("deeper", ["shared"]),
+  ];
+  expect(rowsOf(tree(owned), [["a", true]])).toEqual([
+    [0, "w", undefined],
+    [1, "a", "w"],
+    [1, "b", "w"],
+  ]);
+  const open = branchesOf(tree(owned), ref("Widget", "w"), new Map());
+  expect(open.find(({ card }) => card.id === "b")?.card.children).toBe(0);
+});
+
+test("alike objects are a stack among the branches too, which holds them once opened", () => {
+  const owned = [node("web", ["w"], "Deployment"), ...several(6)];
+  const stack = "stack:w/example.com/Pod/";
+  expect(rowsOf(tree(owned))).toEqual([
+    [0, "w", undefined],
+    [1, "web", "w"],
+    [1, stack, "w"],
+  ]);
+  expect(rowsOf(tree(owned), [[stack, false]]).slice(2, 4)).toEqual([
+    [1, stack, "w"],
+    [2, "Pod0", stack],
+  ]);
 });

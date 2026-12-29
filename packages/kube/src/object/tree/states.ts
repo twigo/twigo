@@ -1,14 +1,5 @@
-import * as v from "valibot";
-import { appKey, Changes, type StateStore } from "@twigo/workbench";
+import { Changes } from "@twigo/workbench";
 import type { Viewport } from "./places";
-
-export type TreeAs = "tree" | "list";
-
-const SHOWN_AS = appKey<TreeAs>("tree/view", {
-  version: 1,
-  schema: v.picklist(["tree", "list"]),
-  fallback: "tree",
-});
 
 interface Looked {
   /** The open object: the inspector moving to another starts anew. */
@@ -20,24 +11,12 @@ interface Looked {
 const unfolded: ReadonlyMap<string, boolean> = new Map();
 
 /**
- * How trees are shown: as a tree or a list, one choice for every object, which
- * is kept; and by the URI of the editor each is in, what the person folded and
+ * By the URI of the editor each tree is in, what the person folded in it and
  * where they looked, which lasts as long as the editor.
  */
 export class TreeStates {
   readonly changes = new Changes();
   readonly #looked = new Map<string, Looked>();
-
-  constructor(private readonly state: StateStore) {}
-
-  as(): TreeAs {
-    return this.state.get(null, SHOWN_AS);
-  }
-
-  showAs(as: TreeAs): void {
-    this.state.set(null, SHOWN_AS, as);
-    this.changes.emit();
-  }
 
   #of(uri: string, root: string): Looked {
     const looked = this.#looked.get(uri);

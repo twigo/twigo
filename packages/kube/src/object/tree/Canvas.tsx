@@ -10,7 +10,6 @@ import {
   type FocusEvent,
   type KeyboardEvent,
   type MouseEvent,
-  type ReactNode,
 } from "react";
 import {
   Background,
@@ -22,13 +21,11 @@ import {
   type Edge,
   type NodeTypes,
 } from "@xyflow/react";
-import { Hexagon, Maximize, Minus, Plus } from "lucide-react";
+import { Maximize, Minus, Plus } from "lucide-react";
 import type { ObjectRef, Resource } from "@twigo/protocol";
 import { IconButton } from "@twigo/ui";
-import { kindIcon } from "../../kinds";
-import { refResource } from "../useObject";
 import { Card, GROUND, STACK, type CardNode } from "./Card";
-import { counted, type TreeCard, type TreeShape } from "./model";
+import { faceOf, type TreeCard, type TreeShape } from "./model";
 import {
   CARD,
   openingView,
@@ -58,8 +55,6 @@ export interface CanvasProps {
   onLook: (view: Viewport) => void;
   onOpen: (target: ObjectRef) => void;
   onFold: (id: string, folded: boolean) => void;
-  /** The toolbar's own buttons, after those of the zoom. */
-  children: ReactNode;
 }
 
 /**
@@ -115,7 +110,6 @@ function Flow({
   onLook,
   onOpen,
   onFold,
-  children,
 }: CanvasProps & { size: Size }) {
   const flow = useReactFlow();
   const width = useViewportStore((state) => state.width) || size.width;
@@ -266,16 +260,9 @@ function Flow({
 
   const nodes = useKept(
     shape.cards.map((card): CardNode => {
-      const resource = refResource(resources, card.target);
+      const face = faceOf(card, resources, showsNamespace);
+      const { name, namespace } = face;
       const position = at.get(card.id) ?? ORIGIN;
-      const name =
-        card.role === "stack"
-          ? counted(resources, card.target, card.children)
-          : card.target.name;
-      const namespace =
-        showsNamespace && card.role === "owned"
-          ? (card.target.namespace ?? undefined)
-          : undefined;
       const tabbable = card.id === current;
       return {
         id: card.id,
@@ -284,10 +271,8 @@ function Flow({
         className: card.role === "stack" && card.folded ? STACK : GROUND,
         ...CARD,
         data: {
+          ...face,
           card,
-          name,
-          icon: resource ? kindIcon(resource.gvr) : Hexagon,
-          namespace,
           tabbable,
           read: JSON.stringify([position, card, name, namespace, tabbable]),
         },
@@ -382,7 +367,6 @@ function Flow({
           label="Fit the tree"
           onClick={zoom(() => flow.fitView({ padding: "16px", maxZoom: 1 }))}
         />
-        {children}
       </div>
     </div>
   );

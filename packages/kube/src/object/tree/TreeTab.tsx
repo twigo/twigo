@@ -1,23 +1,24 @@
-import { lazy, Suspense, useRef } from "react";
-import { List, Network } from "lucide-react";
+import { lazy, Suspense } from "react";
 import type { ObjectRef, Resource, Tree, UnreadHealth } from "@twigo/protocol";
-import { IconButton, StatusDot } from "@twigo/ui";
+import { cn, StatusDot } from "@twigo/ui";
 import { ErrorMessage, useChanges, useClusterLine } from "@twigo/workbench";
 import { NotRead } from "../../ViewStatus";
 import { Coming } from "../Coming";
-import { counted, treeShape } from "./model";
+import { Branches } from "./Branches";
+import { branchesOf, counted, treeShape } from "./model";
 import { readOf } from "./read";
 import type { TreeStates } from "./states";
-import { TreeList } from "./TreeList";
 
-// The canvas, with @xyflow/react and dagre, loads as a tree is first drawn.
+// The canvas, with @xyflow/react and dagre, loads as a tree is first drawn on it.
 const Canvas = lazy(() => import("./Canvas"));
 
 /**
- * The tree of the open object, as a canvas or as plain rows, one choice for
- * every object, with what of it could not be read.
+ * The tree of the open object, with what of it could not be read: a canvas in
+ * the object's own tab, and branches in the details beside a list, which have
+ * no room for one.
  */
 export function TreeTab({
+  as,
   tree,
   self,
   uri,
@@ -25,6 +26,7 @@ export function TreeTab({
   resources,
   onOpen,
 }: {
+  as: "canvas" | "branches";
   tree: Tree;
   /** The open object. */
   self: ObjectRef;
@@ -36,97 +38,70 @@ export function TreeTab({
 }) {
   useChanges(states.changes);
   const lined = useClusterLine();
-  const clusterScoped = self.namespace === null;
-  const as = states.as();
-  const other = as === "tree" ? "list" : "tree";
-  // Each view has the button in a place of its own, so the one that comes takes
-  // the focus of the one that was pressed.
-  const button = useRef<HTMLButtonElement>(null);
-  const focused = useRef(false);
-  const switcher = (
-    <IconButton
-      ref={(element) => {
-        button.current = element;
-        if (!element || !focused.current) return;
-        focused.current = false;
-        element.focus();
-      }}
-      icon={as === "tree" ? List : Network}
-      label={`Show as ${other}`}
-      onClick={() => {
-        focused.current = document.activeElement === button.current;
-        states.showAs(other);
-      }}
-    />
-  );
-  const untold = tree.health_unread.map((kind) => (
-    <Untold
-      key={`${kind.group}/${kind.kind}`}
-      {...kind}
-      resources={resources}
-    />
-  ));
-  const unsaid = tree.unsaid ? (
-    <p className="text-support">
-      Twigo cannot tell what this {self.kind} owns: no extension says.
-    </p>
-  ) : undefined;
+  const { root } = tree;
   // Before the object has come nothing is known of its owners.
-  if (tree.root === "") return lined ? <NotRead /> : <Coming className="p-3" />;
-  if (as === "list")
+  if (root === "") return lined ? <NotRead /> : <Coming className="p-3" />;
+  const folds = states.folds(uri, root);
+  const shared = {
+    root,
+    label: `Tree of ${self.kind} ${self.name}`,
+    resources,
+    showsNamespace: self.namespace === null,
+    onOpen,
+    onFold: (id: string, folded: boolean) => {
+      states.fold(uri, root, id, folded);
+    },
+  };
+  const notes = { tree, kind: self.kind, resources };
+  if (as === "branches")
     return (
-      <div className="relative p-3 text-body">
-        <div className="absolute top-2.5 right-2.5">{switcher}</div>
-        <TreeList
-          tree={tree}
-          clusterScoped={clusterScoped}
-          unsaid={unsaid}
-          notes={untold}
-          onOpen={onOpen}
+      <div className="p-2">
+        <Branches
+          key={root}
+          {...shared}
+          branches={branchesOf(tree, self, folds)}
         />
+        <Notes {...notes} className="px-2 pt-3" />
       </div>
     );
-  const { root } = tree;
   return (
     <div className="relative h-full">
       <Suspense fallback={<Coming className="p-3" />}>
         <Canvas
           key={root}
-          shape={treeShape(tree, self, states.folds(uri, root))}
-          root={root}
-          label={`Tree of ${self.kind} ${self.name}`}
-          resources={resources}
-          showsNamespace={clusterScoped}
+          {...shared}
+          shape={treeShape(tree, self, folds)}
           listed={tree.listed}
           kept={states.view(uri, root)}
           onLook={(view) => {
             states.look(uri, root, view);
           }}
-          onOpen={onOpen}
-          onFold={(id, folded) => {
-            states.fold(uri, root, id, folded);
-          }}
-        >
-          {switcher}
-        </Canvas>
+        />
       </Suspense>
-      <Notes tree={tree} unsaid={unsaid} untold={untold} />
+      <Notes
+        {...notes}
+        className="absolute bottom-2 left-2 max-h-1/2 max-w-[min(30rem,calc(100%-1rem))] overflow-auto rounded-lg bg-popover px-3 py-2 shadow-md"
+      />
     </div>
   );
 }
 
-/** What the canvas does not show: what is still to come or could not be read. */
+/** What neither view draws: what is still to come or could not be read. */
 function Notes({
   tree,
-  unsaid,
-  untold,
+  kind,
+  resources,
+  className,
 }: {
   tree: Tree;
-  unsaid: React.ReactNode;
-  untold: readonly React.ReactNode[];
+  /** The open object's. */
+  kind: string;
+  resources: readonly Resource[];
+  className: string;
 }) {
   const lined = useClusterLine();
   const { told, unread } = readOf(tree, lined);
+  const untold = tree.health_unread;
   const none =
     !unread &&
     !tree.unsaid &&
@@ -136,12 +111,16 @@ function Notes({
   return (
     <div
       aria-live="polite"
-      className="absolute bottom-2 left-2 flex max-h-1/2 max-w-[min(30rem,calc(100%-1rem))] flex-col gap-1 overflow-auto rounded-lg bg-popover px-3 py-2 text-label shadow-md"
+      className={cn("flex flex-col gap-1 text-label", className)}
     >
       {none && (
         <p className="text-support">Nothing owns it, and it owns nothing.</p>
       )}
-      {unsaid}
+      {tree.unsaid && (
+        <p className="text-support">
+          Twigo cannot tell what this {kind} owns: no extension says.
+        </p>
+      )}
       {unread && (
         <p aria-busy={!lined} className="text-support">
           {lined ? "Not read yet." : "Reading what it owns…"}
@@ -152,7 +131,9 @@ function Notes({
           {kind}: <ErrorMessage error={error} />
         </p>
       ))}
-      {untold}
+      {untold.map((of) => (
+        <Untold key={`${of.group}/${of.kind}`} {...of} resources={resources} />
+      ))}
     </div>
   );
 }

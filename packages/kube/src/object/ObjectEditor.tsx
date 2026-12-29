@@ -358,6 +358,7 @@ function ObjectPage({
               reveal={reveal}
               tree={(tree) => (
                 <TreeTab
+                  as="canvas"
                   tree={tree}
                   self={{
                     group: input.gvr.group,

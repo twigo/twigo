@@ -95,7 +95,7 @@ function Panel({
   /** Beside the list rather than over it. */
   docked: boolean;
   onSecondPress?: (() => void) | undefined;
-  /** Opens an object's editor beside the list. */
+  /** Opens the editor of an object they link to beside the list. */
   onOpen: (uri: string) => void;
   onClose: () => void;
   onReopen: () => void;
@@ -221,7 +221,10 @@ function Panel({
               icon={SquareArrowOutUpRight}
               label="Open in an editor"
               onClick={() => {
-                onOpen(object);
+                void workbench.commands.execute(
+                  "k8s.resource.openEditor",
+                  lookup,
+                );
               }}
             />
             <IconButton
@@ -281,6 +284,7 @@ function Panel({
             reveal={reveal}
             tree={(tree) => (
               <TreeTab
+                as="branches"
                 tree={tree}
                 self={{
                   group,

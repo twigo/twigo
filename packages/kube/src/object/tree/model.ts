@@ -1,3 +1,4 @@
+import { Hexagon, type LucideIcon } from "lucide-react";
 import type {
   ObjectRef,
   OwnedObject,
@@ -6,7 +7,7 @@ import type {
   RowHealth,
   Tree,
 } from "@twigo/protocol";
-import { inWords } from "../../kinds";
+import { inWords, kindIcon } from "../../kinds";
 import { refResource } from "../useObject";
 
 /** Past as many childless objects of one kind that one object alone owns, those alike are a stack. */
@@ -55,8 +56,14 @@ export function objectKey({ group, kind, namespace, name }: ObjectRef): string {
 
 const ownerId = ({ target }: OwnerRef) => `owner:${objectKey(target)}`;
 
-export const trouble = (health: RowHealth | null): Trouble | null =>
+const trouble = (health: RowHealth | null): Trouble | null =>
   health === "failing" || health === "pending" ? health : null;
+
+/** What makes a card stand out, as its object's row in a list does. */
+export function troubleOf(card: TreeCard): Trouble | null {
+  if (card.role === "stack") return card.health;
+  return card.role === "owned" ? trouble(card.owned.health) : null;
+}
 
 /** So many objects of a kind, in its own words: `26 secrets`. */
 export function counted(
@@ -70,6 +77,27 @@ export function counted(
     gvr: { group, version, resource: `${kind.toLowerCase()}s` },
   };
   return `${count.toLocaleString("en")} ${inWords(resource, count)}`;
+}
+
+/** What the canvas and the branches draw a card with. */
+export function faceOf(
+  card: TreeCard,
+  resources: readonly Resource[],
+  /** The open object has no namespace, which those it owns then say. */
+  showsNamespace: boolean,
+): { name: string; icon: LucideIcon; namespace: string | undefined } {
+  const resource = refResource(resources, card.target);
+  return {
+    name:
+      card.role === "stack"
+        ? counted(resources, card.target, card.children)
+        : card.target.name,
+    icon: resource ? kindIcon(resource.gvr) : Hexagon,
+    namespace:
+      showsNamespace && card.role === "owned"
+        ? (card.target.namespace ?? undefined)
+        : undefined,
+  };
 }
 
 interface Stack {
@@ -188,13 +216,46 @@ export function treeShape(
   return { cards, edges };
 }
 
-/** What it owns as a list reads it: by kind, then by namespace and name. */
-export function byKind(owned: readonly OwnedObject[]): OwnedObject[] {
-  return [...owned].sort(
-    ({ target: a }, { target: b }) =>
-      a.kind.localeCompare(b.kind) ||
-      a.group.localeCompare(b.group) ||
-      (a.namespace ?? "").localeCompare(b.namespace ?? "") ||
-      a.name.localeCompare(b.name),
-  );
+/** A card as a row of the branches. */
+export interface Branch {
+  readonly card: TreeCard;
+  readonly depth: number;
+  /** The id of the card it stands under. */
+  readonly parent: string | undefined;
+}
+
+/**
+ * The tree as rows, each object under one owner: of several, the first that
+ * the core has before it, so that a loop of owners has a start.
+ */
+export function branchesOf(
+  tree: Tree,
+  self: ObjectRef,
+  chosen: ReadonlyMap<string, boolean>,
+): readonly Branch[] {
+  const before = new Set([tree.root]);
+  const owned = tree.owned.map((one) => {
+    const owners = one.owners.filter((owner) => before.has(owner)).slice(0, 1);
+    before.add(one.uid);
+    return { ...one, owners };
+  });
+  const { cards, edges } = treeShape({ ...tree, owned }, self, chosen);
+  // The open object stands under the last of its owners.
+  const parents = new Map(edges.map(([owner, id]) => [id, owner]));
+  const under = new Map<string | undefined, TreeCard[]>();
+  for (const card of cards) {
+    const parent = parents.get(card.id);
+    const those = under.get(parent);
+    if (those) those.push(card);
+    else under.set(parent, [card]);
+  }
+  const rows: Branch[] = [];
+  const add = (parent: string | undefined, depth: number) => {
+    for (const card of under.get(parent) ?? []) {
+      rows.push({ card, depth, parent });
+      add(card.id, depth + 1);
+    }
+  };
+  add(undefined, 0);
+  return rows;
 }

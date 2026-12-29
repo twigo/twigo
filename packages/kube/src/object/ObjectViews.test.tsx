@@ -72,7 +72,7 @@ test("the details and an editor show the same views, in a row above the object's
   ).toBe(true);
 });
 
-test("the Tree view draws the object's tree, in the details and in an editor, where a card opens its object", async () => {
+test("the Tree view draws the object's tree, as branches in the details and as cards in the tab they open, where one opens its object", async () => {
   const fake = serving(createFake());
   await openList(fake);
   const [first] = screen.getAllByRole("row").slice(1);
@@ -93,8 +93,7 @@ test("the Tree view draws the object's tree, in the details and in an editor, wh
     status: null,
     created: null,
   };
-  const drawn = async (place: HTMLElement) => {
-    fireEvent.click(within(place).getByRole("tab", { name: "Tree" }));
+  const drawn = async () => {
     await settle();
     const opens = fake.streams("object_open");
     act(() => {
@@ -117,14 +116,14 @@ test("the Tree view draws the object's tree, in the details and in an editor, wh
   };
 
   const details = screen.getByRole("complementary", { name: "Pod details" });
-  await drawn(details);
+  fireEvent.click(within(details).getByRole("tab", { name: "Tree" }));
+  await drawn();
   expect(
-    within(details).getByRole("button", { name: /^settings ConfigMap/ }),
+    within(details).getByRole("treeitem", { name: /^settings ConfigMap/ }),
   ).toBeTruthy();
 
   fireEvent.click(screen.getByRole("button", { name: "Open in an editor" }));
-  await settle();
-  await drawn(document.body);
+  await drawn();
   fireEvent.click(screen.getByRole("button", { name: /^settings ConfigMap/ }));
   await settle();
   expect(screen.getByRole("tab", { name: /settings/ })).toBeTruthy();

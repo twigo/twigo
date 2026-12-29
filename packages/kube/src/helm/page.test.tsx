@@ -868,6 +868,25 @@ test("two marked revisions bring the marked bar, as the pods list's: the count, 
   expect(markedRevisions()).toEqual([]);
 });
 
+test("a release's tab opens on the view the inspector shows", async () => {
+  const fake = createFake();
+  releasing(fake);
+  await openList(fake, "twigo://prod-eu/helm-list");
+  act(() => {
+    fake.stream("helm_list_subscribe").push(releaseList());
+  });
+  await settle(4);
+  await inspect("alpha", "payments");
+  fireEvent.click(within(aside()).getByRole("tab", { name: "Values" }));
+  await settle(4);
+  fireEvent.click(
+    within(aside()).getByRole("button", { name: "Open in an editor" }),
+  );
+  await settle(8);
+  const editor = within(page("alpha"));
+  expect(editor.getByRole("tab", { name: "Values" }).ariaSelected).toBe("true");
+});
+
 test("Escape in the inspector's History clears its marks and leaves the inspector open, and a second Escape closes it", async () => {
   const fake = createFake();
   releasing(fake);

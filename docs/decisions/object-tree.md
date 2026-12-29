@@ -35,11 +35,15 @@ An extension says what a custom kind owns (`owns`), so the objects of a product 
   An object with children or a second owner stands alone, for its edges.
   A custom resource that owns 26 Secrets and 7 NetworkPolicies among the rest has 33 cards so, and had 64 (kind, 2026-12-28).
   Argo CD does so from two objects on, where the person asks for it ([`groupNodes`](https://github.com/argoproj/argo-cd/blob/v3.6.7/ui/src/app/applications/components/application-resource-tree/application-resource-tree.tsx#L158-L252)), and shows what a group holds as a list in a panel.
-- **Rows are the second view** of the same data, at every depth.
-  One button changes between the two, and the choice is one for all objects and is kept.
-  The details beside a list start with the tree too, by the owner's choice: at their narrowest, 320 px, they show the open object and the edge of the next column, and the rest by a pan.
-- **The rows are one table.**
-  Both of its lists' names start past the longest kind of either, and WebKit lays a table out again where it changed, a grid in whole.
+- **The details beside a list draw the tree as branches, the object's own tab as a canvas**, by the owner's choice of 2026-12-29, which revises the one of the day before, a canvas in both and a button for rows.
+  The place decides, so there is no button and no kept choice.
+  A column of cards takes 312 px of the 470 px that the details have at first, while a level of branches takes 18 px and an object a line of 28 px.
+  Of the 1,164 objects of three clusters that have an owner or own something, none has a tree that is whole at 470 px as cards, and 98 % have one that is as branches; in a tab of 1,404 px 99 % are whole as cards (calculated from the sizes of cards and rows, the cards at a zoom of 0.9 or more, 2026-12-29).
+- **A branch is a row under its owner**: the same cards, stacks and folds, with the kind, the state and, from 360 px, the age.
+  An object with several owners stands once, under the first of its references that the core has before it, and the canvas shows the others.
+  The name gives way first, cut in its middle, and then the kind.
+- **What the details show opens in the tab**: the icon in their header, a double-click and ⌘Enter open the object on the details' view, so that the tree goes from the branches to the canvas in one step.
+  With the details closed the tab keeps its own view.
 - **No menu on a card, no selection, no dragging, no minimap**: a click opens the object.
 - **No listener for a pinch.**
   WKWebView sends one both as WebKit's gesture events and as wheel events with `ctrlKey`, which React Flow zooms by, and a `preventDefault` on a gesture event takes the wheel's away (synthesized magnify events in a WKWebView, macOS 27.3, 2026-12-28).
@@ -50,7 +54,7 @@ An extension says what a custom kind owns (`owns`), so the objects of a product 
 
 - **More than one level.**
   One level cannot show a Deployment's pods under their ReplicaSets, or what a controller made under what it made first.
-- **A graph, not a list of branches.**
+- **A graph, where there is room for one.**
   An object with two owners is one card with two edges, and owner references may form a loop, which dagre breaks before it ranks the cards ([`layout.ts`](https://github.com/dagrejs/dagre/blob/v3.1.5/lib/layout.ts#L371)).
 - **Not a drawing of our own.**
   The canvas needs a pan, a zoom by wheel and pinch, routed edges and a way to bring a card into view, which React Flow has; drawn here, they would be that code again.
@@ -70,22 +74,22 @@ In brackets, the same with every node object made anew.
 The card had its first form then, 282 wide with the short kind under the icon.
 The present one cost the same beside it on a busier machine, 501 cards in WebKit: 535, 36 and 79 ms against 534, 35 and 83 ms.
 
-The same trees as rows, in the table they are and, in brackets, in one CSS grid:
+The same trees as branches, every stack open:
 
-| Rows  | Engine | First drawing   | One row's state changes | One row is added |
-| ----- | ------ | --------------- | ----------------------- | ---------------- |
-| 500   | WebKit | 105 ms (144 ms) | 21 ms (57 ms)           | 18 ms (56 ms)    |
-| 500   | Chrome | 68 ms (62 ms)   | 15 ms (16 ms)           | 14 ms (14 ms)    |
-| 1,500 | WebKit | 268 ms (390 ms) | 51 ms (165 ms)          | 44 ms (163 ms)   |
-| 1,500 | Chrome | 162 ms (143 ms) | 31 ms (36 ms)           | 31 ms (37 ms)    |
+| Rows  | Engine | First drawing | One row's state changes | One row is added |
+| ----- | ------ | ------------- | ----------------------- | ---------------- |
+| 511   | WebKit | 159 ms        | 18 ms                   | 22 ms            |
+| 511   | Chrome | 83 ms         | 21 ms                   | 19 ms            |
+| 1,531 | WebKit | 408 ms        | 55 ms                   | 70 ms            |
+| 1,531 | Chrome | 208 ms        | 37 ms                   | 38 ms            |
 
-The runs are of a production build (Vite) of a page that draws the Tree view over made-up objects, 5 or 15 ReplicaSets of 99 pods each, all open, in a window of 1140 by 700 at twice the pixels, the median of 5: Playwright 1.66.1's WebKit 2388 and Google Chrome 159.0.8154.113 headless, an Apple M4 Max, macOS 27.3, 2026-12-28.
+The runs are of a production build (Vite) of a page that draws the Tree view over made-up objects, 5 or 15 ReplicaSets of 99 pods each, all open, in a window of 1140 by 700 at twice the pixels, the median of 5: Playwright 1.66.1's WebKit 2388 and Google Chrome 159.0.8154.113 headless, an Apple M4 Max, macOS 27.3, 2026-12-28, the branches 2026-12-29.
 The page was made for the runs and is not kept.
 A time ends at the first task after the frame that holds the change, and the first drawing includes the load of the chunk from a local server.
 
 A Deployment of 5,000 pods eight minutes old, whose ages tick each second, was also run in the browser mode on kind 1.37.0 with the same Chrome, 2026-12-28.
-Its rows, at rest, took 10 tasks over 50 ms in 10 s, the longest 114 ms.
-Drawing its 5,000 cards took 3.4 s, and those, at rest, took 10 such tasks in 10 s, the longest 165 ms.
+Drawing its 5,000 cards took 3.4 s, and those, at rest, took 10 tasks over 50 ms in 10 s, the longest 165 ms.
+The branches were not measured with so many.
 
 The chunk of the canvas is 302 kB of JavaScript, 103 kB gzipped, and 12 kB of CSS, 2 kB gzipped (`pnpm --filter @twigo/desktop build`, 2026-12-28); the app's entry names it only as a lazy import.
 
@@ -93,9 +97,9 @@ The chunk of the canvas is 302 kB of JavaScript, 103 kB gzipped, and 12 kB of CS
 
 - That chunk.
 - Every card is an element of the page: React Flow's `onlyRenderVisibleElements` is off, since the arrow keys move the focus to cards out of sight, so the first drawing grows with the tree.
-- The rows are all drawn, however many: only the canvas stacks them.
+- The branches are all drawn, as the cards are.
 - The zoom stops at 5 %, where the button that fits the tree shows a column of about 170 cards in a window 880 pixels high, and of a longer one its middle.
-- Two views of one tree, each of which says what it cannot show.
+- Two drawings of one tree, and no way to have the canvas in the details or the branches in the tab.
 
 ## What it replaces
 
@@ -104,4 +108,5 @@ The Related view, `ObjectParts::related` and `RelatedObject` on the wire, and th
 ## Where it is implemented
 
 - `crates/twigo-core/src/objects/tree.rs`: the walk and what it follows.
-- `packages/kube/src/object/tree`: the cards and edges (`model.ts`), the places and views (`places.ts`), the canvas and its card (`Canvas.tsx`, `Card.tsx`), the rows (`TreeList.tsx`), the view that holds both (`TreeTab.tsx`) and what is kept (`states.ts`).
+- `packages/kube/src/object/tree`: the cards and edges (`model.ts`), the places and views (`places.ts`), the canvas and its card (`Canvas.tsx`, `Card.tsx`), the branches (`Branches.tsx`), the view that takes one of them (`TreeTab.tsx`) and what is kept (`states.ts`).
+- `packages/ui/src/tree/useTreeCursor.ts`: the cursor and the keys of the branches and of the side bar's places.

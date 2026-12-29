@@ -1,11 +1,11 @@
 import { Handle, Position, type Node, type NodeProps } from "@xyflow/react";
 import { Minus, Plus, type LucideIcon } from "lucide-react";
-import type { OwnedObject } from "@twigo/protocol";
-import { cn, StatusLabel } from "@twigo/ui";
-import { CAPTIONS, HEALTH_TONE } from "../../list/items";
+import { cn } from "@twigo/ui";
+import { HEALTH_TONE } from "../../list/items";
 import { Age } from "../values";
 import { Cut } from "./Cut";
-import { trouble, type TreeCard } from "./model";
+import { troubleOf, type TreeCard } from "./model";
+import { State, TROUBLE_ICON } from "./State";
 
 export type CardNode = Node<
   {
@@ -35,12 +35,6 @@ const TILE = "flex size-7 shrink-0 items-center justify-center rounded-md";
 /** A card whose object is not well stands out as its row in a list does. */
 const TROUBLE =
   "bg-(--band) shadow-[inset_0_0_0_1px_color-mix(in_oklab,var(--edge)_55%,transparent)]";
-const TROUBLE_ICON = { failing: "text-error", pending: "text-warn-foreground" };
-
-function troubleOf(card: TreeCard) {
-  if (card.role === "stack") return card.health;
-  return card.role === "owned" ? trouble(card.owned.health) : null;
-}
 
 /** An object of the tree, its name, kind, age and state, or a stack of those alike. */
 export function Card({ data }: NodeProps<CardNode>) {
@@ -155,22 +149,15 @@ function About({
       {card.role === "owner" && card.controller && (
         <span className="ml-auto shrink-0">controller</span>
       )}
-      {card.role === "owned" && <State {...card.owned} />}
-      {card.role === "stack" && <State health={card.health} status={null} />}
-    </span>
-  );
-}
-
-/** Its state in its list's words, where that list says one. */
-function State({ health, status }: Pick<OwnedObject, "health" | "status">) {
-  const word = status ?? (health && CAPTIONS[health]);
-  if (!word) return null;
-  return (
-    <span className="ml-auto flex max-w-4/5 shrink-0">
-      {health ? (
-        <StatusLabel tone={HEALTH_TONE[health]}>{word}</StatusLabel>
-      ) : (
-        <span className="truncate">{word}</span>
+      {card.role === "owned" && (
+        <State {...card.owned} className="ml-auto max-w-4/5 shrink-0" />
+      )}
+      {card.role === "stack" && (
+        <State
+          health={card.health}
+          status={null}
+          className="ml-auto max-w-4/5 shrink-0"
+        />
       )}
     </span>
   );

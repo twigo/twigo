@@ -10,7 +10,8 @@ import { Previews } from "./edit/previews";
 import { ObjectContent } from "./object/ObjectContent";
 import { Events } from "./object/Overview";
 import { PageStates } from "./object/pageStates";
-import { TreeList } from "./object/tree/TreeList";
+import { TreeStates } from "./object/tree/states";
+import { TreeTab } from "./object/tree/TreeTab";
 import { registerKube } from "./register";
 import { ViewStatus } from "./ViewStatus";
 import { ending } from "./xterm/words";
@@ -136,7 +137,8 @@ test("what could not be listed for an object, and a dry run's refusal in an appr
   } as const;
   const pods = { group: "", kind: "Pod", error: unavailable };
   render(
-    <TreeList
+    <TreeTab
+      as="canvas"
       tree={{
         root: "uid-a",
         owners: [],
@@ -146,9 +148,10 @@ test("what could not be listed for an object, and a dry run's refusal in an appr
         unsaid: false,
         listed: true,
       }}
-      clusterScoped={false}
-      unsaid={undefined}
-      notes={null}
+      self={{ ...pods, version: "v1", namespace: "a", name: "one" }}
+      uri="twigo://test/object"
+      states={new TreeStates()}
+      resources={[]}
       onOpen={() => undefined}
     />,
   );

@@ -1609,6 +1609,7 @@ A resolver maps a kind to an editor pane by priority, as VS Code's editor resolv
 - **Opening an object.**
   An object always opens in a tab of its own, pinned, and the tab it was opened from stays.
   - The ways are a double-click on a list's row, ⌘Enter on the selected one (`k8s.resource.openEditor`, which the row's menu shows as Open in Editor), the icon in the details' header, a link to the object in another object's page, a row of a list inside an Overview, and the target's and the pod's links in a port-forward's tab.
+  - From a list whose details are open the tab opens on the view that they show, a Helm release's too; from one whose details are closed, on the view it had, at first the Overview.
   - Opening from a list's tab or a port-forward's tab pins that tab, and a link followed in an object's page pins that page's tab, so the object opens beside the tab and never in its place.
   - A double-click opens a row only when both its presses were on that row, and not from its mark cell or a button, link or field in it.
     The details that the first press docks may come under the second, so for 500 ms they take no press, and a double-click that ends on them opens the row.
@@ -1621,7 +1622,7 @@ A resolver maps a kind to an editor pane by priority, as VS Code's editor resolv
   It follows the manifest while the YAML view is shown or an edit is held, which only an editor has, the tree only while the Tree view is shown, the revisions only while History is shown, and a pod's or a node's usage while the Overview is shown in a visible window.
   The object's events are watched while its Overview is followed, which is on every view, and the batch's own `events` part, which the Events view draws, goes only while that view is shown.
 - **The Tree view.**
-  It draws the open object's owners, the object, and all it owns at every depth (5.3), left to right, as cards on a canvas: the name, the kind, the state that the object's own list shows and the age ([decision](decisions/object-tree.md)).
+  It draws the open object's owners, the object, and all it owns at every depth (5.3), with the name, the kind, the state that the object's own list shows and the age: in the object's own tab as cards on a canvas, left to right, and in the details beside a list, which have no room for one, as branches ([decision](decisions/object-tree.md)).
   The open object and its owners carry no state, the object's being in the header above and an owner known by its reference alone.
   React Flow draws the canvas and dagre places the cards, both in a chunk of their own.
   The canvas is dotted, and the dots move and scale with the cards.
@@ -1631,8 +1632,9 @@ A resolver maps a kind to an editor pane by priority, as VS Code's editor resolv
   Past five childless objects of one kind that one object alone owns, those that are well are a stack, one card with their number, which a click opens and folds; those that fail or wait stand beside it, and past five in one state are a stack of their own.
   The canvas is one tab stop: the arrows go to the owner, the first child and the card above or below, Enter opens the card's object, or its stack, and Space folds what it owns or holds.
   A card that goes with the focus leaves it to the open object's.
-  Its other view is rows, the owners and then what it owns by kind, and one button changes between the two, a choice kept for all objects.
-  A kind that could not be read, whole or in some namespaces, and a health that an extension's rule could not tell, are said over the canvas or under the rows; of what the cluster no longer lets the person read nothing stays, as in a list.
+  The branches are rows, each under its owner and 18 px to its right, with the same stacks, folds and bands; an object that several own stands once, under the first of them.
+  They are one tab stop, which the list commands walk (4.4): Left folds a branch or goes to its owner, Right opens it or goes to the first under it, and Enter does what a click does.
+  A kind that could not be read, whole or in some namespaces, and a health that an extension's rule could not tell, are said over the canvas or under the branches; of what the cluster no longer lets the person read nothing stays, as in a list.
 - **History and rolling back.**
   History lists a workload's revisions newest first in a grid named Revisions: a Deployment's ReplicaSets, a StatefulSet's or a DaemonSet's ControllerRevisions.
   A rollback gives the revision it returns to the next number, so a revision is named by its object in every address, mark and request, never by its number.
