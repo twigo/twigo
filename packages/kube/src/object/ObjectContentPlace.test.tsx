@@ -88,6 +88,7 @@ function shown(pages: PageStates, object: string, ids = ["a", "b", "c"]) {
         overview: overview(ids),
       }}
       values={undefined}
+      tree={() => null}
       onOpen={() => undefined}
       onEvents={() => undefined}
     />

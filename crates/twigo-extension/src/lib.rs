@@ -56,12 +56,19 @@ impl Extensions {
             .filter(move |said| said.group == group && said.kind == kind)
     }
 
-    /// The kinds the extensions say the controller of this one makes, each once.
-    pub fn owns<'a>(&'a self, group: &'a str, kind: &'a str) -> Vec<&'a Owned> {
-        let mut owns = Vec::new();
-        for owned in self.kinds(group, kind).flat_map(|said| &said.owns) {
-            if !owns.contains(&owned) {
-                owns.push(owned);
+    /// The kinds the extensions say the controller of this one makes, each once, and none where
+    /// no extension says.
+    pub fn owns<'a>(&'a self, group: &'a str, kind: &'a str) -> Option<Vec<&'a Owned>> {
+        let mut owns: Option<Vec<_>> = None;
+        for said in self
+            .kinds(group, kind)
+            .filter_map(|said| said.owns.as_ref())
+        {
+            let owns = owns.get_or_insert_default();
+            for owned in said {
+                if !owns.contains(&owned) {
+                    owns.push(owned);
+                }
             }
         }
         owns

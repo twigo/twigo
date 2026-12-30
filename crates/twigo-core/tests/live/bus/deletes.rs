@@ -354,7 +354,7 @@ async fn a_reveal_asks_in_guarded_and_kubectl_reads_the_same_value() {
         overview: true,
         manifest: true,
         events: false,
-        related: false,
+        tree: false,
         usage: false,
         history: false,
     };
@@ -891,7 +891,7 @@ kinds:
         overview: false,
         manifest: false,
         events: false,
-        related: true,
+        tree: true,
         usage: false,
         history: false,
     };
@@ -902,34 +902,35 @@ kinds:
         })
         .await
         .unwrap();
-    let related = tokio::time::timeout(WAIT, async {
+    let tree = tokio::time::timeout(WAIT, async {
         loop {
             let batch = batches.recv().await.expect("the object is open");
             window.object_ack(Ack { id, seq: batch.seq }).unwrap();
-            if let Some(related) = batch.related
-                && related.listed
-                && related.owned.len() == 3
+            if let Some(tree) = batch.tree
+                && tree.listed
+                && tree.owned.len() == 5
             {
-                return related;
+                return tree;
             }
         }
     })
     .await
-    .expect("the Related view lists the three it owns");
-    assert!(related.unavailable.is_empty(), "{:?}", related.unavailable);
-    let owned: Vec<_> = related
+    .expect("the tree goes down to the pod");
+    assert!(tree.unavailable.is_empty(), "{:?}", tree.unavailable);
+    let owned: Vec<_> = tree
         .owned
         .iter()
         .map(|owned| (owned.target.kind.as_str(), owned.target.name.as_str()))
         .collect();
     assert_eq!(
-        owned,
+        owned[..3],
         [
             ("ConfigMap", "settings"),
             ("Deployment", "web"),
             ("Secret", "token")
         ]
     );
+    assert_eq!([owned[3].0, owned[4].0], ["ReplicaSet", "Pod"]);
     window.object_close(id).unwrap();
 
     let widget = reference(&group, "v1", "widgets", Some(&namespace), "w");

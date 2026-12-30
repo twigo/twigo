@@ -188,9 +188,13 @@ export function registerHelm(
     (lookup, args) => {
       const release = releaseOf(lookup, args);
       if (!release) return;
+      const uri = helmUri(release);
       const list = lookup(LIST_URI);
-      if (typeof list === "string") editors.pin(list);
-      editors.open(helmUri(release));
+      if (typeof list === "string") {
+        if (lookup("detailsOpen")) releases.setTab(uri, releases.tab(list));
+        editors.pin(list);
+      }
+      editors.open(uri);
     },
     {
       when: `${HELM} && ${LIST_URI}`,

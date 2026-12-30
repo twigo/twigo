@@ -38,7 +38,7 @@ pub struct Kind {
     pub makes: &'static [Kind],
     /// What its controller makes that is its own only once its retention
     /// policy deletes them with it: a StatefulSet's claims, which the
-    /// Related tab leaves out and a delete counts.
+    /// Tree tab leaves out and a delete counts.
     pub retention: &'static [Kind],
 }
 
@@ -425,7 +425,7 @@ mod tests {
                 kind.namespaced,
             )
         };
-        let related = by_kind(group, kind)
+        let tree = by_kind(group, kind)
             .map_or(&[][..], |known| known.makes)
             .iter()
             .map(made)
@@ -435,12 +435,12 @@ mod tests {
             .flat_map(Kind::deleted_with)
             .map(made)
             .collect();
-        (reach, related, deleted)
+        (reach, tree, deleted)
     }
 
     #[test]
-    fn logs_forwards_the_related_tab_and_a_delete_answer_as_their_own_tables_did() {
-        for &(group, plural, kind, reach, related, deleted) in ANSWERED {
+    fn logs_forwards_the_tree_tab_and_a_delete_answer_as_their_own_tables_did() {
+        for &(group, plural, kind, reach, tree, deleted) in ANSWERED {
             assert_eq!(
                 by_plural(group, plural).map(|known| known.kind),
                 Some(kind),
@@ -448,7 +448,7 @@ mod tests {
             );
             assert_eq!(
                 answers(group, plural, kind),
-                (reach.to_owned(), related.to_vec(), deleted.to_vec()),
+                (reach.to_owned(), tree.to_vec(), deleted.to_vec()),
                 "{plural}"
             );
         }

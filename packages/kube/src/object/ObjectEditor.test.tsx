@@ -417,7 +417,7 @@ describe("one header on every view", () => {
     for (const [name, own] of [
       ["YAML", { manifest: true }],
       ["Events", { events: true }],
-      ["Related", { related: true }],
+      ["Tree", { tree: true }],
     ] as const) {
       fireEvent.click(view(name));
       await settle(3);
@@ -437,12 +437,12 @@ describe("one header on every view", () => {
     const verdict = () =>
       within(page("Pod")).getByRole("group", { name: "Verdict" }).textContent;
     expect(verdict()).toMatch(/^Running/);
-    for (const name of ["YAML", "Events", "Related", "Overview"]) {
+    for (const name of ["YAML", "Events", "Tree", "Overview"]) {
       fireEvent.click(view(name));
       await settle(4);
       expect(verdict(), name).toMatch(/^Running/);
     }
-    for (const name of ["YAML", "Events", "Related", "Overview"]) {
+    for (const name of ["YAML", "Events", "Tree", "Overview"]) {
       fireEvent.click(view(name));
       await settle(2);
       change((overview) =>
@@ -498,7 +498,7 @@ describe("one header on every view", () => {
     nodes.change((overview) =>
       printing(overview, { Status: "Ready,SchedulingDisabled" }),
     );
-    for (const name of ["Overview", "YAML", "Events", "Related"]) {
+    for (const name of ["Overview", "YAML", "Events", "Tree"]) {
       fireEvent.click(view(name));
       await settle(3);
       expect(offers("Node", "Uncordon"), name).toBe(true);
@@ -511,7 +511,7 @@ describe("one header on every view", () => {
     );
     expect(offers("CronJob", "Suspend")).toBe(true);
     jobs.change((overview) => printing(overview, { Suspend: "True" }));
-    for (const name of ["Overview", "YAML", "Events", "Related"]) {
+    for (const name of ["Overview", "YAML", "Events", "Tree"]) {
       fireEvent.click(view(name));
       await settle(3);
       expect(offers("CronJob", "Resume"), name).toBe(true);

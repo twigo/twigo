@@ -25,6 +25,13 @@ test("a text past its floor is three parts, the head and the tail whole and the 
   expect(container.textContent).toBe("payments-api-production-checkout");
 });
 
+test("a cut that leaves no head draws no part for one, which would set its baseline", () => {
+  const { container } = render(
+    <CutInTheMiddle text="payments-kubeconfig" floor={12} separator="-" />,
+  );
+  expect(parts(container)).toEqual(["payment", "s-kubeconfig"]);
+});
+
 test("a text within its floor is one piece", () => {
   const { container } = render(
     <CutInTheMiddle text="payments" floor={16} separator="-" />,

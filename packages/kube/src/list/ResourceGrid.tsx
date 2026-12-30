@@ -120,6 +120,7 @@ function Grid({
   services,
   resources,
   details,
+  docking,
   endRoom,
   onActivate,
   onRetry,
@@ -137,6 +138,8 @@ function Grid({
    * actions, or over the list's right side, rows' ends included.
    */
   details: "beside" | "over" | undefined;
+  /** Whether the details came with a press whose second may still come. */
+  docking: boolean;
   /** Free room after the last row, for what floats over the list's foot. */
   endRoom: number;
   /** A row shows its details; `open` opens its object, as a double click on it does. */
@@ -563,17 +566,19 @@ function Grid({
     );
     return true;
   };
-  const open = (listed: Listed) => {
+  const open = (listed: Listed, docked: boolean) => {
     select(listed);
     if (openSpoken(listed) || !subjectOf(listed)) return;
+    const lookup = keys.lookup(grid);
+    // Details that a double click's own first press docked chose no view.
     void commands.execute(
       isHelmList(gvr) ? "k8s.helm.release.open" : "k8s.resource.openEditor",
-      keys.lookup(grid),
+      docked ? keys.overlay(lookup, { detailsOpen: false }) : lookup,
     );
   };
   const activate = (listed: Listed) => {
     onActivate(() => {
-      open(listed);
+      open(listed, true);
     });
   };
   const filter = JSON.stringify([
@@ -793,7 +798,7 @@ function Grid({
         }
       }}
       onOpen={(_, listed) => {
-        open(listed);
+        open(listed, docking);
       }}
       marked={selection.marks(uri)}
       onMark={(ids, marked) => {

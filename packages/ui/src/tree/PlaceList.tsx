@@ -1,18 +1,11 @@
-import {
-  useEffect,
-  useId,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  type ReactNode,
-} from "react";
+import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
 import { ChevronRight, type LucideIcon } from "lucide-react";
 import { Count } from "../components/count";
 import { StatusDot } from "../components/status-dot";
 import { cn } from "../lib/cn";
 import type { ListController } from "../lib/list";
 import type { Tone } from "../lib/tone";
+import { scrollToRow, useTreeCursor } from "./useTreeCursor";
 
 /** The numbers at the end of a row: how many stand out, in their tone, and how many there are. */
 export interface PlaceRowNumbers {
@@ -64,23 +57,6 @@ export type PlaceRow =
 
 const parentOf = (row: PlaceRow) => ("parent" in row ? row.parent : undefined);
 
-const idsOf = (rows: readonly PlaceRow[]) => rows.map(({ id }) => id);
-
-/** The row the person left the cursor at, among the rows as they stood while it was one of them. */
-interface Cursor {
-  readonly id: string;
-  readonly among: readonly string[];
-}
-
-/** Where the cursor is: at its row, or, while that is gone, at the one in its place, the next that stood after it or else the last before. */
-function cursorAt(rows: readonly PlaceRow[], { id, among }: Cursor): number {
-  const shown = idsOf(rows);
-  const was = among.indexOf(id);
-  const nearest = [...among.slice(was), ...among.slice(0, was).reverse()];
-  const near = nearest.find((each) => shown.includes(each));
-  return near === undefined ? 0 : shown.indexOf(near);
-}
-
 /**
  * One list of places under captions, with no indent and no lines: a caption or
  * a group folds its rows, and shows its chevron only under the pointer or once
@@ -109,91 +85,23 @@ export function PlaceList({
   /** After the rows, such as why there are no more. */
   children?: ReactNode;
 }) {
-  const ids = useId();
-  const [element, setElement] = useState<HTMLDivElement | null>(null);
-  const [cursor, setCursor] = useState<Cursor>();
   const opens = (row: PlaceRow | undefined) =>
     row?.kind === "place" && row.address === active;
-  const at = cursor
-    ? cursorAt(rows, cursor)
-    : Math.max(rows.findIndex(opens), 0);
-  const current = rows[at];
-  if (cursor && current?.id === cursor.id) {
-    const among = idsOf(rows);
-    if (among.join() !== cursor.among.join())
-      setCursor({ id: cursor.id, among });
-  }
-  const rowId = (index: number) => `${ids}-${String(index)}`;
+  const { at, moveTo, rowId, tree } = useTreeCursor({
+    rows,
+    start: rows.findIndex(opens),
+    onActivate: (row) => {
+      if (row.kind === "place") onOpen(row.address, false);
+      else onToggle(row.id);
+    },
+    onToggle,
+    register,
+  });
 
   // Of two rows that open the active place, the one with the cursor, so a
   // click does not scroll to the other.
-  const activeAt = opens(current) ? at : rows.findIndex(opens);
+  const activeAt = opens(rows[at]) ? at : rows.findIndex(opens);
   useScrolledTo(active, activeAt < 0 ? undefined : rowId(activeAt));
-
-  const moveTo = (index: number) => {
-    const row = rows[index];
-    if (!row) return;
-    setCursor({ id: row.id, among: idsOf(rows) });
-    scrollTo(rowId(index));
-  };
-  const latest = useRef({ rows, at, moveTo, onOpen, onToggle });
-  useEffect(() => {
-    latest.current = { rows, at, moveTo, onOpen, onToggle };
-  });
-  const controller = useMemo<ListController>(() => {
-    // The cursor's row, which it stays at though the one it stands for comes
-    // back, since the person acts on it.
-    const row = () => {
-      const { rows: shown, at: index } = latest.current;
-      latest.current.moveTo(index);
-      return shown[index];
-    };
-    return {
-      move(delta) {
-        const { rows: shown, at: index } = latest.current;
-        latest.current.moveTo(
-          Math.min(Math.max(index + delta, 0), shown.length - 1),
-        );
-      },
-      moveToEdge(edge) {
-        const { rows: shown } = latest.current;
-        latest.current.moveTo(edge === "first" ? 0 : shown.length - 1);
-      },
-      activate() {
-        const target = row();
-        if (!target) return;
-        if (target.kind === "place") {
-          latest.current.onOpen(target.address, false);
-        } else latest.current.onToggle(target.id);
-      },
-      collapse() {
-        const target = row();
-        if (!target) return;
-        if (target.kind !== "place" && target.open) {
-          latest.current.onToggle(target.id);
-          return;
-        }
-        const parent = parentOf(target);
-        latest.current.moveTo(
-          latest.current.rows.findIndex(({ id }) => id === parent),
-        );
-      },
-      expand() {
-        const target = row();
-        if (!target || target.kind === "place") return;
-        const { rows: shown, at: index } = latest.current;
-        const next = shown[index + 1];
-        if (!target.open) latest.current.onToggle(target.id);
-        else if (next && parentOf(next) === target.id)
-          latest.current.moveTo(index + 1);
-      },
-    };
-  }, []);
-
-  useEffect(() => {
-    if (!element || !register) return;
-    return register(element, controller);
-  }, [element, register, controller]);
 
   const levels = new Map<string, number>();
   for (const row of rows) {
@@ -206,14 +114,7 @@ export function PlaceList({
 
   return (
     <div className="h-full overflow-auto pt-1 pb-3 [scrollbar-width:thin]">
-      <div
-        ref={setElement}
-        role="tree"
-        tabIndex={0}
-        aria-label={label}
-        aria-activedescendant={current ? rowId(at) : undefined}
-        className="group/tree outline-none"
-      >
+      <div {...tree} aria-label={label} className="group/tree outline-none">
         {rows.map((row, index) => (
           <PlaceItem
             key={row.id}
@@ -254,12 +155,8 @@ function useScrolledTo(what: string | undefined, id: string | undefined) {
       return;
     }
     last.current = what;
-    if (id !== undefined) scrollTo(id);
+    if (id !== undefined) scrollToRow(id);
   }, [what, id]);
-}
-
-function scrollTo(id: string) {
-  document.getElementById(id)?.scrollIntoView({ block: "nearest" });
 }
 
 function PlaceItem({

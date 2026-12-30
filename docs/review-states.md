@@ -17,6 +17,7 @@ On 2026-12-23, after the title bar went, the words that had stood in it were com
 The debug container's recipes in [Shells](#shells) were first run on 2026-12-24 on kind 1.37.0, with the page in Chromium headless, each step's words compared with the page's.
 [An extension](#an-extension) was first run on 2026-12-26 on kind 1.37.0 in a cluster with other objects than the base's, with the page in Google Chrome headless, each step's words compared with the page's.
 [The store of extensions](#the-store-of-extensions) was first run on 2026-12-27 on kind 1.37.0, in a cluster without the base's pods, with the page in Google Chrome headless, each step's words compared with the page's, and with it the steps of [An extension](#an-extension) on the Extensions page.
+[The Tree view](#the-tree-view) was first run on 2026-12-28 on kind 1.37.0, with the page in Google Chrome 159 headless in the dark theme and Playwright's WebKit 2388 in the light, each step's words compared with the page's, and its undo after them; its fourth step again on 2026-12-29, since pods stand in a stack.
 [The last section](#states-no-recipe-reaches) lists the states no recipe reaches.
 
 ## The base
@@ -1117,6 +1118,88 @@ Stop the browser mode's command and start it again as `TWIGO_EXTENSIONS_INDEX=ht
   Stop the server and start the command again: the page says `Twigo could not read the store of extensions:` with the address and `Connection refused`, `extensions.unreachable`, and `Try again`, which offers the two once the server runs again; what is installed stays above it.
 
 Undo: stop the server; `rm -r $TWIGO_BENCH_DIR/store $TWIGO_BENCH_DIR/site $TWIGO_BENCH_DIR/seeds/store`, and the undo of [An extension](#an-extension).
+
+### The Tree view
+
+All an object owns, on a canvas and as branches: alike objects in one stack, an object that two own, a loop of owners, a health that cannot be told and a kind that cannot be read ([ARCHITECTURE 4.3](ARCHITECTURE.md#43-editor-model)).
+
+```sh
+seed=$TWIGO_BENCH_DIR/seeds/tree
+mkdir -p $seed/data/extensions/parts
+cat > $seed/data/extensions/parts/extension.yaml <<'EOF'
+title: Parts
+version: 0.1.0
+twigo: ">=0.1"
+summary: What a part is made of.
+kinds:
+  - group: review.example.com
+    kind: Part
+    resource: parts
+    versions: [v1]
+    place: { group: Parts, title: Parts }
+    health: "${cells.Size == 7 ? cells.Missing : (cells.Ready == 'True' ? 'healthy' : 'pending')}"
+    owns:
+      - { group: review.example.com, kind: Part }
+      - { group: "", kind: ConfigMap }
+EOF
+k apply -f - <<'EOF'
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata: { name: parts.review.example.com }
+spec:
+  group: review.example.com
+  scope: Namespaced
+  names: { plural: parts, singular: part, kind: Part }
+  versions:
+    - name: v1
+      served: true
+      storage: true
+      schema: { openAPIV3Schema: { type: object, x-kubernetes-preserve-unknown-fields: true } }
+      additionalPrinterColumns:
+        - { name: Ready, type: string, jsonPath: .status.ready }
+        - { name: Size, type: integer, jsonPath: .spec.size }
+EOF
+k wait --for=condition=Established crd/parts.review.example.com
+for spec in engine:True:1 piston:True:1 valve:False:7 nut:True:1 screw:True:1; do
+  IFS=: read -r part ready size <<<"$spec"
+  k apply -f - <<EOF
+apiVersion: review.example.com/v1
+kind: Part
+metadata: { name: $part, namespace: review-rbac }
+spec: { size: $size }
+status: { ready: "$ready" }
+EOF
+done
+k -n review-rbac create configmap seal --from-literal=a=b
+by() { printf '{"apiVersion":"review.example.com/v1","kind":"Part","name":"%s","uid":"%s","controller":%s}' $1 $(k -n review-rbac get part $1 -o jsonpath='{.metadata.uid}') $2; }
+owned() { k -n review-rbac patch $1 --type=merge -p "{\"metadata\":{\"ownerReferences\":[$2]}}"; }
+owned part/piston "$(by engine true)"
+owned part/valve "$(by engine true)"
+owned configmap/seal "$(by piston true),$(by valve false)"
+owned part/nut "$(by screw true)"
+owned part/screw "$(by nut true)"
+k create clusterrole review-parts --verb=get,list,watch --resource=parts.review.example.com,customresourcedefinitions.apiextensions.k8s.io,namespaces
+k create clusterrolebinding review-parts --clusterrole=review-parts --serviceaccount=review-rbac:parts
+k -n review-rbac create serviceaccount parts
+w config set-credentials parts --token=$(k -n review-rbac create token parts --duration 8h)
+w config set-context kind-parts-only --cluster=$base --user=parts
+```
+
+Stop the command and start it again as `TWIGO_DEVHOST_SEED=$TWIGO_BENCH_DIR/seeds/tree pnpm --filter @twigo/desktop browser`.
+Open the cluster `$base`; its side bar has `Parts`, whose list is `engine`, `nut`, `piston`, `screw` and `valve`.
+
+1. Open `engine`, then `Tree`: the cards `engine`, `piston` with `Healthy`, `valve` and `seal`, the last two with no word, and `seal` once, with a line from `piston` and one from `valve`.
+   At the bottom, `Health unknown for 1 part` over `Parts: No such key: Missing`.
+2. In the list of `Parts` select `engine` and choose `Tree` in its details: `engine`, under it `piston` with `Healthy` and `valve`, and `seal` under `piston` alone, then the same two lines.
+   Right after, the icon `Open in an editor` shows the tab of `engine` on its canvas.
+3. Open `nut`, then `Tree`: `screw` with `controller` on the left of `nut`, and `screw` again with `Healthy` on its right.
+4. Open the Deployment `bench`, then `Tree`: `bench`, its ReplicaSet with `5000/5000`, and a stack, `5,000 pods`, which a click opens and another folds.
+   The details of `bench` have the same three as branches, and a click on the stack opens it there too.
+5. Open the cluster `kind-parts-only`, then `engine` from its `Parts`, then `Tree`: no `seal`, and at the bottom `ConfigMap: You may not watch configmaps.` with `server.forbidden` over the health's lines.
+   The details say the same under the branches.
+
+Undo: `k delete crd parts.review.example.com; k delete clusterrole review-parts; k delete clusterrolebinding review-parts; k -n review-rbac delete serviceaccount parts; w config delete-context kind-parts-only; w config delete-user parts; rm -r $seed`.
+`seal` goes with the parts that own it.
 
 ## States no recipe reaches
 

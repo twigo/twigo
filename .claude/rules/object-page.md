@@ -22,4 +22,7 @@ paths:
 - A filter shows what a fold hides: it opens the sections with a match, matches the defaults the page hides, draws every event it keeps, and is the list's matcher (`parseText`), not another.
 - Disclosure is a section and, inside it, groups that open in place: a container's, and a tree's, which nest as the object does; defaults hide behind a link of their own at the end of a section or an open group.
 - A time that ticks is an age or a span, drawn on the page's timer and again only when its text or role changes ([decision](../../docs/decisions/printed-durations.md)).
+- The Tree view says an owned object's state in its list's words, in cards and in rows; the open object and its owners carry none ([decision](../../docs/decisions/object-tree.md)).
+- A live change moves no view of a tree: the canvas follows its cards only while they are first read, and then where the person looks is theirs.
+- A tree's node is a new object only where what it shows or where it stands changed (`useKept`), since React Flow draws every new one again: a handler goes on the canvas, not into a node's data.
 - `objects.json` is the core's output, never written by hand.

@@ -2,7 +2,8 @@
 //! acks, they follow an edit and their events, they hold their events'
 //! upstream and what their describer needs only while a view shows them,
 //! they say why events or a need cannot be listed, and a deleted object
-//! keeps no owners; and a list sends its field selector to the server.
+//! keeps no owners; a Deployment's tree goes down to its pods and follows a
+//! scale; and a list sends its field selector to the server.
 //!
 //! TWIGO_TEST_KUBECONFIG=… cargo test -p twigo-core --features live --test live objects:: -- --ignored
 
@@ -11,6 +12,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+use k8s_openapi::api::apps::v1::Deployment;
 use k8s_openapi::api::authentication::v1::TokenRequest;
 use k8s_openapi::api::core::v1::{ConfigMap, Namespace, Node, Pod, ServiceAccount};
 use k8s_openapi::api::rbac::v1::{Role, RoleBinding};
@@ -24,7 +26,8 @@ use twigo_core::{Core, Started, Window};
 use twigo_env::{ShellEnv, Status};
 use twigo_ipc::{
     Ack, Block, ErrorCode, EventList, Gvr, History, ObjectBatch, ObjectParts, ObjectQuery,
-    OpenObject, Related, ResourceRef, SetParts, SubscriptionId, Value, ViewState, WorkloadRef,
+    OpenObject, ResourceRef, RowHealth, SetParts, SubscriptionId, Tree, Value, ViewState,
+    WorkloadRef,
 };
 use twigo_kube::testing::unique;
 
@@ -336,7 +339,7 @@ const OVERVIEW: ObjectParts = ObjectParts {
     overview: true,
     manifest: false,
     events: false,
-    related: false,
+    tree: false,
     usage: false,
     history: false,
 };
@@ -494,16 +497,16 @@ async fn a_deleted_object_keeps_no_owners() {
     let dir = tempfile::tempdir().unwrap();
     let (core, window, space) = core(dir.path(), &cluster.path, &cluster.context);
     let parts = ObjectParts {
-        related: true,
+        tree: true,
         ..OVERVIEW
     };
     let mut opened = Opened::pod(&core, &window, space, &namespace, parts).await;
     opened
         .until(|batch| {
             batch
-                .related
+                .tree
                 .as_ref()
-                .is_some_and(|related| related.owners.len() == 1)
+                .is_some_and(|tree| tree.owners.len() == 1)
         })
         .await;
     Api::<Pod>::namespaced(cluster.admin.clone(), &namespace)
@@ -513,7 +516,87 @@ async fn a_deleted_object_keeps_no_owners() {
     let gone = opened
         .until(|batch| !batch.exists && batch.status == ViewState::Ready)
         .await;
-    assert_eq!(gone.related, Some(Related::default()));
+    assert_eq!(gone.tree, Some(Tree::default()));
+    window.object_close(opened.id).unwrap();
+    cluster.delete(&namespace).await;
+}
+
+/// Each object of the tree: its kind, its health and its word, without its name, which the
+/// controllers make.
+fn states(tree: &Tree) -> Vec<(&str, Option<RowHealth>, Option<&str>)> {
+    tree.owned
+        .iter()
+        .map(|owned| {
+            (
+                owned.target.kind.as_str(),
+                owned.health,
+                owned.status.as_deref(),
+            )
+        })
+        .collect()
+}
+
+#[tokio::test]
+#[ignore = "needs TWIGO_TEST_KUBECONFIG"]
+async fn a_deployments_tree_goes_down_to_its_pods_and_follows_a_scale_up_and_down() {
+    let cluster = Cluster::connect().await;
+    let namespace = cluster.namespace("tree").await;
+    let deployments = Api::<Deployment>::namespaced(cluster.admin.clone(), &namespace);
+    let web: Deployment = serde_json::from_value(json!({
+        "metadata": { "name": "web" },
+        "spec": {
+            "replicas": 2,
+            "selector": { "matchLabels": { "app": "web" } },
+            "template": {
+                "metadata": { "labels": { "app": "web" } },
+                "spec": {
+                    "nodeSelector": { "type": "kwok" },
+                    "tolerations": [{ "key": "kwok.x-k8s.io/node", "operator": "Exists" }],
+                    "containers": [{ "name": "app", "image": "fake" }],
+                },
+            },
+        },
+    }))
+    .unwrap();
+    deployments
+        .create(&PostParams::default(), &web)
+        .await
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (core, window, space) = core(dir.path(), &cluster.path, &cluster.context);
+    let parts = ObjectParts {
+        tree: true,
+        ..OVERVIEW
+    };
+    let mut opened = Opened::open_in(
+        &core,
+        &window,
+        space,
+        "apps",
+        "deployments",
+        &namespace,
+        "web",
+        parts,
+    )
+    .await;
+
+    for (replicas, word) in [(2, "2/2"), (3, "3/3"), (1, "1/1")] {
+        let scale = json!({ "spec": { "replicas": replicas } });
+        deployments
+            .patch("web", &PatchParams::default(), &Patch::Merge(&scale))
+            .await
+            .unwrap();
+        let healthy = Some(RowHealth::Healthy);
+        let mut wanted = vec![("ReplicaSet", healthy, Some(word))];
+        wanted.resize(1 + replicas, ("Pod", healthy, Some("Running")));
+        opened
+            .until(|batch| {
+                batch.tree.as_ref().is_some_and(|tree| {
+                    tree.listed && tree.unavailable.is_empty() && states(tree) == wanted
+                })
+            })
+            .await;
+    }
     window.object_close(opened.id).unwrap();
     cluster.delete(&namespace).await;
 }
@@ -747,7 +830,7 @@ const HISTORY: ObjectParts = ObjectParts {
     overview: false,
     manifest: false,
     events: false,
-    related: false,
+    tree: false,
     usage: false,
     history: true,
 };

@@ -47,6 +47,8 @@ import { ObjectContent } from "./ObjectContent";
 import { ObjectHeader } from "./ObjectHeader";
 import { noContainerRuns } from "./noContainerRuns";
 import { ObjectViews } from "./ObjectViews";
+import { TreeTab } from "./tree/TreeTab";
+import type { TreeStates } from "./tree/states";
 import { FULL_PAGE, useHeld } from "./pageStage";
 import { PropertyColumns } from "./propertyColumns";
 import type { OverviewStates } from "./overviewStates";
@@ -67,11 +69,11 @@ import { Vitals } from "./Vitals";
 
 /**
  * An `object` editor (ARCHITECTURE 4.3): one object, live, as its Overview,
- * its YAML, its events and its related objects, under the same header as the
+ * its YAML, its events and its tree, under the same header as the
  * inspector's, whose commands act on this object; Rust always follows its
  * Overview, which holds its events, so that they are watched on every view and
  * the batch's own part of them goes only while the Events view is shown, its
- * related objects only while the Related view is shown, its manifest while the
+ * tree only while the Tree view is shown, its manifest while the
  * YAML view is shown or an edit is held, and its usage, for a kind that has
  * one, while the Overview is shown in a visible window.
  */
@@ -85,6 +87,7 @@ type ObjectEditorProps = EditorProps & {
   connections: Connections;
   overviews: OverviewStates;
   pages: PageStates;
+  trees: TreeStates;
   tabs: ObjectTabs;
   edits: EditServices;
   marks: RevisionMarks;
@@ -99,6 +102,7 @@ function ObjectPage({
   connections,
   overviews,
   pages,
+  trees,
   tabs,
   edits,
   marks,
@@ -157,7 +161,7 @@ function ObjectPage({
       overview: true,
       manifest: tab === "yaml" || editing,
       events: tab === "events",
-      related: tab === "related",
+      tree: tab === "tree",
       usage: asked,
       history: tab === "history",
     },
@@ -352,6 +356,23 @@ function ObjectPage({
               snapshot={snapshot}
               values={values}
               reveal={reveal}
+              tree={(tree) => (
+                <TreeTab
+                  as="canvas"
+                  tree={tree}
+                  self={{
+                    group: input.gvr.group,
+                    version: input.gvr.version,
+                    kind: known?.kind ?? input.gvr.resource,
+                    namespace: input.namespace ?? null,
+                    name: input.name,
+                  }}
+                  uri={uri}
+                  states={trees}
+                  resources={resources.state === "ready" ? resources.value : []}
+                  onOpen={open}
+                />
+              )}
               onOpen={open}
               onEvents={() => {
                 tabs.set(uri, "events");

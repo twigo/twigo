@@ -17,7 +17,7 @@ const OVERVIEW: ObjectParts = ObjectParts {
     overview: true,
     manifest: false,
     events: false,
-    related: false,
+    tree: false,
     usage: false,
     history: false,
 };
@@ -539,7 +539,7 @@ async fn a_page_whose_credentials_are_rejected_keeps_what_it_shows_and_says_only
         overview: true,
         manifest: true,
         events: true,
-        related: true,
+        tree: true,
         usage: false,
         history: true,
     });
@@ -569,7 +569,7 @@ async fn a_page_whose_credentials_are_rejected_keeps_what_it_shows_and_says_only
             batch.overview.is_none()
                 && batch.manifest.is_none()
                 && batch.events.is_none()
-                && batch.related.is_none()
+                && batch.tree.is_none()
                 && batch.history.is_none(),
             "{batch:?}"
         );

@@ -301,6 +301,29 @@ test("a workload's row stands for its object: its details, its access answers an
   expect(items).not.toContain("Cordon");
 });
 
+test("a pod's tab opens on its Overview where the details show a view that only its workload has", async () => {
+  const workbench = await openList(grouped());
+  await click(named("payment-gateway"));
+  await act(() => vi.advanceTimersByTimeAsync(DWELL_MS));
+  fireEvent.click(screen.getByRole("tab", { name: "History" }));
+  await settle();
+  await click(
+    within(named("payment-gateway")).getByRole("button", { name: "Expand" }),
+  );
+  await click(named("7cc94bdd97-2dffx"));
+  await act(() => vi.advanceTimersByTimeAsync(DWELL_MS));
+  void workbench.commands.execute(
+    "k8s.resource.openEditor",
+    workbench.keys.lookup(grid()),
+  );
+  await settle();
+  expect(
+    within(screen.getByRole("region", { name: /^Pod / })).getByRole("tab", {
+      selected: true,
+    }).textContent,
+  ).toBe("Overview");
+});
+
 test("a row that opens no object, static pods of several nodes, opens on a click and selects nothing", async () => {
   const fake = grouped();
   await openList(fake);

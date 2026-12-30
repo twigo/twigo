@@ -29,7 +29,7 @@ const PARTS: ObjectParts = ObjectParts {
     overview: false,
     manifest: false,
     events: false,
-    related: false,
+    tree: false,
     usage: true,
     history: false,
 };

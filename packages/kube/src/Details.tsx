@@ -19,6 +19,7 @@ import { noContainerRuns } from "./object/noContainerRuns";
 import { ObjectHeader } from "./object/ObjectHeader";
 import { LABEL_COLUMN, ObjectContent } from "./object/ObjectContent";
 import { ObjectViews } from "./object/ObjectViews";
+import { TreeTab } from "./object/tree/TreeTab";
 import { objectTabs, viewOf } from "./object/tabs";
 import { Vitals } from "./object/Vitals";
 import { useHeader } from "./object/useHeader";
@@ -94,7 +95,7 @@ function Panel({
   /** Beside the list rather than over it. */
   docked: boolean;
   onSecondPress?: (() => void) | undefined;
-  /** Opens an object's editor beside the list. */
+  /** Opens the editor of an object they link to beside the list. */
   onOpen: (uri: string) => void;
   onClose: () => void;
   onReopen: () => void;
@@ -143,7 +144,7 @@ function Panel({
       overview: true,
       manifest: tab === "yaml",
       events: tab === "events",
-      related: tab === "related",
+      tree: tab === "tree",
       usage: asked,
       history: tab === "history",
     },
@@ -220,7 +221,10 @@ function Panel({
               icon={SquareArrowOutUpRight}
               label="Open in an editor"
               onClick={() => {
-                onOpen(object);
+                void workbench.commands.execute(
+                  "k8s.resource.openEditor",
+                  lookup,
+                );
               }}
             />
             <IconButton
@@ -278,6 +282,23 @@ function Panel({
             snapshot={snapshot}
             values={values}
             reveal={reveal}
+            tree={(tree) => (
+              <TreeTab
+                as="branches"
+                tree={tree}
+                self={{
+                  group,
+                  version,
+                  kind,
+                  namespace: namespace ?? null,
+                  name,
+                }}
+                uri={uri}
+                states={services.trees}
+                resources={resources.state === "ready" ? resources.value : []}
+                onOpen={open}
+              />
+            )}
             history={(history) => (
               <RevisionHistory
                 editor={object}

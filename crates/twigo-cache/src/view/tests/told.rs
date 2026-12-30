@@ -6,7 +6,9 @@ use twigo_extension::{HealthRule, testing};
 use twigo_ipc::{Gvr, HealthUnread, ListBatch, ListQuery, ViewState};
 
 use super::*;
+use crate::owners::Owners;
 use crate::store::RowKey;
+use crate::view::Judge;
 
 const BY_PHASE: &str = "cells.Ready == 'True' ? 'healthy' : cells.Phase";
 
@@ -50,17 +52,21 @@ fn listed(rule: Option<Arc<HealthRule>>, rows: &[Row]) -> QueryView {
     view
 }
 
+fn columns() -> Arc<[Column]> {
+    Arc::new([
+        column("Name", ColumnKind::String, 0),
+        column("Ready", ColumnKind::String, 0),
+        column("Phase", ColumnKind::String, 1),
+        column("Replicas", ColumnKind::Integer, 0),
+        printing("Seen"),
+        column("Age", ColumnKind::Age, 0),
+    ])
+}
+
 fn reset(view: &mut QueryView, rows: &[Row]) {
     view.apply(Delta::Reset {
         rows: rows.iter().cloned().map(Arc::new).collect(),
-        columns: Some(Arc::new([
-            column("Name", ColumnKind::String, 0),
-            column("Ready", ColumnKind::String, 0),
-            column("Phase", ColumnKind::String, 1),
-            column("Replicas", ColumnKind::Integer, 0),
-            printing("Seen"),
-            column("Age", ColumnKind::Age, 0),
-        ])),
+        columns: Some(columns()),
     });
 }
 
@@ -335,4 +341,47 @@ fn a_kind_the_core_has_a_rule_for_and_a_list_that_joins_pods_take_no_extensions_
     });
     view.set_window(0, 100);
     assert_eq!(healths(&mut view), said(&[("job", "healthy")]));
+}
+
+#[test]
+fn a_judge_asks_an_extension_s_rule_once_of_a_row_until_the_row_or_the_rule_changes() {
+    let rule = rule_of(BY_PHASE);
+    let mut judge = Judge::new("example.com", "widgets", Some(Arc::clone(&rule))).unwrap();
+    let owners = Owners::default();
+    let columns = columns();
+    let row = Arc::new(widget("a", "True", ""));
+    for _ in 0..3 {
+        judge.told_by(Some(Arc::clone(&rule)));
+        judge.follow(Some(Arc::clone(&columns)), None);
+        assert_eq!(judge.of(&row, &owners), (Some(RowHealth::Healthy), None));
+    }
+    assert_eq!(judge.evaluations(), 1);
+
+    let changed = Arc::new(widget("a", "False", "pending"));
+    assert_eq!(judge.of(&changed, &owners).0, Some(RowHealth::Pending));
+    assert_eq!(judge.evaluations(), 2);
+
+    judge.retain(|_| false);
+    judge.of(&changed, &owners);
+    assert_eq!(judge.evaluations(), 3);
+
+    judge.told_by(Some(rule_of("'finished'")));
+    assert_eq!(judge.of(&changed, &owners).0, Some(RowHealth::Finished));
+    assert_eq!(judge.evaluations(), 1);
+}
+
+#[test]
+fn a_judge_s_rule_that_runs_out_of_its_budget_is_asked_of_no_further_row() {
+    let slow =
+        "cells.Phase == 'slow' && lists.range(1000000).all(i, i >= 0) ? 'failing' : 'healthy'";
+    let mut judge = Judge::new("example.com", "widgets", Some(rule_of(slow))).unwrap();
+    judge.follow(Some(columns()), None);
+    let owners = Owners::default();
+    let quick = Arc::new(widget("a", "True", "quick"));
+    let out = Arc::new(widget("b", "False", "slow"));
+    let after = Arc::new(widget("c", "True", "quick"));
+    assert_eq!(judge.of(&quick, &owners).0, Some(RowHealth::Healthy));
+    assert_eq!(judge.of(&out, &owners).0, None);
+    assert_eq!(judge.of(&after, &owners).0, None);
+    assert_eq!(judge.evaluations(), 2);
 }

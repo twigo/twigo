@@ -186,6 +186,21 @@ async fn discovery_that_cannot_be_read_says_which_kinds_are_unknown() {
 }
 
 #[tokio::test]
+async fn a_kind_of_which_no_extension_says_what_it_owns_goes_with_a_warning() {
+    let cluster = cluster();
+    let data = tempfile::tempdir().unwrap();
+    let (core, windows) = cluster
+        .core(&testing::kubeconfig(&[], None), data.path())
+        .await;
+    let plan = command_plan(&core, &windows, widget()).await;
+    assert_eq!(going(&plan), []);
+    assert_eq!(
+        plan.consequences,
+        ["No extension says what widgets own, so Twigo cannot say what goes with it."]
+    );
+}
+
+#[tokio::test]
 async fn discovery_is_not_read_where_no_extension_says_anything() {
     let cluster = cluster();
     let data = tempfile::tempdir().unwrap();

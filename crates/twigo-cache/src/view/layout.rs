@@ -13,13 +13,12 @@ use twigo_ipc::{
 
 use super::QueryView;
 use super::filter::{self, TextFilter};
-use super::health::{self, HealthFrom, Rule, Wanted};
+use super::health::{self, Cells, HealthFrom, Rule};
 use super::labels::Selector;
 use super::sort::SortKey;
 use crate::metrics::{Kind, Sample};
-use crate::owners::{READY, STATUS};
 use crate::printed;
-use crate::table::{Cell, Column, ColumnKind, Row, ratio};
+use crate::table::{Cell, Column, ColumnKind, Row};
 
 /// The column a list whose rows have no health is sorted by without a sort of its own, and which
 /// the text filter always reads.
@@ -33,12 +32,6 @@ const MEMORY: &str = "Memory";
 const HEALTH: &str = "Health";
 /// The column Rust adds to a pods list: the workload each pod is of (ARCHITECTURE 3.4).
 pub(super) const WORKLOAD: &str = "Workload";
-/// What a Job's Status reads once it ran to completion or failed (`printJob` in kubernetes
-/// v1.37.3).
-const COMPLETE: &str = "Complete";
-const FAILED: &str = "Failed";
-/// The column that holds how many replicas a DaemonSet or a ReplicaSet wants.
-const DESIRED: &str = "Desired";
 
 /// What a query asks of its rows, checked once.
 #[derive(Debug, Clone)]
@@ -222,10 +215,8 @@ pub(super) struct Layout {
     pub(super) metrics: bool,
     /// Where the health of the rows comes from, none without a Health column.
     pub(super) health: Option<HealthFrom>,
-    status: Option<usize>,
-    /// Where a row of a kind with pods says how many are ready and, unless that cell says both,
-    /// how many it wants.
-    wanted: Option<(usize, Option<usize>)>,
+    /// Where the rows of a kind with pods say how they stand.
+    pub(super) cells: Cells,
     /// The pods it says are ready include those that stop.
     pub(super) counts_stopping: bool,
     pub(super) wire: Vec<ipc::Column>,
@@ -258,21 +249,8 @@ impl Layout {
     ) -> Self {
         // The metric columns come with the server's, in one batch.
         let metrics = metrics && !server.is_empty();
-        let of_kind = |name: &str, kind| {
-            server
-                .iter()
-                .position(|column| &*column.name == name && column.kind == kind)
-        };
-        let status = of_kind(STATUS, ColumnKind::String);
-        let number = |name| of_kind(name, ColumnKind::Integer);
-        let wanted = match spec.health {
-            Some(Rule::Wants { wanted, .. }) => match wanted {
-                Wanted::Ratio => of_kind(READY, ColumnKind::String).map(|ready| (ready, None)),
-                Wanted::Desired => number(READY).zip(number(DESIRED).map(Some)),
-            },
-            _ => None,
-        };
-        let health = HealthFrom::of(spec.health.as_ref(), &server, joins, wanted.is_some());
+        let cells = Cells::of(spec.health.as_ref(), &server);
+        let health = HealthFrom::of(spec.health.as_ref(), &server, joins, cells.counted());
         let mut wire = Vec::with_capacity(server.len() + 4);
         let mut sources = Vec::with_capacity(server.len() + 4);
         let metric_columns = |wire: &mut Vec<ipc::Column>, sources: &mut Vec<Source>| {
@@ -386,8 +364,7 @@ impl Layout {
             server,
             metrics,
             health,
-            status,
-            wanted,
+            cells,
             counts_stopping: matches!(spec.health, Some(Rule::Wants { stopping: true, .. })),
             wire,
             sources,
@@ -417,51 +394,6 @@ impl Layout {
             && self.worst == other.worst
             && self.descending == other.descending
             && self.sort_metric == other.sort_metric
-    }
-
-    /// Whether the row says that fewer pods are ready than it wants, none where the list's rows
-    /// do not say how many they want.
-    pub(super) fn short(&self, row: &Row) -> Option<bool> {
-        self.wanted?;
-        let short = self
-            .wanted(row)
-            .is_some_and(|(ready, wanted)| ready < wanted);
-        Some(short)
-    }
-
-    pub(super) fn status<'a>(&self, row: &'a Row) -> Option<&'a str> {
-        match row.cells.get(self.status?)? {
-            Cell::Text(status) => Some(status),
-            _ => None,
-        }
-    }
-
-    /// How many of the pods a row wants are ready, of how many; none for a kind without pods.
-    pub(super) fn wanted(&self, row: &Row) -> Option<(u64, u64)> {
-        let (ready, wanted) = self.wanted?;
-        match wanted {
-            None => match row.cells.get(ready)? {
-                Cell::Text(text) => ratio(text),
-                _ => None,
-            },
-            Some(wanted) => match (row.cells.get(ready)?, row.cells.get(wanted)?) {
-                (Cell::Int(ready), Cell::Int(wanted)) => {
-                    Some((u64::try_from(*ready).ok()?, u64::try_from(*wanted).ok()?))
-                }
-                _ => None,
-            },
-        }
-    }
-
-    /// The health the row's Status says its object ended in, whatever pods of its tries are
-    /// left: finished once it ran to completion, failing once it failed, as the job controller
-    /// deletes the pods that still run when it fails a Job.
-    pub(super) fn ended(&self, row: &Row) -> Option<RowHealth> {
-        match self.status.and_then(|at| row.cells.get(at)) {
-            Some(Cell::Text(text)) if &**text == COMPLETE => Some(RowHealth::Finished),
-            Some(Cell::Text(text)) if &**text == FAILED => Some(RowHealth::Failing),
-            _ => None,
-        }
     }
 
     fn cell<'a>(&self, row: &'a Row, joins: Joins<'a>, at: usize) -> Cow<'a, Cell> {
@@ -524,7 +456,10 @@ impl Layout {
     /// Of a troubled row of a kind with pods, or of a workload's, the share of them that are
     /// ready, else 1.
     fn share(&self, row: &Row, joins: Joins<'_>) -> f64 {
-        match (joins.health, joins.wanted.or_else(|| self.wanted(row))) {
+        match (
+            joins.health,
+            joins.wanted.or_else(|| self.cells.wanted(row)),
+        ) {
             (Some(RowHealth::Failing | RowHealth::Pending), Some((ready, wanted)))
                 if wanted > 0 =>
             {

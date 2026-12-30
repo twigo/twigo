@@ -36,4 +36,4 @@ pub use policy::{
 };
 pub use private::{write_private, write_whole};
 pub use protection::{Choices, Protection};
-pub use served::{Served, Server, api_service};
+pub use served::{Served, Server, api_service, built_in};

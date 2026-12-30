@@ -39,7 +39,7 @@ pub struct Kind {
     pub versions: Vec<String>,
     pub place: Option<Place>,
     /// The kinds it says its controller makes.
-    pub owns: Vec<Owned>,
+    pub owns: Option<Vec<Owned>>,
     /// The types of conditions that tell a state, so that neither status is news.
     pub states: Vec<String>,
     /// The types of conditions whose True is the bad news.

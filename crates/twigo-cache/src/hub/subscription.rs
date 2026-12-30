@@ -165,12 +165,6 @@ impl<T: Item> Subscription<T> {
         self.inner.omitted().is_some()
     }
 
-    /// How many namespaces it leaves out, those where the person may not list
-    /// the resource.
-    pub fn omitted(&self) -> u32 {
-        self.inner.omitted().unwrap_or(0)
-    }
-
     pub(super) fn set_parts(&mut self, parts: Vec<Part<T>>) {
         self.inner.set_parts(parts);
         self.mark_seen();
@@ -260,6 +254,13 @@ impl<T: Item> Subscription<T> {
         self.inner.parts().iter().flat_map(Part::items).collect()
     }
 
+    /// The rows of the parts that showed at the last [`drain_shown`](Self::drain_shown).
+    pub fn shown_items(&self) -> Vec<Arc<T>> {
+        let parts = self.inner.parts();
+        let showing = parts.iter().filter(|part| part.showing);
+        showing.flat_map(Part::items).collect()
+    }
+
     /// What changed in its rows since the last drain: each part's changes
     /// coalesced by key, or every row once any part was reset, as a new
     /// part always is. Each part's rows are read under its store's lock
@@ -310,7 +311,7 @@ impl<T: Item> Subscription<T> {
             parts: Parts {
                 count,
                 unready,
-                omitted: self.omitted(),
+                omitted: self.inner.omitted().unwrap_or(0),
             },
             rejected,
         }

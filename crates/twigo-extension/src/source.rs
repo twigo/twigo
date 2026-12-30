@@ -54,9 +54,10 @@ pub(crate) struct Kind {
     pub place: Option<Place>,
     /// The kinds whose objects the controller of this one makes, at every served version of it.
     /// Those of them whose owner references name an object of this kind are listed as what it
-    /// owns, and go with it when it is deleted.
+    /// owns, and go with it when it is deleted. An empty list says that it makes none; without
+    /// one, what the kind owns is not known.
     #[serde(default)]
-    pub owns: Vec<Owned>,
+    pub owns: Option<Vec<Owned>>,
     /// The health of a list's row, one of `failing`, `pending`, `healthy` and `finished`. It sees
     /// only `cells`, the row's cells by their column's name.
     #[serde(default)]

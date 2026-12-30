@@ -12,6 +12,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@dagrejs/dagre": "3.1.5",
     "@twigo/protocol": "workspace:*",
     "@twigo/ui": "workspace:*",
     "@twigo/utils": "workspace:*",
@@ -20,6 +21,7 @@
     "@xterm/addon-unicode11": "0.10.0-beta.334",
     "@xterm/addon-webgl": "0.20.0-beta.333",
     "@xterm/xterm": "6.1.0-beta.340",
+    "@xyflow/react": "13.1.0",
     "lucide-react": "^1.96.0",
     "monaco-editor": "^0.58.0",
     "monaco-yaml": "^5.5.1",

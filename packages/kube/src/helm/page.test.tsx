@@ -718,6 +718,14 @@ const markedRevisions = () =>
     )
     .map((row) => Number(cellOf(row, "revision")));
 
+const doubleClick = (row: HTMLElement) => {
+  fireEvent.mouseDown(row, { detail: 1 });
+  fireEvent.click(row, { detail: 1 });
+  fireEvent.mouseDown(row, { detail: 2 });
+  fireEvent.click(row, { detail: 2 });
+  fireEvent.doubleClick(row, { detail: 2 });
+};
+
 async function mark(revision: number) {
   fireEvent.click(
     within(revisionRow(revision)).getByRole("checkbox", { name: "Mark row" }),
@@ -866,6 +874,55 @@ test("two marked revisions bring the marked bar, as the pods list's: the count, 
   });
   await settle(2);
   expect(markedRevisions()).toEqual([]);
+});
+
+test("a release's tab opens on the view the inspector shows, on its own while that is closed, and a revision's on its Overview", async () => {
+  const fake = createFake();
+  releasing(fake);
+  const workbench = await openList(fake, "twigo://prod-eu/helm-list");
+  act(() => {
+    fake.stream("helm_list_subscribe").push(releaseList());
+  });
+  await settle(4);
+  await inspect("alpha", "payments");
+  fireEvent.click(within(aside()).getByRole("tab", { name: "Values" }));
+  await settle(4);
+  fireEvent.click(
+    within(aside()).getByRole("button", { name: "Open in an editor" }),
+  );
+  await settle(8);
+  const view = (scope: HTMLElement) =>
+    within(scope)
+      .getAllByRole("tab", { selected: true })
+      .map((each) => each.textContent)[0];
+  expect(view(page("alpha"))).toBe("Values");
+
+  const back = async () => {
+    act(() => {
+      workbench.editors.open("twigo://prod-eu/helm-list");
+    });
+    await settle(8);
+  };
+  await back();
+  fireEvent.click(within(aside()).getByRole("tab", { name: "History" }));
+  await settle(6);
+  doubleClick(revisionRow(1));
+  await settle(8);
+  expect(view(page("alpha"))).toBe("Overview");
+
+  await back();
+  fireEvent.click(
+    within(aside()).getByRole("button", { name: "Close details" }),
+  );
+  await settle(4);
+  const [listed] = screen
+    .getAllByRole("row")
+    .slice(1)
+    .filter((each) => cellOf(each, "Name") === "alpha");
+  if (!listed) throw new Error("no row alpha");
+  doubleClick(listed);
+  await settle(8);
+  expect(view(page("alpha"))).toBe("Values");
 });
 
 test("Escape in the inspector's History clears its marks and leaves the inspector open, and a second Escape closes it", async () => {

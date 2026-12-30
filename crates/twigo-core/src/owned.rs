@@ -2,7 +2,9 @@
 //! controller makes, and those an extension says (ARCHITECTURE 5.3) of what
 //! the context serves.
 
+use twigo_extension::Extensions;
 use twigo_kinds::Resource;
+use twigo_policy::built_in;
 
 /// A kind that objects of another may own.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -15,6 +17,12 @@ impl OwnedKind {
     pub(crate) fn is(&self, group: &str, kind: &str) -> bool {
         self.resource.group == group && self.kind == kind
     }
+}
+
+/// Whether what a kind owns is known: its extensions say it, or it is Kubernetes' own, whose
+/// controllers Twigo's table knows.
+pub(crate) fn is_known(set: &Extensions, group: &str, kind: &str) -> bool {
+    built_in(group) || set.owns(group, kind).is_some()
 }
 
 /// `made`, as Twigo's table has them, then each kind of `said` that is among

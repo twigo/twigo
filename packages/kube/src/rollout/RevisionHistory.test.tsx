@@ -159,13 +159,13 @@ test("a Deployment's, a StatefulSet's and a DaemonSet's editor has the History v
       "Overview",
       "YAML",
       "Events",
-      "Related",
+      "Tree",
       "History",
     ]);
     cleanup();
   }
   await open(POD);
-  expect(views()).toEqual(["Overview", "YAML", "Events", "Related"]);
+  expect(views()).toEqual(["Overview", "YAML", "Events", "Tree"]);
 });
 
 test("the page asks for the revisions only while History shows", async () => {

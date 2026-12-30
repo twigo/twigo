@@ -45,6 +45,7 @@ import {
   type Selected,
 } from "./selection";
 import { OBJECT_SUBJECT } from "./object/pageStates";
+import { viewOf } from "./object/tabs";
 import { pickRollback } from "./rollout/pick";
 import { objectUri, parseListUri } from "./uri";
 
@@ -137,7 +138,7 @@ export type Subject = v.InferOutput<typeof SUBJECT>;
  */
 export function registerResourceActions(
   workbench: Workbench,
-  { selection, statuses, states }: ListServices,
+  { selection, statuses, states, tabs }: ListServices,
 ): void {
   const { commands, menus, editors, keybindings } = workbench;
   /**
@@ -395,16 +396,18 @@ export function registerResourceActions(
         const found = target(lookup);
         const space = found && parseListUri(found.uri)?.space;
         if (!found || space === undefined) return;
+        const { gvr } = found.selected;
         const { namespace, name } = objectOf(found.selected);
+        const object = objectUri({
+          space,
+          gvr,
+          ...(namespace !== undefined && { namespace }),
+          name,
+        });
+        if (lookup("detailsOpen"))
+          tabs.set(object, viewOf(states.detailsTab(found.uri), gvr));
         editors.pin(found.uri);
-        editors.open(
-          objectUri({
-            space,
-            gvr: found.selected.gvr,
-            ...(namespace !== undefined && { namespace }),
-            name,
-          }),
-        );
+        editors.open(object);
       },
     },
     {

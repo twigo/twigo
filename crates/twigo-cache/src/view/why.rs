@@ -111,7 +111,7 @@ impl QueryView {
             .object
             .as_ref()
             .is_some_and(|object| object.group == PODS.group && object.kind == PODS.kind);
-        let status = self.layout.status(pod).filter(|_| !alone);
+        let status = self.layout.cells.status(pod).filter(|_| !alone);
         let pod = Ailing::pod(pod, *failing)?;
         Some((pod, status))
     }

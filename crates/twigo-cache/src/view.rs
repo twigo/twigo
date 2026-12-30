@@ -46,6 +46,7 @@ use metrics::{Metrics, Used};
 use sequence::Segment;
 
 pub use filter::{DfaFilter, TextFilter};
+pub use health::Judge;
 pub use labels::Selector;
 pub use layout::{Shape, Spec};
 

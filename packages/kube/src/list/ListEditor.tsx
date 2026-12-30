@@ -269,6 +269,7 @@ function Loaded({
           title={title}
           services={services}
           details={details}
+          docking={pressed !== undefined}
           endRoom={marks.size > 0 ? MARKS_ROOM : 0}
           onActivate={(openRow) => {
             if (!open) setPressed(() => openRow);

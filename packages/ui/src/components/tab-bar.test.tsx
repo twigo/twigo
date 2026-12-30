@@ -14,13 +14,13 @@ import { TabBar, type Tab } from "./tab-bar";
 
 afterEach(cleanup);
 
-type View = "overview" | "yaml" | "events" | "related";
+type View = "overview" | "yaml" | "events" | "tree";
 
 const TABS: readonly Tab<View>[] = [
   { value: "overview", label: "Overview" },
   { value: "yaml", label: "YAML" },
   { value: "events", label: "Events", count: 2, warn: true },
-  { value: "related", label: "Related", count: 14 },
+  { value: "tree", label: "Tree", count: 14 },
 ];
 
 function Views({
@@ -75,7 +75,7 @@ test("the shown tab is selected and the only one Tab reaches, a click shows anot
   expect(shown()).toEqual(["YAML"]);
   expect(order()).toEqual([-1, 0, -1, -1]);
   expect(tab("Events").textContent).toBe("Events2");
-  expect(tab("Related").textContent).toBe("Related14");
+  expect(tab("Tree").textContent).toBe("Tree14");
 });
 
 test("a warning count carries a mark that says it, so that the tone is not the only cue", () => {
@@ -83,22 +83,22 @@ test("a warning count carries a mark that says it, so that the tone is not the o
   expect(
     within(tab("Events")).getByRole("img", { name: "Warnings" }),
   ).toBeTruthy();
-  expect(within(tab("Related")).queryByRole("img")).toBeNull();
+  expect(within(tab("Tree")).queryByRole("img")).toBeNull();
 });
 
 test("the arrows show the next or the previous tab, round the ends, Home and End the first and the last, and the focus follows", () => {
   render(<Views />);
   tab("Overview").focus();
   press("ArrowLeft");
-  expect(shown()).toEqual(["Related14"]);
-  expect(document.activeElement).toBe(tab("Related"));
+  expect(shown()).toEqual(["Tree14"]);
+  expect(document.activeElement).toBe(tab("Tree"));
   press("ArrowRight");
   expect(shown()).toEqual(["Overview"]);
   press("ArrowRight");
   expect(shown()).toEqual(["YAML"]);
   expect(document.activeElement).toBe(tab("YAML"));
   press("End");
-  expect(shown()).toEqual(["Related14"]);
+  expect(shown()).toEqual(["Tree14"]);
   press("Home");
   expect(shown()).toEqual(["Overview"]);
   expect(document.activeElement).toBe(tab("Overview"));
@@ -127,7 +127,7 @@ test("as the row narrows the last tabs fold into More, and a tab comes back only
   render(<Views />);
   expect(more()).toBeNull();
   layOut(320, NEEDS);
-  expect(names()).toEqual(["Overview", "YAML", "Events", "Related"]);
+  expect(names()).toEqual(["Overview", "YAML", "Events", "Tree"]);
   expect(more()).toBeNull();
   layOut(299, NEEDS);
   expect(names()).toEqual(["Overview", "YAML", "Events"]);
@@ -135,7 +135,7 @@ test("as the row narrows the last tabs fold into More, and a tab comes back only
   layOut(315, NEEDS);
   expect(names()).toEqual(["Overview", "YAML", "Events"]);
   layOut(316, NEEDS);
-  expect(names()).toEqual(["Overview", "YAML", "Events", "Related"]);
+  expect(names()).toEqual(["Overview", "YAML", "Events", "Tree"]);
   expect(more()).toBeNull();
   layOut(249, NEEDS);
   expect(names()).toEqual(["Overview", "YAML"]);
@@ -146,20 +146,20 @@ test("as the row narrows the last tabs fold into More, and a tab comes back only
   layOut(216, NEEDS);
   expect(names()).toEqual(["Overview", "YAML"]);
   layOut(400, NEEDS);
-  expect(names()).toEqual(["Overview", "YAML", "Events", "Related"]);
+  expect(names()).toEqual(["Overview", "YAML", "Events", "Tree"]);
 });
 
 test("a fold that takes more room than the one before it, because More is wider than the one tab it holds, is skipped", () => {
   render(<Views />);
   const needs = [277, 282, 212, 159];
   layOut(280, needs);
-  expect(names()).toEqual(["Overview", "YAML", "Events", "Related"]);
+  expect(names()).toEqual(["Overview", "YAML", "Events", "Tree"]);
   layOut(276, needs);
   expect(names()).toEqual(["Overview", "YAML"]);
   layOut(292, needs);
   expect(names()).toEqual(["Overview", "YAML"]);
   layOut(293, needs);
-  expect(names()).toEqual(["Overview", "YAML", "Events", "Related"]);
+  expect(names()).toEqual(["Overview", "YAML", "Events", "Tree"]);
 });
 
 test("More opens the folded tabs as a menu, with their counts, and the one it picks shows and takes its place among the others", () => {
@@ -172,19 +172,19 @@ test("More opens the folded tabs as a menu, with their counts, and the one it pi
   });
   expect(
     screen.getAllByRole("menuitem").map((item) => item.textContent),
-  ).toEqual(["Events2", "Related14"]);
-  fireEvent.click(screen.getByRole("menuitem", { name: /^Related/ }));
-  expect(shown()).toEqual(["Related14"]);
-  expect(names()).toEqual(["Overview", "Related"]);
+  ).toEqual(["Events2", "Tree14"]);
+  fireEvent.click(screen.getByRole("menuitem", { name: /^Tree/ }));
+  expect(shown()).toEqual(["Tree14"]);
+  expect(names()).toEqual(["Overview", "Tree"]);
 });
 
 test("the shown tab never folds, though it is the last", () => {
-  render(<Views first="related" />);
+  render(<Views first="tree" />);
   layOut(240, NEEDS);
-  expect(names()).toEqual(["Overview", "Related"]);
-  expect(shown()).toEqual(["Related14"]);
+  expect(names()).toEqual(["Overview", "Tree"]);
+  expect(shown()).toEqual(["Tree14"]);
   layOut(150, NEEDS);
-  expect(names()).toEqual(["Related"]);
+  expect(names()).toEqual(["Tree"]);
   fireEvent.pointerDown(more() ?? document.body, {
     button: 0,
     ctrlKey: false,
@@ -237,10 +237,10 @@ test("a pick from More puts the focus on the picked tab", async () => {
     button: 0,
     ctrlKey: false,
   });
-  fireEvent.click(screen.getByRole("menuitem", { name: /^Related/ }));
-  expect(shown()).toEqual(["Related14"]);
+  fireEvent.click(screen.getByRole("menuitem", { name: /^Tree/ }));
+  expect(shown()).toEqual(["Tree14"]);
   await waitFor(() => {
-    expect(document.activeElement).toBe(tab("Related"));
+    expect(document.activeElement).toBe(tab("Tree"));
   });
 });
 
@@ -301,10 +301,10 @@ test("a row told not to fold keeps every tab shown, whatever the room, and still
     />,
   );
   layOut(240, NEEDS);
-  expect(names()).toEqual(["Overview", "YAML", "Events", "Related"]);
+  expect(names()).toEqual(["Overview", "YAML", "Events", "Tree"]);
   expect(more()).toBeNull();
   layOut(150, NEEDS);
-  expect(names()).toEqual(["Overview", "YAML", "Events", "Related"]);
+  expect(names()).toEqual(["Overview", "YAML", "Events", "Tree"]);
   expect(reported[reported.length - 1]).toBe(312);
 });
 
@@ -314,7 +314,7 @@ test("a row that has folded and is then told not to shows every tab again, with 
   expect(names()).toEqual(["Overview", "YAML"]);
   rerender(<Views folds={false} />);
   layOut(300, NEEDS);
-  expect(names()).toEqual(["Overview", "YAML", "Events", "Related"]);
+  expect(names()).toEqual(["Overview", "YAML", "Events", "Tree"]);
 });
 
 test("the copy that the row measures keeps room for the widest count of a tab, with its mark, whether the tab holds a count or not", () => {

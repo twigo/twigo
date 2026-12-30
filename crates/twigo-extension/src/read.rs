@@ -156,7 +156,7 @@ fn kind(
     // One that no cluster could serve is a slip that nothing else would tell.
     named(&file.group, &file.kind, at)?;
     resource(&file.resource, at)?;
-    for (index, owned) in file.owns.iter().enumerate() {
+    for (index, owned) in file.owns.iter().flatten().enumerate() {
         named(&owned.group, &owned.kind, &format!("{at}.owns[{index}]"))?;
     }
     if file.versions.is_empty() {

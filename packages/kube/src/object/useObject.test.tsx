@@ -27,7 +27,7 @@ const PARTS = {
   overview: true,
   manifest: false,
   events: false,
-  related: false,
+  tree: false,
   usage: false,
   history: false,
 };

@@ -52,7 +52,10 @@ export function CutInTheMiddle({
       className={
         cut
           ? cn(
-              "grid-cols-[auto_minmax(2em,1fr)_auto] whitespace-pre",
+              cut.head
+                ? "grid-cols-[auto_minmax(2em,1fr)_auto]"
+                : "grid-cols-[minmax(2em,1fr)_auto]",
+              "whitespace-pre",
               inline ? "inline-grid max-w-full align-bottom" : "grid",
             )
           : "whitespace-pre"
@@ -60,7 +63,8 @@ export function CutInTheMiddle({
     >
       {cut ? (
         <>
-          <span>{cut.head}</span>
+          {/* An empty part would give the grid its baseline, the bottom of its box. */}
+          {cut.head && <span>{cut.head}</span>}
           <span className="overflow-hidden text-ellipsis">{cut.middle}</span>
           <span>{cut.tail}</span>
         </>

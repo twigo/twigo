@@ -151,10 +151,7 @@ impl Join {
         self.unowned = unowned;
         let pods = held.pods.as_ref().map(|pods| pods.drain_shown(reset));
         let read = || [pods.as_ref(), replica_sets.as_ref()].into_iter().flatten();
-        self.state = match read().find_map(|shown| shown.status.refusal()) {
-            Some(error) => PodsJoin::Refused { error },
-            None => refused_in(read().map(|shown| &shown.parts)),
-        };
+        self.state = pods_join(read().map(|shown| (&shown.status, &shown.parts)));
         let status = combine(read().map(|shown| shown.status.clone()));
         let settled = read().all(Shown::settled);
         let rejected = read().any(|shown| shown.rejected);
@@ -235,8 +232,17 @@ impl Join {
     }
 }
 
+/// Whether the pods that rows join are read, of what reading them, and the ReplicaSets where the
+/// rows need those, showed.
+pub fn pods_join<'a>(reads: impl Iterator<Item = (&'a ViewState, &'a Parts)> + Clone) -> PodsJoin {
+    match reads.clone().find_map(|(status, _)| status.refusal()) {
+        Some(error) => PodsJoin::Refused { error },
+        None => refused_in(reads.map(|(_, parts)| parts)),
+    }
+}
+
 /// The namespaces of the parts the cluster refused, each with what it answered.
-fn refused(parts: &Parts) -> impl Iterator<Item = (&str, IpcError)> {
+pub fn refused(parts: &Parts) -> impl Iterator<Item = (&str, IpcError)> {
     parts.unready.iter().filter_map(|part| match &part.part {
         Part::Namespace { name } => Some((name.as_str(), part.state.refusal()?)),
         Part::Cluster => None,

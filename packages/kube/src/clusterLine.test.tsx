@@ -222,7 +222,10 @@ test.each([
   },
 );
 
-test("a part of an object that was never read says only that", async () => {
+test.each([
+  ["a part of an object that was never read", "uid-web"],
+  ["the tree of an object that never came", ""],
+])("%s says only that", async (_, root) => {
   const fake = createFake();
   fake.reply("object_open", (_open, stream) => {
     queueMicrotask(() => {
@@ -231,7 +234,10 @@ test("a part of an object that was never read says only that", async () => {
           status: { state: "stale", cause: REFUSED },
           exists: true,
           events: { events: [], listed: false, unavailable: REFUSED },
-          related: {
+          tree: {
+            root,
+            health_unread: [],
+            unsaid: false,
             owners: [],
             owned: [],
             unavailable: [
@@ -246,7 +252,7 @@ test("a part of an object that was never read says only that", async () => {
     return fake.streams("object_open").length;
   });
   await openList(fake, POD);
-  for (const tab of ["Events", "Related"]) {
+  for (const tab of ["Events", "Tree"]) {
     fireEvent.click(screen.getByRole("tab", { name: tab }));
     await settle();
     expect(screen.getByText("Not read yet."), tab).toBeTruthy();

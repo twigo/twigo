@@ -5,10 +5,10 @@ import type { ListTarget } from "./service";
 import { useWorkbench } from "../react";
 
 /**
- * The `register` callback of a `DataGrid` or a `PlaceList`: while the widget is
- * mounted, its element scopes `listFocus` and the given keys, and the list
- * commands reach its controller; what it `keeps`, those of the lists
- * around it do not.
+ * The `register` callback of a `DataGrid`, a `PlaceList` or a `useTreeCursor`:
+ * while the widget is mounted, its element scopes `listFocus` and the given
+ * keys, and the list commands reach its controller; what it `keeps`, those of
+ * the lists around it do not.
  */
 export function useListRegistration(
   keys: Readonly<Record<string, ContextValue>> = {},

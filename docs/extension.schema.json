@@ -158,11 +158,11 @@
           "description": "What the object's page says."
         },
         "owns": {
-          "description": "The kinds whose objects the controller of this one makes, at every served version of it.\nThose of them whose owner references name an object of this kind are listed as what it\nowns, and go with it when it is deleted.",
+          "description": "The kinds whose objects the controller of this one makes, at every served version of it.\nThose of them whose owner references name an object of this kind are listed as what it\nowns, and go with it when it is deleted. An empty list says that it makes none; without\none, what the kind owns is not known.",
           "items": {
             "$ref": "#/$defs/Owned"
           },
-          "type": "array"
+          "type": ["array", "null"]
         },
         "place": {
           "anyOf": [

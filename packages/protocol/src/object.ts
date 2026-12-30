@@ -7,7 +7,7 @@ import type {
   ObjectParts,
   ObjectQuery,
   Overview,
-  Related,
+  Tree,
   ViewState,
 } from "./generated";
 import { isShown, type ShownUsage } from "./metrics";
@@ -21,7 +21,7 @@ export interface ObjectSnapshot {
   /** The object's JSON, managedFields dropped and a Secret's values replaced by their sizes. */
   readonly manifest: string | undefined;
   readonly events: EventList | undefined;
-  readonly related: Related | undefined;
+  readonly tree: Tree | undefined;
   /** A Deployment's, a StatefulSet's or a DaemonSet's revisions, newest first, while the history part is shown. */
   readonly history: History | undefined;
   /**
@@ -38,7 +38,7 @@ export const INITIAL_OBJECT: ObjectSnapshot = {
   overview: undefined,
   manifest: undefined,
   events: undefined,
-  related: undefined,
+  tree: undefined,
   history: undefined,
   usage: undefined,
 };
@@ -99,7 +99,7 @@ export class ObjectView extends Stream<ObjectBatch, ObjectSnapshot> {
         ? (batch.manifest ?? previous.manifest)
         : undefined,
       events: batch.events ?? previous.events,
-      related: batch.related ?? previous.related,
+      tree: batch.tree ?? previous.tree,
       history: batch.history ?? previous.history,
       usage: usageAfter(batch, previous.usage),
     };
@@ -120,7 +120,7 @@ function sameParts(a: ObjectParts, b: ObjectParts): boolean {
     a.overview === b.overview &&
     a.manifest === b.manifest &&
     a.events === b.events &&
-    a.related === b.related &&
+    a.tree === b.tree &&
     a.usage === b.usage &&
     a.history === b.history
   );

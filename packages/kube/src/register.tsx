@@ -33,7 +33,6 @@ import { troubleWords } from "./list/errorWords";
 import { ObjectEditor } from "./object/ObjectEditor";
 import { OverviewStates } from "./object/overviewStates";
 import { OBJECT_FILTERED, OBJECT_URI } from "./object/pageStates";
-import { ObjectTabs } from "./object/tabs";
 import type { Tally } from "./places/live";
 import { shownPods } from "./places/numbers";
 import { registerKubePlaces } from "./places/register";
@@ -190,7 +189,6 @@ export function registerKube(workbench: Workbench): void {
     ),
   });
 
-  const objectTabs = new ObjectTabs();
   const fullPages = new OverviewStates();
   editors.register({
     kind: OBJECT_KIND,
@@ -206,7 +204,8 @@ export function registerKube(workbench: Workbench): void {
           connections={services.connections}
           overviews={services.overviews}
           pages={services.pages}
-          tabs={objectTabs}
+          trees={services.trees}
+          tabs={services.tabs}
           edits={services.edits}
           marks={services.marks}
           capabilities={services.capabilities}
@@ -346,7 +345,7 @@ export function registerKube(workbench: Workbench): void {
   registerEdits(workbench, {
     discovery: services.discovery,
     edits: services.edits,
-    tabs: objectTabs,
+    tabs: services.tabs,
   });
 }
 
