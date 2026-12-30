@@ -367,7 +367,8 @@ pub(crate) async fn debug(
         consequences: consequences(&into, &image, rights),
         affected: Vec::new(),
         command_line: kubectl,
-        command: "debug",
+        command: "debug".into(),
+        dry_run: None,
         target: named,
         acts: Acts::OnContext(Box::new(OnContext {
             writes,

@@ -96,7 +96,8 @@ pub(crate) async fn suspend(
         consequences,
         affected,
         command_line: Some(kubectl),
-        command,
+        command: command.into(),
+        dry_run: None,
         target: named,
         acts: Acts::OnContext(Box::new(OnContext {
             writes: vec![attributes],

@@ -176,7 +176,8 @@ pub(crate) async fn shell(
                 })
             })),
         })),
-        command,
+        command: command.into(),
+        dry_run: None,
         question: read.question,
         confirm: read.confirm.to_owned(),
         destructive: false,

@@ -49,7 +49,8 @@ pub(crate) async fn grant(
         "without logs"
     };
     Ok(Planned {
-        command: "grant",
+        command: "grant".into(),
+        dry_run: None,
         target: client.to_string(),
         question: format!("Let {label} read {context}?"),
         confirm: "Grant".to_owned(),

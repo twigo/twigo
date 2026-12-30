@@ -19,7 +19,8 @@ use twigo_policy::friction::Risk;
 
 use super::dependents::{Deleted, dependents};
 use super::{
-    Found, Target, counted, find, kind_words, left, object_ref, plural, sentence, shell_line,
+    Present, Target, counted, kind_words, left, object_ref, place, plural, present, sentence,
+    shell_line, uid,
 };
 use crate::Core;
 use crate::bus::{self, Acts, Finished, OnContext, PlanCx, Planned, RunCx};
@@ -41,30 +42,7 @@ pub(crate) async fn delete(
     space: &str,
     targets: Vec<ResourceRef>,
 ) -> Result<Planned, IpcError> {
-    let Some(first) = targets.first() else {
-        return Err(IpcError::new(
-            ErrorCode::ActionNoTarget,
-            "nothing to delete",
-        ));
-    };
-    if targets
-        .iter()
-        .any(|target| target.gvr != first.gvr || target.namespaced != first.namespaced)
-    {
-        return Err(IpcError::new(
-            ErrorCode::ActionMixedTargets,
-            "a delete of several objects takes them from one resource",
-        ));
-    }
-    let targets = targets
-        .into_iter()
-        .map(|target| Target::of(core, space, target))
-        .collect::<Result<Vec<_>, _>>()?;
-    let mut names = HashSet::new();
-    let targets: Vec<Target> = targets
-        .into_iter()
-        .filter(|target| names.insert((target.namespace.clone(), target.name.clone())))
-        .collect();
+    let targets = Target::several(core, space, targets, "delete")?;
     let context = targets[0].context.clone();
     let resource = targets[0].resource.clone();
     let writes: Vec<_> = targets
@@ -80,21 +58,11 @@ pub(crate) async fn delete(
     };
     cx.authorize(&context, "delete", &named, &writes)?;
     let clients = cx.clients(&context).await?;
-    let read = join_all(targets.iter().map(|target| find(&clients, &target.path))).await;
-    let (mut kept, mut gone, mut missing) = (Vec::new(), Vec::new(), None);
-    for (target, read) in targets.into_iter().zip(read) {
-        match read? {
-            Found::Object(object) => kept.push((target, object)),
-            Found::Missing(error) => {
-                gone.push(target.name.clone());
-                missing.get_or_insert(error);
-            }
-        }
-    }
-    if let (true, Some(error)) = (kept.is_empty(), missing) {
-        return Err(error);
-    }
-    let (targets, objects): (Vec<Target>, Vec<Value>) = kept.into_iter().unzip();
+    let Present {
+        targets,
+        objects,
+        gone,
+    } = present(&clients, targets).await?;
     let writes: Vec<_> = targets
         .iter()
         .map(|target| target.attributes(Method::DELETE, None))
@@ -102,17 +70,7 @@ pub(crate) async fn delete(
     let uids = objects
         .iter()
         .zip(&targets)
-        .map(|(object, target)| {
-            object["metadata"]["uid"]
-                .as_str()
-                .map(str::to_owned)
-                .ok_or_else(|| {
-                    IpcError::new(
-                        ErrorCode::AnswerUndecodable,
-                        format!("{} has no uid", target.name),
-                    )
-                })
-        })
+        .map(|(object, target)| uid(object, &target.name))
         .collect::<Result<Vec<_>, _>>()?;
     let kind = kind_words(objects[0]["kind"].as_str().unwrap_or(&resource.resource));
 
@@ -208,7 +166,8 @@ pub(crate) async fn delete(
         consequences,
         affected,
         command_line: Some(line),
-        command: "delete",
+        command: "delete".into(),
+        dry_run: None,
         target: if several {
             format!("{what}{place}")
         } else {
@@ -223,19 +182,6 @@ pub(crate) async fn delete(
             run: bus::Run::Sends(Box::new(move |cx| Box::pin(run.run(cx)))),
         })),
     })
-}
-
-/// ` in default`, ` in 3 namespaces`, or nothing for cluster-scoped objects.
-fn place(targets: &[Target]) -> String {
-    let namespaces: HashSet<_> = targets
-        .iter()
-        .filter_map(|target| target.namespace.as_deref())
-        .collect();
-    match namespaces.len() {
-        0 => String::new(),
-        1 => targets[0].place(),
-        count => format!(" in {count} namespaces"),
-    }
 }
 
 /// One kubectl command a namespace, joined so a shell runs each whatever

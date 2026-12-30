@@ -146,6 +146,8 @@ pub struct State {
     gzipped: Vec<String>,
     /// What discovery serves, by group, the core group as `""`.
     pub served: BTreeMap<String, Group>,
+    /// The resources that discovery says have a `status` subresource.
+    pub statuses: HashSet<String>,
     /// How many discovery requests got 304.
     pub not_modified: usize,
     /// Each Metrics API request waits this long before it is answered.
@@ -1328,12 +1330,17 @@ impl State {
                     .resources
                     .iter()
                     .map(|(resource, kind, namespaced)| {
-                        json!({
+                        let mut served = json!({
                             "resource": resource,
                             "responseKind": { "group": "", "version": "", "kind": kind },
                             "scope": if *namespaced { "Namespaced" } else { "Cluster" },
                             "verbs": group.verbs,
-                        })
+                        });
+                        if self.statuses.contains(resource) {
+                            served["subresources"] =
+                                json!([{ "subresource": "status", "verbs": ["get", "patch"] }]);
+                        }
+                        served
                     })
                     .collect();
                 let version = if group.stale {

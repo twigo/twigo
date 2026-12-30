@@ -611,7 +611,7 @@ fn placed(overview: &Overview) -> Vec<String> {
         return Vec::new();
     };
     rows.iter()
-        .map(|row| match &row[2] {
+        .map(|row| match &row.cells[2] {
             twigo_ipc::Value::Text { text } => text.clone(),
             other => panic!("a text: {other:?}"),
         })

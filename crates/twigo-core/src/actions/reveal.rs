@@ -57,7 +57,8 @@ pub(crate) fn reveal(
         affected: Vec::new(),
         command_line: Some(line),
         doing: format!("Revealing {key}"),
-        command: "reveal",
+        command: "reveal".into(),
+        dry_run: None,
         target: format!("secrets/{name} in {namespace}, key {key}"),
         acts: Acts::OnContext(Box::new(OnContext {
             writes: Vec::new(),
@@ -141,7 +142,8 @@ pub(crate) fn reveal_helm(
         affected: Vec::new(),
         command_line,
         doing: format!("Revealing {}", words.what),
-        command: "reveal",
+        command: "reveal".into(),
+        dry_run: None,
         target: format!(
             "release {name} in {namespace}, revision {revision}, {}",
             words.place

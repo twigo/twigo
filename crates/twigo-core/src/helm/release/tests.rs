@@ -216,7 +216,7 @@ fn placed(shown: &Shown) -> Vec<(String, String)> {
         return Vec::new();
     };
     rows.iter()
-        .map(|row| match (&row[1], &row[2]) {
+        .map(|row| match (&row.cells[1], &row.cells[2]) {
             (twigo_ipc::Value::Link { text, .. }, twigo_ipc::Value::Text { text: namespace }) => {
                 (text.clone(), namespace.clone())
             }

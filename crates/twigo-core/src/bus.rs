@@ -8,6 +8,7 @@
 //! it was planned on; the policy decides again as it starts, and the gate
 //! below every client as each request goes out.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
@@ -18,8 +19,8 @@ use futures::future::BoxFuture;
 use tokio::sync::watch;
 use tokio::time::Instant;
 use twigo_ipc::{
-    Affected, ContextAccess, DebugSession, ErrorCode, Execute, Friction, IpcError, Namespaces,
-    OperationEvent, Plan, PlanContext, PlanId, PreviewId, SubscriptionId,
+    Affected, ContextAccess, DebugSession, DryRun, ErrorCode, Execute, Friction, IpcError,
+    Namespaces, OperationEvent, Plan, PlanContext, PlanId, PreviewId, SubscriptionId,
 };
 use twigo_kube::client::Clients;
 use twigo_policy::friction::{self, Risk, covers};
@@ -107,7 +108,7 @@ pub(crate) struct Planned {
     /// What it acts on, and how it runs there.
     pub acts: Acts,
     /// As the audit log names the command and its object.
-    pub command: &'static str,
+    pub command: Cow<'static, str>,
     pub target: String,
     pub question: String,
     pub confirm: String,
@@ -115,9 +116,10 @@ pub(crate) struct Planned {
     pub destructive: bool,
     pub consequences: Vec<String>,
     pub affected: Vec<Affected>,
-    /// None for what only Twigo does, such as a change of a context's mode.
+    /// As [`Plan::command_line`].
     pub command_line: Option<String>,
     pub doing: String,
+    pub dry_run: Option<DryRun>,
 }
 
 impl Planned {
@@ -455,7 +457,7 @@ impl Bus {
             window, connection, ..
         } = cx;
         if let Acts::OnContext(on) = &planned.acts {
-            self.authorize(&on.context, planned.command, &planned.target, &on.writes)?;
+            self.authorize(&on.context, &planned.command, &planned.target, &on.writes)?;
         }
         let (context, friction, connection) = match &planned.acts {
             Acts::OnContext(on) => {
@@ -504,6 +506,7 @@ impl Bus {
             affected: planned.affected.clone(),
             command_line: planned.command_line.clone(),
             doing: planned.doing.clone(),
+            dry_run: planned.dry_run.clone(),
         };
         plans.entries.insert(
             id,
@@ -534,8 +537,8 @@ impl Bus {
         started
     }
 
-    /// The clients a preview dry-runs with where the gate may
-    /// take its dry run for `write` by the time it goes, as to a group
+    /// The clients a preview dry-runs with where the gate may take its dry
+    /// run for `write` by the time it goes, as to a subresource or a group
     /// outside kube-apiserver's own: they let that dry run through, as a
     /// plan's let what it lists, and not the same request without `dryRun`.
     pub(crate) fn previewing(&self, clients: &Clients, write: &Attributes) -> Clients {
@@ -658,7 +661,7 @@ impl Bus {
         let access = self.stands(
             &on,
             connection,
-            planned.command,
+            &planned.command,
             &planned.target,
             &planned_friction,
         )?;
@@ -695,14 +698,14 @@ impl Bus {
             }
         };
         friction::met(&planned_friction, since, typed).map_err(|unmet| errors::unmet(&unmet))?;
-        self.authorize(&context, planned.command, &planned.target, &writes)?;
+        self.authorize(&context, &planned.command, &planned.target, &writes)?;
 
         let (progress, stop) = Progress::new(send);
         self.run(window, request.plan, stop)?;
         let proposed = previewed.and_then(|from| from.proposed);
         let confirmed = self.policy.audit().confirmed(
             &context,
-            planned.command,
+            &planned.command,
             &planned.target,
             access.mode,
             &planned_friction,
@@ -746,7 +749,7 @@ impl Bus {
                 }
             };
             if let Some(code) = codes.first() {
-                tracing::info!(%context, command, outcome, %code, "a command ended in error");
+                tracing::info!(%context, %command, outcome, %code, "a command ended in error");
             }
             confirmed.ended(outcome, message.as_deref(), &codes);
             if let Some(proposed) = proposed.filter(|_| outcome == "done") {

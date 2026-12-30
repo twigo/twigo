@@ -120,7 +120,8 @@ pub(crate) async fn cordon(
         consequences: vec![consequence.to_owned()],
         affected: Vec::new(),
         command_line: Some(kubectl),
-        command: verb,
+        command: verb.into(),
+        dry_run: None,
         target: named,
         acts: Acts::OnContext(Box::new(OnContext {
             writes: vec![attributes],

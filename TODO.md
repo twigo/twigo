@@ -53,6 +53,9 @@ Findings that belong to no step yet.
   - The first load of a group/version leaves the process 4,576 to 7,808 KiB larger for good (ARCHITECTURE 3.6), against a core footprint budget of 70 MB that the bench's runs of 2026-11-26 read 51 to 59 MB of ([bench](docs/bench.md#why-the-targets-moved)); not measured with the editor open under the bench's churn.
 - Open objects (`twigo_core::objects`, ARCHITECTURE 4.3):
   - A custom resource that no extension says `owns` of says None under Owns in its Tree tab, and its delete's plan lists nothing as going with it, whatever its controller made: the kinds to read come from Twigo's table (`twigo_kinds::Kind::makes`) and the extensions alone.
+- Actions of extensions (`twigo_core::actions::extension`, ARCHITECTURE 5.3):
+  - A plan of several objects reads and dry-runs each, and a run that follows them holds a watch of each until it ends, so an action on hundreds of marked rows takes hundreds of the context's streams.
+  - The checker evaluates no `follow`, so one that fails or is never true shows only on a cluster.
 - Overviews (`twigo_describe`, ARCHITECTURE 4.3):
   - A CronJob shows its last schedule and last success but not its next run, which needs its schedule read in its time zone.
   - A claim's Used By follows the whole objects of every pod in its namespace while its page is open on any view, as kubectl lists them; a projection watch (3.3) that keeps only their volumes would cost less (decision 8 of M1).

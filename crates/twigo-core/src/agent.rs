@@ -29,6 +29,7 @@ use twigo_cache::request::{self, Collection, Format, Selectors};
 use twigo_cache::table::{Cell, Column, TableDecoder};
 use twigo_cache::view::{DfaFilter, Selector, TextFilter};
 use twigo_describe::{Fact, Found, Input, revisions};
+use twigo_extension::Reader;
 use twigo_ipc::mcp::{
     AccessAnswer, AccessArgs, AccessResult, Answer, CHECKS, ContextEntry, ContextsArgs,
     ContextsResult, DescribeArgs, DescribeResult, DiffAction, DiffArgs, Event, EventsArgs,
@@ -748,7 +749,7 @@ impl Agent {
                 pods_unread: None,
                 extensions: &extensions,
                 now: Timestamp::now(),
-                agent: true,
+                reader: Reader::Agent,
             });
             let listed = facts.iter().find_map(|fact| match &fact.found {
                 Found::Listed { objects } if Some(&fact.need) == history.as_ref() => Some(objects),

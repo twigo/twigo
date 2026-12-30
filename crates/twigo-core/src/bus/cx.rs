@@ -53,6 +53,12 @@ impl PlanCx<'_> {
         Ok(clients)
     }
 
+    /// The clients for a dry run that the plan shows before it asks
+    /// ([`Bus::previewing`]).
+    pub(crate) fn previewing(&self, clients: &Clients, dry_run: &Attributes) -> Clients {
+        self.bus.previewing(clients, dry_run)
+    }
+
     /// Takes what an apply's preview prepared ([`PlanCx::take`]).
     pub(crate) fn take_preview(
         &mut self,

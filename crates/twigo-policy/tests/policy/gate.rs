@@ -398,6 +398,30 @@ fn table() -> Vec<Row> {
             OPEN,
         ),
         row(
+            "an extension's action on an object's status",
+            patch.clone(),
+            "/apis/example.com/v1/namespaces/a/widgets/w/status?fieldManager=twigo&fieldValidation=Strict",
+            Write,
+            WRITE_OR_EXEC,
+        ),
+        serving(
+            Some(Server::Itself),
+            row(
+                "its dry run, which a subresource may ignore",
+                patch.clone(),
+                "/apis/example.com/v1/namespaces/a/widgets/w/status?dryRun=All&fieldManager=twigo&fieldValidation=Strict",
+                Write,
+                WRITE_OR_EXEC,
+            ),
+        ),
+        row(
+            "an extension's action that makes an object",
+            post.clone(),
+            "/apis/example.com/v1/namespaces/a/widgetbackups?fieldManager=twigo&fieldValidation=Strict",
+            Write,
+            WRITE_OR_EXEC,
+        ),
+        row(
             "a recreate's check that its body can be created",
             post.clone(),
             "/api/v1/namespaces/a/pods?dryRun=All&fieldManager=twigo&fieldValidation=Strict",

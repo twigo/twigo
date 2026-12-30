@@ -8,6 +8,7 @@ mod debug;
 mod delete;
 mod dependents;
 mod drain;
+mod extension;
 mod grant;
 mod protection;
 mod restart;
@@ -31,6 +32,8 @@ pub(crate) use cordon::cordon;
 pub(crate) use debug::{debug, debug_containers};
 pub(crate) use delete::delete;
 pub(crate) use drain::drain;
+pub(crate) use extension::{extension, form};
+use futures::future::join_all;
 pub(crate) use grant::grant;
 use http::Method;
 use http::header::CONTENT_TYPE;
@@ -78,6 +81,38 @@ impl Target {
     /// resource names no namespace.
     pub(crate) fn of(core: &Core, space: &str, target: ResourceRef) -> Result<Self, IpcError> {
         Self::in_ref(core.context(space)?, target)
+    }
+
+    /// The targets of an action, `verb` in its refusals, on several objects,
+    /// each once: at least one, all of one resource.
+    pub(crate) fn several(
+        core: &Core,
+        space: &str,
+        targets: Vec<ResourceRef>,
+        verb: &str,
+    ) -> Result<Vec<Self>, IpcError> {
+        let Some(first) = targets.first() else {
+            return Err(IpcError::new(
+                ErrorCode::ActionNoTarget,
+                format!("nothing to {verb}"),
+            ));
+        };
+        if targets
+            .iter()
+            .any(|target| target.gvr != first.gvr || target.namespaced != first.namespaced)
+        {
+            return Err(IpcError::new(
+                ErrorCode::ActionMixedTargets,
+                format!("a {verb} of several objects takes them from one resource"),
+            ));
+        }
+        let mut names = HashSet::new();
+        let mut each = targets
+            .into_iter()
+            .map(|target| Self::of(core, space, target))
+            .collect::<Result<Vec<_>, _>>()?;
+        each.retain(|target| names.insert((target.namespace.clone(), target.name.clone())));
+        Ok(each)
     }
 
     /// [`Target::of`] for a context already read.
@@ -144,6 +179,19 @@ impl Target {
     }
 }
 
+/// ` in default`, ` in 3 namespaces`, or nothing for cluster-scoped objects.
+pub(crate) fn place(targets: &[Target]) -> String {
+    let namespaces: HashSet<_> = targets
+        .iter()
+        .filter_map(|target| target.namespace.as_deref())
+        .collect();
+    match namespaces.len() {
+        0 => String::new(),
+        1 => targets[0].place(),
+        count => format!(" in {count} namespaces"),
+    }
+}
+
 /// What a read of an object found.
 pub(crate) enum Found<T = Value> {
     Object(T),
@@ -190,6 +238,43 @@ pub(crate) async fn get(clients: &Clients, path: &str) -> Result<Value, IpcError
     match find(clients, path).await? {
         Found::Object(object) => Ok(object),
         Found::Missing(error) => Err(error),
+    }
+}
+
+/// Which of several objects are there.
+pub(crate) struct Present {
+    pub targets: Vec<Target>,
+    /// Those of `targets`, in their order.
+    pub objects: Vec<Value>,
+    /// The names of the others.
+    pub gone: Vec<String>,
+}
+
+/// Reads each of `targets`, and refuses with the server's `404` where none is
+/// there.
+pub(crate) async fn present(clients: &Clients, targets: Vec<Target>) -> Result<Present, IpcError> {
+    let read = join_all(targets.iter().map(|target| find(clients, &target.path))).await;
+    let mut present = Present {
+        targets: Vec::new(),
+        objects: Vec::new(),
+        gone: Vec::new(),
+    };
+    let mut missing = None;
+    for (target, read) in targets.into_iter().zip(read) {
+        match read? {
+            Found::Object(object) => {
+                present.targets.push(target);
+                present.objects.push(object);
+            }
+            Found::Missing(error) => {
+                present.gone.push(target.name);
+                missing.get_or_insert(error);
+            }
+        }
+    }
+    match missing {
+        Some(error) if present.targets.is_empty() => Err(error),
+        _ => Ok(present),
     }
 }
 
@@ -256,6 +341,12 @@ where
         }
     }
     Err(changing)
+}
+
+/// The uid that a plan holds its object to.
+pub(crate) fn uid(object: &Value, name: &str) -> Result<String, IpcError> {
+    let uid = object["metadata"]["uid"].as_str().map(str::to_owned);
+    uid.ok_or_else(|| IpcError::new(ErrorCode::AnswerUndecodable, format!("{name} has no uid")))
 }
 
 /// Refuses a run whose read found another object than its plan's: one of
@@ -390,6 +481,12 @@ pub(crate) fn suffix() -> String {
     (0..5)
         .map(|_| char::from(PICKED[fastrand::usize(..PICKED.len())]))
         .collect()
+}
+
+/// `kubectl`, a line that reads its object at `-f -`, given `body` there.
+pub(crate) fn piped(body: &Value, kubectl: &str) -> Result<String, IpcError> {
+    let printf = shell_line(&["printf", "%s", &body.to_string()])?;
+    Ok(format!("{printf} | {kubectl}"))
 }
 
 /// A command line, each word quoted as a POSIX shell reads it.

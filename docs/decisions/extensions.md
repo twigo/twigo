@@ -25,6 +25,13 @@ Those are facts to compute from objects the core has read already.
   The core finds each in the context's discovery and follows owner references itself, in an object's Tree tab and in a delete's and a recreate's plan.
   It may name Secrets: the core reads their metadata for the person, and no expression sees them.
   A scale and a rollout ask only what Kubernetes' own controllers make.
+- **What a person can do is declared too** (`actions`, 2026-12-31): one write, computed by expressions, a merge patch of the object or one new object of a kind written out in the file.
+  The core plans it with the API server's dry run, asks, sends and follows it.
+  - Every action asks in a dialog that shows what the dry run changes, and `destructive` only adds a name to type.
+  - What the dialog showed is what goes out, or nothing does ([decision](command-bus.md)).
+  - A patch holds no `apiVersion` or `kind`, of `metadata` only labels, annotations and finalizers, and `status` alone or not at all.
+  - None touches a Secret or a ConfigMap that Helm keeps a release in.
+  - None has an undo or a key binding from its file, and an agent gets none.
 - **A file is used whole or not at all**: whatever can be checked without an object is checked as it is read, each expression and each name in it.
   What fails on an object fails in its place and says so there.
 - **An extension's words are its author's, its failures are shown as such**, so a wrong rule is never taken for the cluster's state.
@@ -41,6 +48,12 @@ Those are facts to compute from objects the core has read already.
   Which object owns which is in the owner references, which the garbage collector acts on, so the one thing the core lacks is which kinds to read.
   An expression that named the owned objects could claim one the collector leaves or miss one it takes, and would need the objects of every kind, Secrets among them, before it could be asked.
   A scale to zero stops pods, which is less than what would go with a delete of the object.
+- **An action is a write to one object because that is how an operator is asked.**
+  A controller acts on what an object says, so a field, an annotation, a `status` it reads or a new object is enough, and a command that a product's own tool runs mostly writes the same.
+  One write has one dry run to show and one end to follow; two would need an answer for the first having gone out and the second not.
+- **It always asks because its words are an author's.**
+  Twigo knows what its own scale or restart does and can let it go at once with an undo; of an extension's it knows only what the server makes of the write.
+- **`when` is asked of the object, not of a list's row**, which holds only what the server prints, so an object's page says which actions hold now, and a list offers each and the form says where one does not.
 - **CEL is Kubernetes's own expression language**, in CRD validation rules and admission policies, so an operator's author knows it already, and it always ends.
 - **Every place it says something is the core's already**: the health rule of a list, the needs and sections of a describer, the rows of the side bar.
   An extension fills them as Twigo's own kinds do, so the window, an agent and the checker give one answer.
@@ -51,6 +64,10 @@ Those are facts to compute from objects the core has read already.
   A second key beside `kinds` could still bring code later without changing any extension written before.
 - `cel` 0.16.1 bounds an expression's time and iterations, not its memory: a page whose variables double a string 30 times was stopped at the 29th by the page's 100 ms, with a peak footprint of 1.08 GB (a release build, an Apple M4 Max, 2026-12-26).
   Such a file can slow Twigo down or end it while its object is open, and can do nothing else.
+- An action cannot call a product's API, write two objects, or ask for something to be looked up while the person types; and a file that is there can offer a person a write that is wrong for their cluster, which the dialog's dry run, the friction and the context's mode stand before.
+  What an action creates is any kind but a Secret, so a grant (`rbac.authorization.k8s.io`) can be one: the person's own rights and the dialog, which shows the object whole, are what hold it.
+- A follow trusts its author's `done`: one that is true too early ends the run too early, and one that is never true goes on until the person stops it.
+- The run holds the plan's lists as they were read, so it does not see another object that changed between the dialog and the write.
 - A list's rule sees only what the server prints, since lists are kept as Table rows (ARCHITECTURE 3.3), so what an operator does not print cannot be a row's health.
 
 ## What it replaces
@@ -65,6 +82,7 @@ Those are facts to compute from objects the core has read already.
 
 - `crates/twigo-extension`: the format, its schema, its evaluation and the checker.
 - `crates/twigo-core/src/extensions.rs`: the person's folder, its watch and the set in use.
+- `crates/twigo-core/src/actions/extension.rs`: an action's form, its plan, its run and its follow.
 - `crates/twigo-core/src/owned.rs`: which kinds a kind may own, from Twigo's table, the set and what the cluster serves.
 - The health rule in `crates/twigo-cache/src/view/health.rs`, the page in `crates/twigo-describe/src/extension.rs`, and the side bar, titles and the Extensions page in `packages/kube/src/extensions`.
 - [Writing an extension](../extensions.md) is the author's reference, and [`.claude/rules/extensions.md`](../../.claude/rules/extensions.md) the rule.

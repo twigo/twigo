@@ -732,7 +732,7 @@ impl Batches for Open {
         };
         let mut batch = shown.batch(seq, state.clone()).await;
         if let (Some(_), Some(json)) = (&batch.overview, &self.parsed) {
-            let timed = twigo_describe::speaking(json, &self.set).any(|kind| kind.uses_now());
+            let timed = twigo_describe::speaking(json, &self.set).any(|kind| kind.page_needs.now);
             self.again = timed.then(|| Instant::now() + AGAIN);
         }
         if let Some(sent) = &batch.usage {
@@ -953,7 +953,7 @@ async fn page(
             pods_unread: pods.unread.as_deref(),
             extensions: &extensions,
             now: Timestamp::now(),
-            agent: false,
+            reader: twigo_extension::Reader::Person,
         })
     })
     .await

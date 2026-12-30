@@ -209,6 +209,27 @@
       "expect": { "kind": "confirm" }
     },
     {
+      "name": "an extension's action in read-write local",
+      "risk": { "kind": "extension" },
+      "context": "kind-a",
+      "access": { "mode": "read-write", "environment": "local" },
+      "expect": { "kind": "confirm" }
+    },
+    {
+      "name": "an extension's action in guarded production",
+      "risk": { "kind": "extension" },
+      "context": "kind-a",
+      "access": { "mode": "guarded", "environment": "production" },
+      "expect": { "kind": "confirm" }
+    },
+    {
+      "name": "an extension's action on an unmarked context",
+      "risk": { "kind": "extension" },
+      "context": "kind-a",
+      "access": { "mode": "guarded", "source": "unmarked" },
+      "expect": { "kind": "confirm" }
+    },
+    {
       "name": "a change of protection from read-only to read-write",
       "risk": {
         "kind": "protection",

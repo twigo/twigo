@@ -203,7 +203,8 @@ pub(crate) async fn drain(
         consequences,
         affected,
         command_line: Some(kubectl),
-        command: "drain",
+        command: "drain".into(),
+        dry_run: None,
         target: named,
         acts: Acts::OnContext(Box::new(OnContext {
             writes,

@@ -15,7 +15,7 @@ use twigo_cache::table::{Cell, Column, ColumnKind};
 use twigo_cache::view::told_health;
 use twigo_describe::{Fact, Found, Input, Printed};
 use twigo_extension::index::{Entry, Example};
-use twigo_extension::{Extension, Extensions, Kind};
+use twigo_extension::{Extension, Extensions, Kind, Reader};
 use twigo_ipc::{
     EventList, ExtensionPreview, IpcError, PreviewCounts, PreviewExtension, PreviewOf, PreviewRow,
     RowHealth,
@@ -247,6 +247,7 @@ fn of_examples(
     });
     let rows = examples.into_iter().take(ROWS).map(|(health, example)| {
         let facts: Vec<Fact> = kind
+            .page_needs
             .reads
             .iter()
             .map(|read| {
@@ -319,7 +320,7 @@ fn row(
         pods_unread: None,
         extensions: set,
         now,
-        agent: false,
+        reader: Reader::Preview,
     });
     PreviewRow {
         name: object["metadata"]["name"]
