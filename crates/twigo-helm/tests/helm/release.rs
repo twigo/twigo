@@ -105,7 +105,7 @@ fn a_healthy_release_says_nothing_is_wrong_and_each_fact_once() {
     };
     let links: Vec<(&str, &str)> = rows
         .iter()
-        .map(|row| match &row[1] {
+        .map(|row| match &row.cells[1] {
             Value::Link { target, text } => (target.kind.as_str(), text.as_str()),
             other => panic!("{other:?}"),
         })
@@ -383,7 +383,7 @@ fn an_object_whose_document_writes_an_empty_namespace_links_to_the_release_s() {
     };
     let linked: Vec<(&str, Option<&str>)> = rows
         .iter()
-        .map(|row| match &row[1] {
+        .map(|row| match &row.cells[1] {
             Value::Link { target, text } => (text.as_str(), target.namespace.as_deref()),
             other => panic!("a link: {other:?}"),
         })
@@ -451,7 +451,7 @@ fn the_objects_say_the_namespace_they_live_in_as_discovery_scopes_their_kind() {
     };
     let lives: Vec<(&str, &str)> = rows
         .iter()
-        .map(|row| match (&row[1], &row[2]) {
+        .map(|row| match (&row.cells[1], &row.cells[2]) {
             (Value::Link { text, .. }, Value::Text { text: namespace }) => {
                 (text.as_str(), namespace.as_str())
             }

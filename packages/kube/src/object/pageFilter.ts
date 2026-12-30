@@ -281,7 +281,7 @@ function narrowBlock(
     case "table": {
       const kept = rows(
         block.rows,
-        (row) => row.flatMap(valueTexts),
+        (row) => row.cells.flatMap(valueTexts),
         filter,
         context,
       );

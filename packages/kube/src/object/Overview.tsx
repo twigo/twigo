@@ -345,9 +345,12 @@ function BlockView({
         <Table
           label={section.title}
           columns={block.columns}
-          numeric={numericColumns(block.columns, block.rows)}
+          numeric={numericColumns(
+            block.columns,
+            block.rows.map((row) => row.cells),
+          )}
           rows={block.rows.map((row) =>
-            row.map((value, index) => (
+            row.cells.map((value, index) => (
               <ValueView key={index} value={value} onOpen={onOpen} compact />
             )),
           )}

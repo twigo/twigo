@@ -115,7 +115,7 @@ impl Template {
         })
     }
 
-    /// What it is without evaluating anything, where it holds no `${…}` and no list.
+    /// What it is without evaluating anything, where it holds no `${…}`.
     pub(crate) fn constant(&self) -> Option<Computed> {
         match self {
             Template::Constant(value) => Some(value.clone()),
@@ -125,7 +125,19 @@ impl Template {
                 .collect::<Option<std::collections::HashMap<_, _>>>()
                 .map(Into::into)
                 .map(Computed::Map),
-            Template::Expression(_) | Template::Text(_) | Template::List(_) => None,
+            Template::List(entries) => entries
+                .iter()
+                .map(|entry| match entry {
+                    Entry {
+                        each: None,
+                        when: None,
+                        body,
+                    } => body.constant(),
+                    _ => None,
+                })
+                .collect::<Option<Vec<_>>>()
+                .map(|items| Computed::List(Arc::new(items))),
+            Template::Expression(_) | Template::Text(_) => None,
         }
     }
 }

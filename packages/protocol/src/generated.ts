@@ -24,6 +24,71 @@ export type AccessQuery = { space: string, namespace: string | null, checks: Arr
 export type Ack = { id: SubscriptionId, seq: number, };
 
 /**
+ * What an action asks before it is planned, for the values given so far.
+ */
+export type ActionForm = { title: string, 
+/**
+ * Why it cannot be done with any of the objects now, none where it can.
+ */
+refused: string | null, 
+/**
+ * The inputs to show, in their order. One that several objects have
+ * different options for is not among them, and keeps its default.
+ */
+inputs: Array<FormInput>, 
+/**
+ * What failed in the extension on these objects, a line each with its
+ * place in the file.
+ */
+faults: Array<string>, 
+/**
+ * Whether it can be planned with these values.
+ */
+ready: boolean, };
+
+/**
+ * An action's icon, one of the words an extension's file writes.
+ */
+export type ActionIcon = "sync" | "restart" | "back" | "stop" | "pause" | "resume" | "create" | "edit" | "approve" | "upgrade" | "archive" | "key";
+
+/**
+ * An action of an extension on the kind of the object at hand.
+ */
+export type ActionRef = { 
+/**
+ * The extension's name.
+ */
+extension: string, 
+/**
+ * The action's name in the extension's kind.
+ */
+name: string, };
+
+/**
+ * An extension's action on objects of one kind, with what the person has
+ * filled in of its form so far.
+ */
+export type ActionRequest = { space: string, targets: Array<ResourceRef>, 
+/**
+ * The inputs the person touched, by their names; each of the others has
+ * its default, computed for each object.
+ */
+inputs: Record<string, unknown>, 
+/**
+ * The extension's name.
+ */
+extension: string, 
+/**
+ * The action's name in the extension's kind.
+ */
+name: string, };
+
+/**
+ * The one thing an action writes, which is what RBAC has to allow.
+ */
+export type ActionWrites = { "what": "object" } | { "what": "status" } | { "what": "create", group: string, version: string, kind: string, };
+
+/**
  * Objects that one thing happens to.
  */
 export type Affected = { 
@@ -245,7 +310,7 @@ export type Block = { "type": "fields", fields: Array<Field>, } | { "type": "con
  * Whether [`GetValues`] sends their values: a ConfigMap's text
  * values, never a Secret's.
  */
-readable: boolean, } | { "type": "tree", nodes: Array<TreeNode>, } | { "type": "events" } & EventList | { "type": "diagnostics", findings: Array<Finding>, } | { "type": "containers", containers: Array<Container>, } | { "type": "table", columns: Array<string>, rows: Array<Array<Value>>, } | { "type": "list" } & EmbeddedList | { "type": "replicas" } & Replicas | { "type": "revisions", current: ObjectRef, previous: ObjectRef, };
+readable: boolean, } | { "type": "tree", nodes: Array<TreeNode>, } | { "type": "events" } & EventList | { "type": "diagnostics", findings: Array<Finding>, } | { "type": "containers", containers: Array<Container>, } | { "type": "table", columns: Array<string>, rows: Array<TableRow>, } | { "type": "list" } & EmbeddedList | { "type": "replicas" } & Replicas | { "type": "revisions", current: ObjectRef, previous: ObjectRef, };
 
 /**
  * Why the gate stopped it.
@@ -338,6 +403,12 @@ at: string,
  * began to fail.
  */
 cause: boolean, };
+
+export type ChangedLine = { mark: LineMark, 
+/**
+ * With its indentation.
+ */
+text: string, };
 
 /**
  * The writes the API server remembers of the scope's Deployments, StatefulSets and DaemonSets
@@ -720,6 +791,19 @@ edited: unknown,
 label: string, };
 
 /**
+ * What the API server says a plan's writes come to.
+ */
+export type DryRun = { 
+/**
+ * One for each write.
+ */
+changes: Array<PlanChange>, 
+/**
+ * What the server warns of, each once.
+ */
+warnings: Array<string>, };
+
+/**
  * A list of objects of one resource, run as any list is: the webview
  * subscribes with it in the object's space.
  */
@@ -755,7 +839,7 @@ export type Environment = "production" | "staging" | "development" | "local";
  * report or an issue may still name it. The test `error_codes` pins
  * every name and kind.
  */
-export type ErrorCode = "connect.refused" | "connect.unresolved" | "connect.timeout" | "connect.certificate" | "connect.tls" | "connect.proxy" | "connect.lost" | "connect.other" | "server.unauthorized" | "server.forbidden" | "server.not-found" | "server.conflict" | "server.invalid" | "server.timeout" | "server.unavailable" | "server.other" | "credentials.untrusted" | "credentials.plugin-missing" | "credentials.plugin-failed" | "credentials.plugin-timeout" | "credentials.plugin-cancelled" | "credentials.oidc-config" | "credentials.oidc-refresh" | "credentials.unusable" | "credentials.sign-in-needed" | "credentials.plugin-denied" | "credentials.not-kept" | "credentials.replaced" | "kuberc.unreadable" | "kubeconfig.unreadable" | "kubeconfig.unparsable" | "kubeconfig.unmergeable" | "kubeconfig.unwatched" | "context.not-listed" | "context.empty" | "context.missing-cluster" | "context.missing-user" | "context.invalid" | "context.no-plugin" | "policy.blocked" | "policy.file-unreadable" | "policy.file-sets-mode" | "policy.not-locked" | "policy.changed" | "protection.unreadable" | "protection.unsaved" | "protection.readable" | "protection.restored" | "protection.unmoved" | "grants.unreadable" | "grants.unsaved" | "grants.no-client" | "mcp.binary-unknown" | "mcp.binary-moves" | "answer.undecodable" | "discovery.not-aggregated" | "openapi.no-kind" | "openapi.not-listed" | "openapi.unreadable" | "environment.unresolved" | "forward.not-found" | "forward.invalid-port" | "forward.no-port" | "forward.unsupported-target" | "forward.port-in-use" | "forward.port-not-permitted" | "forward.listen-failed" | "forward.no-ready-pod" | "forward.port-refused" | "forward.waiting-for-slot" | "forward.cluster-unanswered" | "target.gone" | "state.set-aside" | "state.unsaved" | "state.reserved" | "state.not-json" | "space.not-found" | "trust.set-aside" | "trust.unsaved" | "audit.off" | "audit.unwritten" | "tokens.unsaved" | "file.unwritten" | "file.unrevealed" | "file.dialog-failed" | "file.not-local" | "extensions.unreachable" | "extensions.not-found" | "extensions.unsaved" | "extensions.set-aside" | "settings.unreadable" | "settings.invalid" | "keybindings.unreadable" | "keybindings.invalid" | "keybindings.unknown-command" | "keybindings.key-invalid" | "keybindings.key-unmapped" | "keybindings.when-invalid" | "keybindings.unknown-context-key" | "user-file.changed" | "user-file.unsaved" | "internal.panic" | "internal.ipc" | "internal.request" | "action.object-changed" | "action.cluster-changed" | "action.mode-changed" | "action.kept-changing" | "action.no-change" | "action.unsupported-kind" | "action.paused" | "action.no-target" | "action.mixed-targets" | "action.unquotable" | "action.drain-refused" | "action.revision-gone" | "apply.invalid-edit" | "apply.masked-value" | "apply.wrong-target" | "apply.kind-not-served" | "apply.no-object" | "apply.no-namespace" | "apply.invalid-name" | "apply.integer-too-large" | "apply.other-version" | "undo.nothing" | "undo.ended" | "trigger.job-exists" | "bus.not-waiting" | "bus.preview-replaced" | "window.gone" | "command.repeated" | "subscription.not-found" | "app.quitting" | "approval.gone" | "approval.unmarked" | "approval.marked" | "approval.once-only" | "confirm.name-mismatch" | "confirm.countdown" | "offer.gone" | "offer.answering" | "offer.changed" | "offer.locked" | "offer.unmoved" | "session.started" | "session.busy" | "session.no-place" | "shell.no-container" | "shell.pod-not-running" | "debug.unsupported-pod" | "debug.container-ended" | "stream.get-refused" | "stream.create-refused" | "terminal.start-failed" | "terminal.wait-failed" | "terminal.kubeconfig-path" | "logs.unsupported-target" | "logs.invalid-time" | "logs.no-previous" | "logs.stream-failed" | "filter.invalid-regex" | "filter.invalid-selector" | "object.not-listed" | "object.values-withheld" | "secret.not-a-secret" | "secret.no-key" | "helm.not-a-release" | "helm.truncated" | "helm.too-large" | "helm.revision-gone" | "helm.no-value" | "proxy.unbound" | "link.refused" | "link.open-failed" | "keyboard.unavailable" | "keyboard.not-found" | "mcp.not-connected" | "mcp.invalid-argument" | "mcp.too-large" | "mcp.rate-limited" | "mcp.not-running" | "kind.unknown" | "kind.ambiguous" | "draft.gone" | "draft.secret" | "draft.masked" | "draft.test-failed" | "draft.invalid-patch" | "draft.forbidden" | "draft.wrong-target" | "draft.exists";
+export type ErrorCode = "connect.refused" | "connect.unresolved" | "connect.timeout" | "connect.certificate" | "connect.tls" | "connect.proxy" | "connect.lost" | "connect.other" | "server.unauthorized" | "server.forbidden" | "server.not-found" | "server.conflict" | "server.invalid" | "server.timeout" | "server.unavailable" | "server.other" | "credentials.untrusted" | "credentials.plugin-missing" | "credentials.plugin-failed" | "credentials.plugin-timeout" | "credentials.plugin-cancelled" | "credentials.oidc-config" | "credentials.oidc-refresh" | "credentials.unusable" | "credentials.sign-in-needed" | "credentials.plugin-denied" | "credentials.not-kept" | "credentials.replaced" | "kuberc.unreadable" | "kubeconfig.unreadable" | "kubeconfig.unparsable" | "kubeconfig.unmergeable" | "kubeconfig.unwatched" | "context.not-listed" | "context.empty" | "context.missing-cluster" | "context.missing-user" | "context.invalid" | "context.no-plugin" | "policy.blocked" | "policy.file-unreadable" | "policy.file-sets-mode" | "policy.not-locked" | "policy.changed" | "protection.unreadable" | "protection.unsaved" | "protection.readable" | "protection.restored" | "protection.unmoved" | "grants.unreadable" | "grants.unsaved" | "grants.no-client" | "mcp.binary-unknown" | "mcp.binary-moves" | "answer.undecodable" | "discovery.not-aggregated" | "openapi.no-kind" | "openapi.not-listed" | "openapi.unreadable" | "environment.unresolved" | "forward.not-found" | "forward.invalid-port" | "forward.no-port" | "forward.unsupported-target" | "forward.port-in-use" | "forward.port-not-permitted" | "forward.listen-failed" | "forward.no-ready-pod" | "forward.port-refused" | "forward.waiting-for-slot" | "forward.cluster-unanswered" | "target.gone" | "state.set-aside" | "state.unsaved" | "state.reserved" | "state.not-json" | "space.not-found" | "trust.set-aside" | "trust.unsaved" | "audit.off" | "audit.unwritten" | "tokens.unsaved" | "file.unwritten" | "file.unrevealed" | "file.dialog-failed" | "file.not-local" | "extensions.unreachable" | "extensions.not-found" | "extensions.unsaved" | "extensions.set-aside" | "extensions.failed" | "settings.unreadable" | "settings.invalid" | "keybindings.unreadable" | "keybindings.invalid" | "keybindings.unknown-command" | "keybindings.key-invalid" | "keybindings.key-unmapped" | "keybindings.when-invalid" | "keybindings.unknown-context-key" | "user-file.changed" | "user-file.unsaved" | "internal.panic" | "internal.ipc" | "internal.request" | "action.object-changed" | "action.cluster-changed" | "action.mode-changed" | "action.kept-changing" | "action.no-change" | "action.unsupported-kind" | "action.paused" | "action.no-target" | "action.mixed-targets" | "action.unquotable" | "action.drain-refused" | "action.revision-gone" | "action.not-offered" | "action.unanswered" | "action.ended-badly" | "apply.invalid-edit" | "apply.masked-value" | "apply.wrong-target" | "apply.kind-not-served" | "apply.no-object" | "apply.no-namespace" | "apply.invalid-name" | "apply.integer-too-large" | "apply.other-version" | "undo.nothing" | "undo.ended" | "trigger.job-exists" | "bus.not-waiting" | "bus.preview-replaced" | "window.gone" | "command.repeated" | "subscription.not-found" | "app.quitting" | "approval.gone" | "approval.unmarked" | "approval.marked" | "approval.once-only" | "confirm.name-mismatch" | "confirm.countdown" | "offer.gone" | "offer.answering" | "offer.changed" | "offer.locked" | "offer.unmoved" | "session.started" | "session.busy" | "session.no-place" | "shell.no-container" | "shell.pod-not-running" | "debug.unsupported-pod" | "debug.container-ended" | "stream.get-refused" | "stream.create-refused" | "terminal.start-failed" | "terminal.wait-failed" | "terminal.kubeconfig-path" | "logs.unsupported-target" | "logs.invalid-time" | "logs.no-previous" | "logs.stream-failed" | "filter.invalid-regex" | "filter.invalid-selector" | "object.not-listed" | "object.values-withheld" | "secret.not-a-secret" | "secret.no-key" | "helm.not-a-release" | "helm.truncated" | "helm.too-large" | "helm.revision-gone" | "helm.no-value" | "proxy.unbound" | "link.refused" | "link.open-failed" | "keyboard.unavailable" | "keyboard.not-found" | "mcp.not-connected" | "mcp.invalid-argument" | "mcp.too-large" | "mcp.rate-limited" | "mcp.not-running" | "kind.unknown" | "kind.ambiguous" | "draft.gone" | "draft.secret" | "draft.masked" | "draft.test-failed" | "draft.invalid-patch" | "draft.forbidden" | "draft.wrong-target" | "draft.exists";
 
 export type ErrorKind = "invalidInput" | "notFound" | "conflict" | "forbidden" | "unauthorized" | "permissions" | "timeout" | "unavailable" | "internal";
 
@@ -837,6 +921,29 @@ own: boolean, file: ExtensionFile, };
 export type ExtensionAbout = { title: string, version: string, summary: string, homepage: string | null, kinds: Array<ExtensionKind>, };
 
 /**
+ * What an extension lets a person do with an object of a kind. Whether it
+ * can be done now is the object's to say ([`crate::Header::actions`],
+ * [`ActionForm::refused`]).
+ */
+export type ExtensionAction = { 
+/**
+ * By which a plan names it.
+ */
+name: string, title: string, 
+/**
+ * None for Twigo's own.
+ */
+icon: ActionIcon | null, 
+/**
+ * The object's page has it as a button of its own, not in the menu.
+ */
+pinned: boolean, 
+/**
+ * Several objects can be given it at once.
+ */
+many: boolean, writes: ActionWrites, };
+
+/**
  * What an extension's file came to.
  */
 export type ExtensionFile = { "state": "used" } & ExtensionAbout | { "state": "refused", 
@@ -849,7 +956,7 @@ at: string | null, message: string, };
 /**
  * A kind an extension speaks of.
  */
-export type ExtensionKind = { group: string, kind: string, resource: string, place: ExtensionPlace | null, };
+export type ExtensionKind = { group: string, kind: string, resource: string, place: ExtensionPlace | null, actions: Array<ExtensionAction>, };
 
 /**
  * A kind's row in the side bar.
@@ -974,6 +1081,28 @@ lastLine: string | null, };
 export type FirstRows = { query: ListQuery, rows: number, };
 
 export type Fold = "open" | "folded" | "finding";
+
+/**
+ * How an input is asked, with its value: none where nothing is chosen, and
+ * where several objects each keep a default of their own.
+ */
+export type FormField = { "kind": "text", value: string | null, } | { "kind": "flag", value: boolean | null, } | { "kind": "choice", value: unknown, options: Array<FormOption>, } | { "kind": "choices", value: Array<unknown> | null, options: Array<FormOption>, };
+
+/**
+ * One input of an action's form.
+ */
+export type FormInput = { name: string, title: string, 
+/**
+ * Whether it has to hold something before there is a plan.
+ */
+required: boolean, field: FormField, 
+/**
+ * Why the value given, or its default, cannot be used; `field` then
+ * holds none.
+ */
+problem: string | null, };
+
+export type FormOption = { value: unknown, text: string, detail: string | null, };
 
 export type Forward = { id: ForwardId, target: ForwardTarget, 
 /**
@@ -1183,7 +1312,12 @@ sentence: Array<Span>,
  * The strip under the views, in order; empty for a kind without one.
  * A pod's CPU and Memory are not among them: they come with its usage.
  */
-vitals: Array<Vital>, };
+vitals: Array<Vital>, 
+/**
+ * The actions of extensions that can be done with the object now; none
+ * for who can do nothing with it, as an agent and a preview.
+ */
+actions?: Array<ActionRef>, };
 
 /**
  * Which rows of a table are kept.
@@ -1403,6 +1537,8 @@ memory: number, };
 export type Level = "trace" | "debug" | "info" | "warn" | "error";
 
 export type LevelFilter = "all" | "warn" | "error";
+
+export type LineMark = "kept" | "removed" | "added";
 
 /**
  * One flush of a subscription. Rust sends the next batch only after the
@@ -2298,13 +2434,38 @@ consequences: Array<string>,
 affected: Array<Affected>, 
 /**
  * The kubectl or helm command that does the same; none for what only
- * Twigo does, such as a change of a context's mode.
+ * Twigo does, such as a change of a context's mode, and for an action of
+ * an extension on more objects than a person would paste lines for.
  */
 commandLine: string | null, 
 /**
  * What a toast says while it counts down or runs: `Deleting pod web-1`.
  */
-doing: string, };
+doing: string, 
+/**
+ * What the server's dry run of its writes answered; none for a command
+ * whose plan makes none.
+ */
+dryRun?: DryRun, };
+
+/**
+ * What one write does to its object.
+ */
+export type PlanChange = { 
+/**
+ * The object it changes or makes, by the name its `generateName` starts
+ * where the server picks the rest.
+ */
+object: ObjectRef, 
+/**
+ * It makes the object, and otherwise changes one.
+ */
+creates: boolean, 
+/**
+ * What changes in it as YAML, each field under those that hold it, and
+ * nothing of what stays; a new object whole.
+ */
+lines: Array<ChangedLine>, };
 
 /**
  * The context a plan acts on, with its type and mode as it was planned.
@@ -2316,7 +2477,7 @@ export type PlanId = number;
 /**
  * What a person asks a command to do.
  */
-export type PlanRequest = { "action": "delete", space: string, targets: Array<ResourceRef>, } | { "action": "scale", space: string, target: ResourceRef, replicas: number, } | { "action": "restart", space: string, target: ResourceRef, } | { "action": "cordon", space: string, node: string, unschedulable: boolean, } | { "action": "drain", space: string, node: string, } | { "action": "trigger", space: string, namespace: string, name: string, } | { "action": "suspend", space: string, target: ResourceRef, suspend: boolean, } | { "action": "undo", space: string, } | { "action": "reveal", object: SubscriptionId, key: string, } | { "action": "revealHelm", release: SubscriptionId, revision: number, part: HelmPart, } | { "action": "apply", space: string, preview: PreviewId, } | { "action": "rollback", space: string, preview: PreviewId, } | { "action": "shell", target: ShellTarget, kind: ShellKind, } | { "action": "debug", target: ShellTarget, image: string, rights: DebugRights, } | { "action": "setMode", context: string, mode: Mode | null, } | { "action": "setEnvironment", context: string, environment: Environment | null, } | { "action": "unlock", context: string, } | { "action": "mcpGrant", client: string, context: string, namespaces: Namespaces, logs: boolean, } | { "action": "startOver" };
+export type PlanRequest = { "action": "delete", space: string, targets: Array<ResourceRef>, } | { "action": "scale", space: string, target: ResourceRef, replicas: number, } | { "action": "restart", space: string, target: ResourceRef, } | { "action": "cordon", space: string, node: string, unschedulable: boolean, } | { "action": "drain", space: string, node: string, } | { "action": "trigger", space: string, namespace: string, name: string, } | { "action": "suspend", space: string, target: ResourceRef, suspend: boolean, } | { "action": "undo", space: string, } | { "action": "reveal", object: SubscriptionId, key: string, } | { "action": "revealHelm", release: SubscriptionId, revision: number, part: HelmPart, } | { "action": "apply", space: string, preview: PreviewId, } | { "action": "rollback", space: string, preview: PreviewId, } | { "action": "extension" } & ActionRequest | { "action": "shell", target: ShellTarget, kind: ShellKind, } | { "action": "debug", target: ShellTarget, image: string, rights: DebugRights, } | { "action": "setMode", context: string, mode: Mode | null, } | { "action": "setEnvironment", context: string, environment: Environment | null, } | { "action": "unlock", context: string, } | { "action": "mcpGrant", client: string, context: string, namespaces: Namespaces, logs: boolean, } | { "action": "startOver" };
 
 export type PluginStatus = { "state": "idle" } | { "state": "waiting" } | { "state": "running", 
 /**
@@ -2793,6 +2954,20 @@ pods: PodCounts | null,
 why: Why | null, };
 
 /**
+ * An action that a row of an extension's table offers, with what it fills
+ * in of the action's form.
+ */
+export type RowAction = { title: string, inputs: Record<string, unknown>, 
+/**
+ * The extension's name.
+ */
+extension: string, 
+/**
+ * The action's name in the extension's kind.
+ */
+name: string, };
+
+/**
  * A group of a list's sequence.
  */
 export type RowGroup = { 
@@ -3147,6 +3322,16 @@ spaces: { [key in string]: { [key in string]: string } }, };
 export type StreamState = { "state": "off" } | { "state": "overLimit" } | { "state": "queued" } | { "state": "connecting" } | { "state": "following" } | { "state": "ended" } | { "state": "waiting", reason: string | null, } | { "state": "error", error: IpcError, };
 
 export type SubscriptionId = number;
+
+export type TableRow = { 
+/**
+ * One for each column.
+ */
+cells: Array<Value>, 
+/**
+ * What can be done from the row now, as an extension's table says it.
+ */
+actions?: Array<RowAction>, };
 
 /**
  * How a terminal reaches clusters, which its tab shows.
@@ -3513,6 +3698,7 @@ export type Commands = {
   extension_install: { request: string; response: null; message: null };
   extension_remove: { request: string; response: null; message: null };
   extension_preview: { request: PreviewExtension; response: ExtensionPreview | null; message: null };
+  extension_action_form: { request: ActionRequest; response: ActionForm; message: null };
   shell_environment_watch: { request: null; response: ShellEnvironment; message: ShellEnvironment };
   shell_environment_retry: { request: null; response: null; message: null };
   context_auth_watch: { request: string; response: ContextAuth; message: ContextAuth };

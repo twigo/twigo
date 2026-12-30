@@ -311,10 +311,7 @@ pub fn agents_section(workload: &Value, objects: &[Value]) -> Option<Section> {
     Some(section(
         "core.revisions",
         "Revisions",
-        vec![Block::Table {
-            columns: columns.map(str::to_owned).to_vec(),
-            rows,
-        }],
+        vec![Block::table(columns, rows)],
     ))
 }
 
@@ -716,32 +713,28 @@ mod tests {
         annotations["kapp.k14s.io/original"] = json!("{\"password\":\"hunter2\"}");
         let second = replica_set("web-2", "2", "2026-12-01T11:00:00Z", template("web:2"));
         let section = agents_section(&deployment(template("web:2")), &[first, second]).unwrap();
-        let Block::Table { columns, rows } = &section.blocks[0] else {
-            panic!("{section:?}");
-        };
-        assert_eq!(
-            columns,
-            &["Revision", "Created", "Images", "Change-cause", "Current"]
-        );
         let time = |at: &str| Shown::Time { at: at.to_owned() };
         assert_eq!(
-            rows,
-            &[
+            section.blocks,
+            [Block::table(
+                ["Revision", "Created", "Images", "Change-cause", "Current"],
                 vec![
-                    plain("2"),
-                    time("2026-12-01T11:00:00Z"),
-                    code("web:2"),
-                    plain(""),
-                    plain("current"),
-                ],
-                vec![
-                    plain("1"),
-                    time("2026-12-01T10:00:00Z"),
-                    code("web:1"),
-                    plain("first"),
-                    plain(""),
-                ],
-            ]
+                    vec![
+                        plain("2"),
+                        time("2026-12-01T11:00:00Z"),
+                        code("web:2"),
+                        plain(""),
+                        plain("current"),
+                    ],
+                    vec![
+                        plain("1"),
+                        time("2026-12-01T10:00:00Z"),
+                        code("web:1"),
+                        plain("first"),
+                        plain(""),
+                    ],
+                ]
+            )]
         );
         assert_eq!(agents_section(&deployment(template("web:2")), &[]), None);
     }

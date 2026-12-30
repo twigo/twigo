@@ -12,12 +12,13 @@ use indexmap::IndexMap;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
-use twigo_ipc::RowHealth;
+use twigo_ipc::{FormInput, RowHealth};
 use twigo_kinds::split_api_version;
 
+use crate::action::Action;
 use crate::index::{Entry, Example, Index};
 use crate::read::version;
-use crate::{Extension, Kind, Page};
+use crate::{Extension, Given, Kind, Page, Reader, Sight, Unwritten, User, Written as Write};
 
 const FILE: &str = "extension.yaml";
 const ICON: &str = "icon.svg";
@@ -33,6 +34,11 @@ struct Written {
     #[serde(default)]
     lists: BTreeMap<String, Vec<Json>>,
     now: Option<jiff::Timestamp>,
+    /// Whom `user` says the person is.
+    user: Option<User>,
+    /// What is filled in of the forms of its kind's actions, by the action's name.
+    #[serde(default)]
+    actions: BTreeMap<String, Given>,
 }
 
 /// What the extension says of an example.
@@ -42,6 +48,29 @@ struct Said {
     health: Option<RowHealth>,
     #[serde(skip_serializing_if = "Option::is_none")]
     page: Option<Page>,
+    /// Those that can be done with the object, by their names.
+    #[serde(skip_serializing_if = "IndexMap::is_empty")]
+    actions: IndexMap<String, SaidAction>,
+}
+
+/// What an action asks and what it would write.
+#[derive(Serialize)]
+struct SaidAction {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    form: Vec<FormInput>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    note: Option<String>,
+    destructive: bool,
+    #[serde(flatten)]
+    write: Write,
+}
+
+/// What the examples so far were of.
+#[derive(Default)]
+struct Covered {
+    kinds: BTreeSet<usize>,
+    /// By the kind and the action.
+    actions: BTreeSet<(usize, usize)>,
 }
 
 /// What is wrong with the extension in `folder`, a line each; nothing where all holds. With
@@ -56,7 +85,7 @@ pub fn folder(folder: &Path, update: bool) -> Vec<String> {
         Err(error) => return vec![format!("examples: {error}")],
     };
     let mut failures = Vec::new();
-    let mut covered = BTreeSet::new();
+    let mut covered = Covered::default();
     for path in examples {
         let name = path
             .file_name()
@@ -88,8 +117,17 @@ pub fn folder(folder: &Path, update: bool) -> Vec<String> {
         }
     }
     for (index, kind) in extension.kinds.iter().enumerate() {
-        if (kind.health.is_some() || kind.tells_page()) && !covered.contains(&index) {
+        if (kind.health.is_some() || kind.tells_page()) && !covered.kinds.contains(&index) {
             failures.push(format!("kinds[{index}]: no example is of {}", kind.kind));
+            continue;
+        }
+        for (place, action) in kind.actions.iter().enumerate() {
+            if !covered.actions.contains(&(index, place)) {
+                failures.push(format!(
+                    "kinds[{index}].actions[{place}]: no example is of a {} that `{}` can be done with",
+                    kind.kind, action.name
+                ));
+            }
         }
     }
     failures
@@ -198,12 +236,14 @@ fn read(folder: &Path) -> Result<Extension, String> {
     Extension::read(&name, &yaml).map_err(|fault| format!("{FILE}: {fault}"))
 }
 
+/// The example as the index holds it, for a page that offers no action.
 fn example(path: &Path) -> Result<Example, String> {
     let Written {
         object,
         cells,
         lists,
         now,
+        ..
     } = yaml(path)?;
     Ok(Example {
         object,
@@ -235,9 +275,9 @@ fn examples(folder: &Path) -> io::Result<Vec<PathBuf>> {
 fn say(
     extension: &Extension,
     path: &Path,
-    covered: &mut BTreeSet<usize>,
+    covered: &mut Covered,
 ) -> Result<(Said, Vec<String>), String> {
-    let example = example(path)?;
+    let example: Written = yaml(path)?;
     let field = |name| example.object.get(name).and_then(Json::as_str);
     let (Some(api), Some(kind)) = (field("apiVersion"), field("kind")) else {
         return Err("`object` has no `apiVersion` and `kind`".to_owned());
@@ -252,45 +292,126 @@ fn say(
     if !said.speaks(version) {
         return Err(format!("{kind}'s `versions` have no {version}"));
     }
-    if said.uses_now() && example.now.is_none() {
+    if said.page_needs.now && example.now.is_none() {
         return Err("the page reads `now`, so the example needs one".to_owned());
     }
     let read = |list: &String| said.reads.iter().any(|read| read.name == *list);
     if let Some(list) = example.lists.keys().find(|list| !read(list)) {
         return Err(format!("`lists` has `{list}`, which `reads` does not"));
     }
-    covered.insert(index);
-    Ok(evaluate(said, &example))
-}
-
-fn evaluate(kind: &Kind, example: &Example) -> (Said, Vec<String>) {
-    let mut faults = Vec::new();
-    let health = kind.health.as_ref().map(|rule| {
-        let cells = example
-            .cells
-            .iter()
-            .map(|(column, cell)| (column.as_str(), cell));
-        rule.of(cells)
-            .map_err(|fault| faults.push(format!("health: {}", fault.message)))
-            .ok()
-    });
-    let page = kind.tells_page().then(|| {
-        // A page that does not read the time says the same at any.
-        let now = example.now.unwrap_or(jiff::Timestamp::UNIX_EPOCH);
-        let lists = example
-            .lists
-            .iter()
-            .map(|(name, objects)| (name.as_str(), objects.as_slice()))
-            .collect();
-        let page = kind.page(&example.object, &lists, now, false);
+    let named = |name: &String| said.action(name).is_some();
+    if let Some(name) = example.actions.keys().find(|name| !named(name)) {
+        return Err(format!("{kind} has no action `{name}`"));
+    }
+    covered.kinds.insert(index);
+    let (health, mut faults) = health(said, &example);
+    // What does not read the time says the same at any.
+    let now = example.now.unwrap_or(jiff::Timestamp::UNIX_EPOCH);
+    let lists = example
+        .lists
+        .iter()
+        .map(|(name, objects)| (name.as_str(), objects.as_slice()))
+        .collect();
+    let page = said.tells_page().then(|| {
+        let page = said.page(&example.object, &lists, now, Reader::Person);
         faults.extend(page.faults.iter().map(ToString::to_string));
         page
     });
-    let said = Said {
-        health: health.flatten(),
-        page,
+    let sight = Sight {
+        object: &example.object,
+        lists: &lists,
+        user: example.user.as_ref(),
+        now,
     };
-    (said, faults)
+    let mut actions = IndexMap::new();
+    for (place, action) in said.actions.iter().enumerate() {
+        match self::action(said, action, &sight, &example) {
+            Ok(None) => {}
+            Ok(Some(said)) => {
+                covered.actions.insert((index, place));
+                actions.insert(action.name.clone(), said);
+            }
+            Err(failures) => faults.extend(
+                failures
+                    .into_iter()
+                    .map(|failure| format!("actions.{}: {failure}", action.name)),
+            ),
+        }
+    }
+    let said = Said {
+        health,
+        page,
+        actions,
+    };
+    Ok((said, faults))
+}
+
+fn health(kind: &Kind, example: &Written) -> (Option<RowHealth>, Vec<String>) {
+    let cells = example
+        .cells
+        .iter()
+        .map(|(column, cell)| (column.as_str(), cell));
+    match kind.health.as_ref().map(|rule| rule.of(cells)).transpose() {
+        Ok(health) => (health, Vec::new()),
+        Err(fault) => (None, vec![format!("health: {}", fault.message)]),
+    }
+}
+
+/// What the action asks and writes, none where it cannot be done with the object.
+fn action(
+    kind: &Kind,
+    action: &Action,
+    sight: &Sight<'_>,
+    example: &Written,
+) -> Result<Option<SaidAction>, Vec<String>> {
+    let given = example.actions.get(&action.name);
+    if let Some(name) = given
+        .into_iter()
+        .flat_map(Given::keys)
+        .find(|name| !action.inputs.iter().any(|input| input.name == **name))
+    {
+        return Err(vec![format!("has no input `{name}`")]);
+    }
+    let form = kind.form(action, &[*sight], given.unwrap_or(&Given::new()));
+    if !form.faults.is_empty() {
+        return Err(form
+            .faults
+            .iter()
+            .map(|(_, fault)| fault.to_string())
+            .collect());
+    }
+    if form.offered != [true] {
+        return match given {
+            Some(_) => Err(vec!["cannot be done with this object".to_owned()]),
+            None => Ok(None),
+        };
+    }
+    for (needed, there, name) in [
+        (action.needs.now, example.now.is_some(), "now"),
+        (action.needs.user, example.user.is_some(), "user"),
+    ] {
+        if needed && !there {
+            return Err(vec![format!("reads `{name}`, so the example needs one")]);
+        }
+    }
+    let write = kind
+        .write(action, sight, &form.given)
+        .map_err(|unwritten| match unwritten {
+            Unwritten::NotOffered => vec!["cannot be done with this object".to_owned()],
+            Unwritten::Unanswered { title, problem } => vec![format!(
+                "\"{title}\" {}",
+                problem
+                    .as_deref()
+                    .unwrap_or("has to be filled in, as the example's `actions` can")
+            )],
+            Unwritten::Faults(faults) => faults.iter().map(ToString::to_string).collect(),
+        })?;
+    Ok(Some(SaidAction {
+        form: form.inputs,
+        note: write.note,
+        destructive: write.destructive,
+        write: write.body,
+    }))
 }
 
 fn yaml<T: DeserializeOwned>(path: &Path) -> Result<T, String> {

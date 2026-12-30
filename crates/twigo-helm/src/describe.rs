@@ -61,6 +61,7 @@ pub fn overview(page: &Page, release: &Release<'_>) -> Overview {
                 .map(|finding| text(&finding.title))
                 .unwrap_or_default(),
             vitals: vitals(summary, release.deployed),
+            actions: Vec::new(),
         },
         sections,
     }
@@ -204,10 +205,7 @@ fn objects(page: &Page, resources: &[Resource]) -> Option<Section> {
         ..section(
             "helm.objects",
             "Objects",
-            vec![Block::Table {
-                columns: vec!["Kind".to_owned(), "Name".to_owned(), "Namespace".to_owned()],
-                rows,
-            }],
+            vec![Block::table(["Kind", "Name", "Namespace"], rows)],
         )
     })
 }
@@ -257,12 +255,10 @@ fn hooks(page: &Page) -> Option<Section> {
         ..section(
             "helm.hooks",
             "Hooks",
-            vec![Block::Table {
-                columns: ["Name", "Kind", "Events", "Weight", "Last run"]
-                    .map(str::to_owned)
-                    .to_vec(),
+            vec![Block::table(
+                ["Name", "Kind", "Events", "Weight", "Last run"],
                 rows,
-            }],
+            )],
         )
     })
 }

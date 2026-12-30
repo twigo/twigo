@@ -11,14 +11,17 @@ use serde_json::Value as Json;
 use twigo_ipc::RowHealth;
 use twigo_kinds::Resource;
 
+use crate::action::{Action, Sight};
 use crate::eval::{Allowance, Evaluation, Variable};
 use crate::expression::{self, bind};
-use crate::overview::Overview;
+use crate::fault::Fault;
+use crate::overview::{On, Overview};
 use crate::page::{self, Page};
 use crate::source::{Owned, Place};
 use crate::template::Template;
 
-/// What the expressions of one page have together of the thread's time.
+/// What the expressions of one page have together of the thread's time, and those of an action's
+/// form, of its write, and of one look at how it goes.
 const PAGE: Duration = Duration::from_millis(100);
 /// What one row's `health` has.
 const ROW: Duration = Duration::from_millis(5);
@@ -44,15 +47,36 @@ pub struct Kind {
     pub states: Vec<String>,
     /// The types of conditions whose True is the bad news.
     pub bad_when_true: Vec<String>,
-    /// Other objects the page needs.
+    /// The other objects its expressions may read.
     pub reads: Vec<Read>,
     pub health: Option<Arc<HealthRule>>,
+    pub actions: Vec<Action>,
+    /// What the page reads, and what says which actions hold.
+    pub page_needs: Needs,
     pub(crate) variables: Vec<Variable>,
     pub(crate) overview: Option<Overview>,
-    pub(crate) uses_now: bool,
 }
 
-/// A list the page needs, which its expressions see as `lists.<name>`.
+/// What expressions read beside the object.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Needs {
+    pub reads: Vec<Read>,
+    /// The time, so that they say something else later.
+    pub now: bool,
+    /// Who the person is.
+    pub user: bool,
+}
+
+/// Whom a page is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reader {
+    Person,
+    /// A person who looks at what an extension would show, and can do nothing with it.
+    Preview,
+    Agent,
+}
+
+/// A list that expressions see as `lists.<name>`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Read {
     pub name: String,
@@ -111,32 +135,69 @@ impl Kind {
         self.overview.is_some()
     }
 
-    /// Whether the page reads the time, so that it says something else later.
-    pub fn uses_now(&self) -> bool {
-        self.uses_now
-    }
-
-    /// What the page of `object` says. `lists` holds what each of `reads` found, under its name;
-    /// one that is not there is empty. The expressions see the release that Helm keeps in a
-    /// ConfigMap as its size, as every view shows it.
+    /// What the page of `object` says, and to a person which actions hold on it now. `lists` holds
+    /// what each of the page's reads found, under its name; one that is not there is empty. The
+    /// expressions see the release that Helm keeps in a ConfigMap as its size, as every view shows
+    /// it.
     pub fn page(
         &self,
         object: &Json,
         lists: &HashMap<&str, &[Json]>,
         now: jiff::Timestamp,
-        agent: bool,
+        reader: Reader,
     ) -> Page {
-        let Some(overview) = &self.overview else {
+        if self.overview.is_none() && (self.actions.is_empty() || reader != Reader::Person) {
             return Page::default();
-        };
+        }
         let namespace = object.pointer("/metadata/namespace").and_then(Json::as_str);
+        let sight = Sight {
+            object,
+            lists,
+            user: None,
+            now,
+        };
+        let agent = reader == Reader::Agent;
+        let (mut page, faults) = self.evaluated(&sight, None, agent, |evaluation| {
+            let actions: Vec<String> = self
+                .actions
+                .iter()
+                .filter(|action| reader == Reader::Person && action.holds(evaluation))
+                .map(|action| action.name.clone())
+                .collect();
+            let on = On {
+                namespace,
+                actions: &actions,
+            };
+            let page = match &self.overview {
+                Some(overview) => overview.page(evaluation, on),
+                None => Page::default(),
+            };
+            Page { actions, ..page }
+        });
+        page.faults = faults;
+        page
+    }
+
+    /// What `run` makes of the object in one evaluation, and what failed in it.
+    pub(crate) fn evaluated<T>(
+        &self,
+        sight: &Sight<'_>,
+        created: Option<&Json>,
+        agent: bool,
+        run: impl FnOnce(&mut Evaluation<'_>) -> T,
+    ) -> (T, Vec<Fault>) {
         let seen = |object| seen(object, agent);
-        let object = seen(object);
+        let object = seen(sight.object);
+        let created = created.map(seen);
+        let user = sight
+            .user
+            .map(|user| serde_json::to_value(user).expect("a user is texts, which JSON has"));
         let lists: Vec<(&str, Vec<Cow<'_, Json>>)> = self
             .reads
             .iter()
             .map(|read| {
-                let found = lists.get(read.name.as_str()).copied().unwrap_or_default();
+                let found = sight.lists.get(read.name.as_str()).copied();
+                let found = found.unwrap_or_default();
                 (read.name.as_str(), found.iter().map(seen).collect())
             })
             .collect();
@@ -152,10 +213,14 @@ impl Kind {
         let mut evaluation = Evaluation::new(&allowance, &self.variables);
         evaluation.bind("object", object);
         evaluation.bind("lists", Box::new(CelMap::from(lists)));
-        evaluation.bind("now", time(now));
-        let mut page = overview.page(&mut evaluation, namespace);
-        page.faults = evaluation.faults;
-        page
+        evaluation.bind("now", time(sight.now));
+        for (name, value) in [("user", user.as_ref()), ("created", created.as_deref())] {
+            if let Some(value) = value {
+                evaluation.bind(name, bind(value));
+            }
+        }
+        let result = run(&mut evaluation);
+        (result, evaluation.faults)
     }
 }
 

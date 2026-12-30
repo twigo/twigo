@@ -1,7 +1,6 @@
 //! The file read into a checked [`Extension`]: the Twigo it needs before anything else, then its
 //! shape, then each expression and what it names.
 
-use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use cel::Value as Computed;
@@ -13,13 +12,15 @@ use serde_saphyr::{MessageFormatter, UserMessageFormatter};
 use twigo_kinds::Resource;
 
 use crate::eval::Variable;
-use crate::expression::{Expression, Names};
+use crate::expression::{Expression, Names, Scope, Used};
 use crate::fault::{Fault, one_line};
-use crate::kind::{HealthRule, Kind, Read};
-use crate::overview::{Body, Field, Finding, Overview, Rows, Section, Vital};
+use crate::kind::{HealthRule, Kind, Needs, Read};
+use crate::overview::{Body, Field, Finding, Overview, Row, Rows, Section, Vital};
 use crate::page;
 use crate::source;
 use crate::template::{self, Entry, Template};
+
+mod actions;
 
 /// One extension's file, checked.
 #[derive(Debug)]
@@ -173,19 +174,19 @@ fn kind(
     let read_names: Vec<String> = reads.iter().map(|read| read.name.clone()).collect();
     let variable_names: Vec<String> = file.variables.keys().cloned().collect();
     let names = || Names {
-        health: false,
+        scope: Scope::Page,
         item: false,
         variables: &variable_names,
         reads: &read_names,
-        used: BTreeSet::new(),
-        now: false,
+        actions: &[],
+        used: Used::default(),
     };
     let health = file
         .health
         .map(|written| {
             let at = format!("{at}.health");
             let mut names = Names {
-                health: true,
+                scope: Scope::Health,
                 ..names()
             };
             let rule = held(
@@ -199,22 +200,18 @@ fn kind(
             }))
         })
         .transpose()?;
-    let mut uses_now = false;
     let mut variables = Vec::new();
-    for (index, (name, value)) in file.variables.iter().enumerate() {
+    for (name, value) in &file.variables {
         let at = format!("{at}.variables.{name}");
-        let mut read = names();
-        let readable = Expression::compile(&format!("vars.{name}"), &mut read);
-        if readable.is_err() || !read.used.contains(&index) {
+        if !is_readable(name) {
             return Err(Fault::new(at, "is not a name that `vars.<name>` can read"));
         }
         let mut names = names();
         let template = Template::value(value, &mut names, &at)?;
-        uses_now |= names.now;
         variables.push(Variable {
             name: name.clone(),
             template,
-            uses: names.used.into_iter().collect(),
+            used: names.used,
         });
     }
     if let Some(circle) = circle(&variables) {
@@ -223,15 +220,22 @@ fn kind(
             format!("go round in a circle: {circle}"),
         ));
     }
+    // What each action's `when` reads is the page's to read too.
+    let mut page = names();
+    let actions = actions::actions(file.actions, &mut page, names, &reads, &variables, at)?;
     let overview = file
         .overview
         .map(|written| {
-            let mut names = names();
+            let mut names = Names {
+                actions: &actions,
+                ..names()
+            };
             let overview = overview(written, &mut names, &format!("{at}.overview"))?;
-            uses_now |= names.now;
+            page.used.add(&names.used);
             Ok(overview)
         })
         .transpose()?;
+    let page_needs = needs(&page.used, &variables, &reads);
     Ok(Kind {
         extension: Arc::clone(extension),
         extension_title: Arc::clone(title),
@@ -245,10 +249,46 @@ fn kind(
         bad_when_true: file.conditions.bad_when_true,
         reads,
         health,
+        actions,
+        page_needs,
         variables,
         overview,
-        uses_now,
     })
+}
+
+/// Whether an expression can read the name after a dot, as `vars.<name>`.
+fn is_readable(name: &str) -> bool {
+    let known = [name.to_owned()];
+    let mut names = Names {
+        scope: Scope::Page,
+        item: false,
+        variables: &known,
+        reads: &[],
+        actions: &[],
+        used: Used::default(),
+    };
+    Expression::compile(&format!("vars.{name}"), &mut names).is_ok()
+        && names.used.variables.contains(&0)
+}
+
+/// What `used` comes to with the variables it goes through.
+fn needs(used: &Used, variables: &[Variable], reads: &[Read]) -> Needs {
+    let mut reached = used.clone();
+    let mut pending: Vec<usize> = used.variables.iter().copied().collect();
+    while let Some(index) = pending.pop() {
+        let used = &variables[index].used;
+        pending.extend(used.variables.difference(&reached.variables));
+        reached.add(used);
+    }
+    Needs {
+        reads: reached
+            .reads
+            .into_iter()
+            .map(|index| reads[index].clone())
+            .collect(),
+        now: reached.now,
+        user: reached.user,
+    }
 }
 
 fn read(name: String, file: source::Read, at: &str) -> Result<Read, Fault> {
@@ -324,7 +364,12 @@ fn circle(variables: &[Variable]) -> Option<String> {
     loop {
         let ready: Vec<usize> = (0..variables.len())
             .filter(|&index| {
-                waiting[index] && variables[index].uses.iter().all(|&used| !waiting[used])
+                waiting[index]
+                    && variables[index]
+                        .used
+                        .variables
+                        .iter()
+                        .all(|&used| !waiting[used])
             })
             .collect();
         if ready.is_empty() {
@@ -338,7 +383,11 @@ fn circle(variables: &[Variable]) -> Option<String> {
     let mut walk = vec![waiting.iter().position(|&waits| waits)?];
     loop {
         let last = *walk.last()?;
-        let next = *variables[last].uses.iter().find(|&&used| waiting[used])?;
+        let next = *variables[last]
+            .used
+            .variables
+            .iter()
+            .find(|&&used| waiting[used])?;
         let from = walk.iter().position(|&index| index == next);
         walk.push(next);
         if let Some(from) = from {
@@ -531,27 +580,36 @@ fn table_body(file: source::Table, names: &mut Names<'_>, at: &str) -> Result<Bo
     let width = columns.len();
     let at = format!("{at}.rows");
     let rows = match file.rows {
-        source::Rows::Computed(written) => {
+        source::Listed::Computed(written) => {
             Rows::Computed(Box::new(template::expression(&written, names, &at)?))
         }
-        source::Rows::Written(rows) => Rows::Written(entries(
+        source::Listed::Written(rows) => Rows::Written(entries(
             rows,
             names,
             &at,
             |row| (row.each.take(), row.when.take()),
             |row, names, at| {
-                let at = format!("{at}.cells");
+                let place = format!("{at}.cells");
                 if row.cells.len() != width {
                     return Err(Fault::new(
-                        at,
+                        place,
                         format!("{} cells for {width} columns", row.cells.len()),
                     ));
                 }
-                row.cells
+                let cells = row
+                    .cells
                     .into_iter()
                     .enumerate()
-                    .map(|(index, cell)| value(cell, names, &format!("{at}[{index}]")))
-                    .collect()
+                    .map(|(index, cell)| value(cell, names, &format!("{place}[{index}]")))
+                    .collect::<Result<_, _>>()?;
+                let actions = entries(
+                    row.actions,
+                    names,
+                    &format!("{at}.actions"),
+                    |action| (action.each.take(), action.when.take()),
+                    actions::row,
+                )?;
+                Ok(Row { cells, actions })
             },
         )?),
     };

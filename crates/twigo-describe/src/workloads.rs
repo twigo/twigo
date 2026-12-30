@@ -638,12 +638,10 @@ fn claim_templates(templates: &Value) -> Option<Section> {
         ..section(
             "core.claims",
             "Volume claims",
-            vec![Block::Table {
-                columns: ["Name", "Storage class", "Capacity", "Access modes"]
-                    .map(str::to_owned)
-                    .to_vec(),
+            vec![Block::table(
+                ["Name", "Storage class", "Capacity", "Access modes"],
                 rows,
-            }],
+            )],
         )
     })
 }

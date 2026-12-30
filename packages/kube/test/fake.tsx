@@ -31,7 +31,7 @@ export function spoken(
   resource: string,
   place: ExtensionKind["place"] = null,
 ): ExtensionKind {
-  return { group, kind, resource, place };
+  return { group, kind, resource, place, actions: [] };
 }
 
 /** What an extension says of itself. */

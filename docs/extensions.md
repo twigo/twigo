@@ -1,9 +1,9 @@
 # Writing an extension
 
-An extension tells Twigo about the kinds of one product: where they stand in the side bar, how their objects are doing, and what an object's page says first.
+An extension tells Twigo about the kinds of one product: where they stand in the side bar, how their objects are doing, what an object's page says first, and what a person can do with an object.
 It is a folder of declarations.
 Where a fact has to be computed, it is a [CEL](https://cel.dev) expression that Twigo evaluates over what it has already read.
-An extension runs no code, reads nothing by itself and changes nothing in a cluster.
+An extension runs no code, and by itself it reads nothing and changes nothing in a cluster: an [action](#actions) says what to write, and Twigo asks the person, sends it and follows it.
 
 [Cluster API's extension](../crates/twigo-extension/tests/extensions/cluster-api/extension.yaml) in Twigo's own tests is a whole one to start from.
 
@@ -78,6 +78,7 @@ kinds:
 | `owns`                      | The kinds whose objects its controller makes ([Owns](#owns))                                                                                                         |
 | `variables`                 | Values that the page's expressions share ([Variables](#variables))                                                                                                   |
 | `overview`                  | What the object's page says ([The page](#the-page))                                                                                                                  |
+| `actions`                   | What a person can do with an object ([Actions](#actions))                                                                                                            |
 
 All but the first four are optional.
 
@@ -85,7 +86,7 @@ An extension can speak of a kind that Twigo or another extension already describ
 What it lists is added: vitals, findings, sections, conditions.
 What has one answer is Twigo's where Twigo has one, and otherwise the first extension's by name: the place, the health and the sentence.
 
-No extension sees a Secret: one that names Secrets, as a kind or in `reads`, is refused.
+No extension sees or writes a Secret: one that names Secrets, as a kind, in `reads` or in a `create`, is refused.
 [`owns`](#owns) may name them, since it shows an extension nothing.
 
 ## Expressions
@@ -102,14 +103,17 @@ note: "of ${string(vars.wanted)}" # text
 
 An expression sees these names:
 
-| Name     | Where            | What                                                                            |
-| -------- | ---------------- | ------------------------------------------------------------------------------- |
-| `cells`  | `health`         | The row's cells as the server prints them, by the column's name                 |
-| `object` | the page         | The object                                                                      |
-| `lists`  | the page         | What [`reads`](#reads) found, by name                                           |
-| `vars`   | the page         | The [variables](#variables)                                                     |
-| `now`    | the page         | The time, as a CEL timestamp; a page that uses it is computed again each minute |
-| `item`   | beside an `each` | The element                                                                     |
+| Name      | Where                     | What                                                                                                  |
+| --------- | ------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `cells`   | `health`                  | The row's cells as the server prints them, by the column's name                                       |
+| `object`  | the page and actions      | The object                                                                                            |
+| `lists`   | the page and actions      | What [`reads`](#reads) found, by name                                                                 |
+| `vars`    | the page and actions      | The [variables](#variables)                                                                           |
+| `now`     | the page and actions      | The time, as a CEL timestamp; a page that uses it is computed again each minute, a plan keeps its own |
+| `item`    | beside an `each`          | The element                                                                                           |
+| `inputs`  | an action                 | What the person filled in, by the input's name; an input sees those before it, and `when` sees none   |
+| `user`    | an action, but its `when` | The person as the API server knows them: `username` and `groups`                                      |
+| `created` | the `follow` of a create  | The new object as it is then                                                                          |
 
 The language is CEL with optional values (`object.?status.phase.orValue('')`) and the extension libraries `strings`, `lists`, `encoders`, `math`, `sets` and two-variable comprehensions.
 A map has no order, so a list made from one, such as of an object's labels, is sorted (`.sort()`) before it is shown.
@@ -138,7 +142,7 @@ What an expression finds in an object is known only then.
 Those that fail are one warning on the object's page, a line each with the place in the file and the error, and the rest of the page stays: a finding without a `message` that failed is still a finding.
 A row whose `health` fails has none, and the list says how many do and why, as a Tree tab does of the objects in its tree.
 
-A page's expressions have 100 ms of the processor's time together and a row's `health` 5 ms, and one expression may take 100,000 steps of `map`, `filter` and the like.
+A page's expressions have 100 ms of the processor's time together, so do an action's each time it is asked about, and a row's `health` 5 ms, and one expression may take 100,000 steps of `map`, `filter` and the like.
 Past that they stop, and the rule is not asked again for that list or Tree tab.
 The time is looked at between expressions and between such steps, so one call over a very long text or list runs to its end.
 
@@ -237,6 +241,7 @@ overview:
   What is under way and not wrong belongs in a section.
 - `sections`: each a `title`, an optional `summary` beside it, an optional `tone`, and either `fields` (a list of `label` and `value`) or a `table`.
   A table's `rows` are a list of entries with `cells`, or one expression that gives a list of rows.
+  An entry can offer [actions](#from-a-tables-row) too.
   A section with no field left is not shown, while a table with no rows keeps its columns.
 
 The object's own spec and status follow whatever the extension says.
@@ -257,6 +262,130 @@ Without a `namespace` it is in the object's own, and without a `text` it reads a
 
 An expression can give the same as a map: `${{'text': item.phase, 'tone': 'warning'}}`.
 
+## Actions
+
+```yaml
+actions:
+  - name: sync
+    title: Sync
+    icon: sync
+    pinned: true
+    when: "${!has(object.operation)}"
+    inputs:
+      - { name: revision, title: Revision, text: "${object.spec.revision}" }
+      - { name: prune, title: Prune, flag: false }
+    note: "${inputs.prune ? 'What the revision does not hold is deleted.' : ''}"
+    destructive: "${inputs.prune}"
+    patch:
+      operation:
+        initiatedBy: { username: "${user.username}" }
+        sync: { revision: "${inputs.revision}", prune: "${inputs.prune}" }
+    follow:
+      running: "${object.?status.message.orValue('Waiting for the controller')}"
+      done: "${!has(object.operation) && object.?status.phase.orValue('') == 'Synced'}"
+      failed: "${object.?status.phase.orValue('') == 'Failed' ? object.status.message : ''}"
+```
+
+An action is one write that you declare and a person asks for: a `patch` of the object, or a `create` of one new object.
+Twigo opens a dialog with what you ask, sends the write to the API server as a dry run, shows what would change, and writes it once the person confirms.
+It always asks, and what it sends is what it showed: when the object has changed by then so that your expressions would write something else, or `when` no longer holds, it sends nothing and says so.
+
+| Field         | What                                                                                                             |
+| ------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `name`        | Its name in the kind, written as a variable's is                                                                 |
+| `title`       | What the person presses, the same for every object; any phrase, since Twigo builds no sentence around it         |
+| `icon`        | `sync`, `restart`, `back`, `stop`, `pause`, `resume`, `create`, `edit`, `approve`, `upgrade`, `archive` or `key` |
+| `pinned`      | The object's page has it as a button of its own, not in the menu                                                 |
+| `many`        | Several objects marked in a list can be given it at once                                                         |
+| `when`        | It can be done with the object only where this is true                                                           |
+| `inputs`      | What the person is asked ([Inputs](#inputs))                                                                     |
+| `note`        | What the person should know before they confirm, and what the dry run does not show                              |
+| `destructive` | It takes something away for good, so the person types the object's name; `true`, or an expression                |
+| `patch`       | What changes in the object ([What it writes](#what-it-writes))                                                   |
+| `create`      | The new object ([What it writes](#what-it-writes))                                                               |
+| `follow`      | How it ends ([How it ends](#how-it-ends))                                                                        |
+
+Each has a `name`, a `title` and one of `patch` and `create`; the rest is optional.
+
+With `many` the person fills in one form and confirms once, and your expressions are computed for each object.
+One whose `when` is false is left out and named, and one whose write fails leaves the others sent.
+
+Actions are for a person: an agent's answer has none of them.
+
+### Inputs
+
+An input's kind is the one of these fields that it has, and its value there is the default:
+
+| Kind      | The person               | `inputs.<name>` is   | Default                                                        |
+| --------- | ------------------------ | -------------------- | -------------------------------------------------------------- |
+| `text`    | Writes a text            | A text               | A text, which may be empty                                     |
+| `flag`    | Turns it on or off       | A bool               | A bool                                                         |
+| `choice`  | Chooses one of `options` | The option's `value` | `default`, an option's `value`; without it they have to choose |
+| `choices` | Chooses any of `options` | A list of `value`s   | `default`, a list of them, and without it none                 |
+
+```yaml
+inputs:
+  - name: scope
+    title: Objects
+    choice:
+      options: [{ value: all, text: All }, { value: some, text: Choose }]
+      default: all
+  - name: objects
+    title: Which
+    when: "${inputs.scope == 'some'}"
+    required: true
+    choices:
+      options: "${object.status.resources.map(r, {'value': r.name, 'text': r.name, 'detail': r.kind})}"
+```
+
+An option has a `value` of any type but `null`, a `text`, and optionally a `detail` beside it.
+`options` are a list, whose entries can carry `each` and `when`, or one expression that gives it.
+
+- One the person has not touched has its default, computed for each object.
+- One whose `when` is false is not asked and has its default.
+- `required` holds the action back while a `text` or `choices` is empty.
+- With several objects, one whose options differ between them is not asked and has its default.
+
+Write `text: "yes"` with the quotes, since YAML reads a bare `yes`, `no`, `on`, `off` and `y` as a bool.
+
+### What it writes
+
+A `patch` is a [JSON merge patch](https://www.rfc-editor.org/rfc/rfc7386), as `kubectl patch --type=merge` sends it: a field is set, `null` removes one, a map is merged and a list is replaced whole.
+It never holds `apiVersion` or `kind`, and of `metadata` only `labels`, `annotations` and `finalizers`.
+`status` stands in a patch alone, and goes to the `/status` subresource where the cluster serves one for the kind.
+
+A `create` has its `apiVersion` and `kind` written out, so that a person who reads the file knows what the extension makes, and a `name` or a `generateName` in its `metadata`.
+It is in the object's own namespace where it names none.
+
+The API server is asked to refuse a field it does not know, so a misspelt one fails in the dry run and is not dropped.
+A number stays a number, and a value that is one `${…}` takes the expression's type.
+
+### How it ends
+
+Without `follow` an action is done as the API server takes the write.
+With it Twigo follows the object, or the new one, until `done` is true or `failed` is not empty, and meanwhile says what `running` gives.
+It has no time limit, since only you know how long it takes; the person can stop following, which leaves what was sent.
+
+The first look is at the object as the write left it, so `done` must be false until the controller has done its work: ask for a sign of this run, and not for a state that may be left from the one before.
+In the follow of a `create`, `created` is the new object and `object` stays as it was when the write went out.
+An object that is deleted meanwhile ends it as a failure.
+
+### From a table's row
+
+```yaml
+table:
+  columns: [Revision]
+  rows:
+    - each: "${object.status.history}"
+      cells: ["${item.revision}"]
+      actions:
+        - { action: sync, title: Sync to This, inputs: { revision: "${item.revision}" } }
+```
+
+A row's entry names an action of the same kind by its `name`, with a `title` of its own where the action's does not fit, and fills in some of its inputs, which the person may still change.
+It is there while the action's `when` holds, and can carry a `when` and an `each` of its own.
+`rows` given by one expression offer none.
+
 ## Examples and the checker
 
 `examples/<name>.yaml` is what Twigo would have in hand for one object:
@@ -265,7 +394,9 @@ An expression can give the same as a map: `${{'text': item.phase, 'tone': 'warni
 object: {} # as `kubectl get -o yaml` prints it
 cells: {} # its row's cells, for `health`
 lists: {} # what each of `reads` found
-now: 2026-12-26T12:00:00Z # for a page that uses `now`
+now: 2026-12-26T12:00:00Z # for a page or an action that uses `now`
+user: { username: ann, groups: [] } # for an action that uses `user`
+actions: { sync: { revision: main } } # what the person fills in, for an action whose defaults are not enough
 ```
 
 Take them from a live cluster: a field guessed from a type is often not there.
@@ -277,7 +408,9 @@ curl -H 'Accept: application/json;as=Table;v=v1;g=meta.k8s.io' http://127.0.0.1:
 ```
 
 `cargo run -p twigo-extension -- check <folder>` evaluates the extension over each and compares what it says with `expected/<name>.yaml`; `--update` writes those files.
-It fails on a fault of the file, on an expression that fails, on a difference, and on a kind with a `health` or an `overview` that no example is of.
+Of each action that can be done with the object they hold what it asks and what it writes.
+It fails on a fault of the file, on an expression that fails, on a difference, on a kind with a `health` or an `overview` that no example is of, and on an action that can be done with no example's object.
+It does not evaluate a `follow`, which needs the object as the controller leaves it.
 
 ## Offering it in the store
 

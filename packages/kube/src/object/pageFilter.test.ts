@@ -349,8 +349,8 @@ test("conditions, events, findings, keys, tables and trees keep their matching r
         type: "table",
         columns: ["Name", "Type"],
         rows: [
-          [text("data"), text("PersistentVolumeClaim")],
-          [text("token"), text("Projected")],
+          { cells: [text("data"), text("PersistentVolumeClaim")] },
+          { cells: [text("token"), text("Projected")] },
         ],
       },
       {

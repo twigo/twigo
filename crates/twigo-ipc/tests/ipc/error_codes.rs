@@ -158,6 +158,7 @@ const PINNED: &[(ErrorCode, &str, ErrorKind)] = &[
     (ExtensionsNotFound, "extensions.not-found", NotFound),
     (ExtensionsUnsaved, "extensions.unsaved", Internal),
     (ExtensionsSetAside, "extensions.set-aside", Internal),
+    (ExtensionsFailed, "extensions.failed", InvalidInput),
     (SettingsUnreadable, "settings.unreadable", InvalidInput),
     (SettingsInvalid, "settings.invalid", InvalidInput),
     (
@@ -212,6 +213,9 @@ const PINNED: &[(ErrorCode, &str, ErrorKind)] = &[
     (ActionUnquotable, "action.unquotable", InvalidInput),
     (ActionDrainRefused, "action.drain-refused", InvalidInput),
     (ActionRevisionGone, "action.revision-gone", NotFound),
+    (ActionNotOffered, "action.not-offered", InvalidInput),
+    (ActionUnanswered, "action.unanswered", InvalidInput),
+    (ActionEndedBadly, "action.ended-badly", Unavailable),
     (ApplyInvalidEdit, "apply.invalid-edit", InvalidInput),
     (ApplyMaskedValue, "apply.masked-value", InvalidInput),
     (ApplyWrongTarget, "apply.wrong-target", InvalidInput),

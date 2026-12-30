@@ -273,7 +273,7 @@ error_codes! {
     ForwardWaitingForSlot = "forward.waiting-for-slot", Unavailable;
     ForwardClusterUnanswered = "forward.cluster-unanswered", Unavailable;
 
-    /// The object that a session follows is gone.
+    /// The object that a session, or a command that was sent, follows is gone.
     TargetGone = "target.gone", NotFound;
 
     // Twigo's own files, which fail without a request.
@@ -295,12 +295,15 @@ error_codes! {
     // The store of extensions and what it installed (ARCHITECTURE 5.3).
     /// Its index did not come, or is none that this Twigo can read.
     ExtensionsUnreachable = "extensions.unreachable", Unavailable;
-    /// The store offers no extension of that name, or none was installed.
+    /// The store offers no extension of that name, none was installed, or none
+    /// in use has the action asked for.
     ExtensionsNotFound = "extensions.not-found", NotFound;
     /// An extension could not be installed or removed.
     ExtensionsUnsaved = "extensions.unsaved", Internal;
     /// The file of those installed could not be read, so none of them is.
     ExtensionsSetAside = "extensions.set-aside", Internal;
+    /// An expression of an extension failed on the object it was asked for.
+    ExtensionsFailed = "extensions.failed", InvalidInput;
 
     // The files a person writes beside Twigo's own, and their saves: Rust
     // finds what is wrong in `settings.json` and the shape of `keybindings.json`,
@@ -356,6 +359,15 @@ error_codes! {
     ActionDrainRefused = "action.drain-refused", InvalidInput;
     /// The revision a rollback or its undo returns to is gone.
     ActionRevisionGone = "action.revision-gone", NotFound;
+    /// An action of an extension cannot be done with the object now, as the
+    /// extension says.
+    ActionNotOffered = "action.not-offered", InvalidInput;
+    /// An input of an extension's action holds nothing, or what it does not
+    /// take.
+    ActionUnanswered = "action.unanswered", InvalidInput;
+    /// What an extension's action started ended badly, as the extension reads
+    /// it on the object it follows.
+    ActionEndedBadly = "action.ended-badly", Unavailable;
     ApplyInvalidEdit = "apply.invalid-edit", InvalidInput;
     ApplyMaskedValue = "apply.masked-value", InvalidInput;
     ApplyWrongTarget = "apply.wrong-target", InvalidInput;

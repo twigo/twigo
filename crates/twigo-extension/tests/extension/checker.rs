@@ -94,6 +94,55 @@ fn a_key_that_an_example_does_not_have_fails_the_check() {
 }
 
 #[test]
+fn an_action_needs_an_example_it_can_be_done_with() {
+    let folder = widgets();
+    fs::remove_file(folder.path().join("examples/degraded.yaml")).unwrap();
+    assert_eq!(
+        check::folder(folder.path(), false),
+        ["kinds[0].actions[0]: no example is of a Widget that `repair` can be done with"]
+    );
+}
+
+#[test]
+fn what_an_example_gives_an_action_is_held_to_it() {
+    let cases = [
+        (
+            "repair: { zone: c }",
+            "stop: {}",
+            "Widget has no action `stop`",
+        ),
+        (
+            "{ zone: c }",
+            "{ zones: c }",
+            "actions.repair: has no input `zones`",
+        ),
+        (
+            "{ zone: c }",
+            "{ zone: b }",
+            "actions.repair: \"Zone\" \"b\" is none of its options",
+        ),
+        (
+            "user: { username: ann }\n",
+            "",
+            "actions.repair: reads `user`, so the example needs one",
+        ),
+        (
+            "className: standard",
+            "className: standard\n    paused: true",
+            "actions.repair: cannot be done with this object",
+        ),
+    ];
+    for (from, to, said) in cases {
+        let folder = widgets();
+        change(folder.path(), "examples/degraded.yaml", from, to);
+        assert_eq!(
+            check::folder(folder.path(), true)[0],
+            format!("examples/degraded.yaml: {said}")
+        );
+    }
+}
+
+#[test]
 fn an_update_writes_what_then_holds() {
     let folder = widgets();
     fs::remove_dir_all(folder.path().join("expected")).unwrap();

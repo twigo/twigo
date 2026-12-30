@@ -65,44 +65,58 @@ page:
           - Image
           - Settings
         rows:
-          - - link:
-                group: example.com
-                kind: Gadget
-                namespace: demo
-                name: sprocket-1
-              text: sprocket-1
-            - "false"
-            - code: registry.example.com/gadget:1.0
-            - link:
-                group: ""
-                kind: ConfigMap
-                namespace: demo
-                name: gadget-settings
-              text: gadget-settings
-          - - link:
-                group: example.com
-                kind: Gadget
-                namespace: demo
-                name: sprocket-2
-              text: sprocket-2
-            - "false"
-            - code: registry.example.com/gadget:1.1
-            - link:
-                group: ""
-                kind: ConfigMap
-                namespace: demo
-                name: gadget-settings
-              text: gadget-settings
+          - cells:
+              - link:
+                  group: example.com
+                  kind: Gadget
+                  namespace: demo
+                  name: sprocket-1
+                text: sprocket-1
+              - "false"
+              - code: registry.example.com/gadget:1.0
+              - link:
+                  group: ""
+                  kind: ConfigMap
+                  namespace: demo
+                  name: gadget-settings
+                text: gadget-settings
+            actions:
+              - action: repair
+                title: Repair Zone a
+                inputs:
+                  zone: a
+          - cells:
+              - link:
+                  group: example.com
+                  kind: Gadget
+                  namespace: demo
+                  name: sprocket-2
+                text: sprocket-2
+              - "false"
+              - code: registry.example.com/gadget:1.1
+              - link:
+                  group: ""
+                  kind: ConfigMap
+                  namespace: demo
+                  name: gadget-settings
+                text: gadget-settings
+            actions:
+              - action: repair
+                title: Repair Zone c
+                inputs:
+                  zone: c
     - title: Labels
       table:
         columns:
           - Label
           - Value
         rows:
-          - - app
-            - sprocket
-          - - tier
-            - backend
+          - cells:
+              - app
+              - sprocket
+          - cells:
+              - tier
+              - backend
     - title: Zone a
       fields:
         - label: Gadgets
@@ -111,3 +125,28 @@ page:
       fields:
         - label: Gadgets
           value: "1"
+actions:
+  repair:
+    form:
+      - name: zone
+        title: Zone
+        required: false
+        field:
+          kind: choice
+          value: c
+          options:
+            - value: a
+              text: Zone a
+              detail: null
+            - value: c
+              text: Zone c
+              detail: null
+        problem: null
+    note: The gadgets of zone c go one after the other.
+    destructive: false
+    patch:
+      spec:
+        repair:
+          at: "2026-12-26T12:00:00Z"
+          by: ann
+          zone: c

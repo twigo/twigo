@@ -7,6 +7,7 @@
 //! comprehension steps. The time is looked at between expressions and between those steps, so one
 //! call that is slow by itself runs to its end, and nothing bounds the memory an expression takes.
 
+mod action;
 pub mod check;
 mod eval;
 mod expression;
@@ -23,9 +24,12 @@ pub mod testing;
 
 use std::sync::Arc;
 
+pub use action::{Action, Form, Given, Progress, Sight, Unwritten, User, Write, Written};
 pub use fault::Fault;
-pub use kind::{HealthFault, HealthRule, Kind, Read};
-pub use page::{Body, Field, Finding, Link, Page, Section, Severity, Table, Value, Vital};
+pub use kind::{HealthFault, HealthRule, Kind, Needs, Read, Reader};
+pub use page::{
+    Body, Field, Finding, Link, Page, Row, RowAction, Section, Severity, Table, Value, Vital,
+};
 pub use read::Extension;
 pub use source::{Owned, Place, schema};
 

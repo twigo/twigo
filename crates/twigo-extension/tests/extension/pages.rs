@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use serde_json::{Value as Json, json};
-use twigo_extension::{Body, Link, Page, Severity, Value};
+use twigo_extension::{Body, Link, Page, Reader, Row, Severity, Value};
 
 use crate::{read, widget, widget_file};
 
@@ -10,7 +10,7 @@ fn page(fields: &str, object: &Json) -> Page {
         object,
         &HashMap::new(),
         "2026-12-26T12:00:00Z".parse().unwrap(),
-        false,
+        Reader::Person,
     )
 }
 
@@ -30,6 +30,13 @@ fn places(page: &Page) -> Vec<&str> {
 
 fn values(page: &Page) -> Vec<&Value> {
     page.vitals.iter().map(|vital| &vital.value).collect()
+}
+
+fn row<const N: usize>(cells: [&str; N]) -> Row {
+    Row {
+        cells: texts(cells),
+        actions: Vec::new(),
+    }
 }
 
 fn texts<const N: usize>(texts: [&str; N]) -> Vec<Value> {
@@ -105,7 +112,7 @@ fn a_place_that_fails_for_each_element_is_said_once() {
     let Body::Table(table) = &page.sections[0].body else {
         panic!("{page:?}");
     };
-    assert_eq!(table.rows, [texts(["kept", "1"])]);
+    assert_eq!(table.rows, [row(["kept", "1"])]);
     assert_eq!(
         places(&page),
         ["overview.sections[0].table.rows[0].cells[1]"]
@@ -124,7 +131,7 @@ fn rows_may_come_from_one_expression() {
     let Body::Table(table) = &section.body else {
         panic!("{page:?}");
     };
-    assert_eq!(table.rows, [texts(["a", "1"]), texts(["b", "2"])]);
+    assert_eq!(table.rows, [row(["a", "1"]), row(["b", "2"])]);
     assert_eq!(
         places(&page),
         [
@@ -250,7 +257,7 @@ fn a_chain_of_variables_needs_no_stack_of_its_length() {
             .stack_size(256 * 1024)
             .spawn_scoped(scope, || {
                 let now = "2026-12-26T12:00:00Z".parse().unwrap();
-                kind.page(&json!({}), &HashMap::new(), now, false)
+                kind.page(&json!({}), &HashMap::new(), now, Reader::Person)
             })
             .unwrap()
             .join()
@@ -360,8 +367,8 @@ fn an_each_ends_with_the_time() {
 fn what_reads_the_time_is_computed_again() {
     let timed = widget("variables:\n  age: \"${now}\"\noverview:\n  sentence: \"${vars.age}\"");
     let still = widget("overview:\n  sentence: \"${object.metadata.name}\"");
-    assert!(timed.uses_now());
-    assert!(!still.uses_now());
+    assert!(timed.page_needs.now);
+    assert!(!still.page_needs.now);
 }
 
 #[test]
@@ -373,14 +380,14 @@ fn a_list_that_was_not_read_is_empty() {
     let gadgets = [json!({}), json!({})];
     let mut lists = HashMap::new();
     assert_eq!(
-        kind.page(&json!({}), &lists, now, false)
+        kind.page(&json!({}), &lists, now, Reader::Person)
             .sentence
             .as_deref(),
         Some("0")
     );
     lists.insert("gadgets", gadgets.as_slice());
     assert_eq!(
-        kind.page(&json!({}), &lists, now, false)
+        kind.page(&json!({}), &lists, now, Reader::Person)
             .sentence
             .as_deref(),
         Some("2")

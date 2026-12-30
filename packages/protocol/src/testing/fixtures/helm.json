@@ -158,90 +158,98 @@
                       "Namespace"
                     ],
                     "rows": [
-                      [
-                        {
-                          "text": "Secret",
-                          "type": "text"
-                        },
-                        {
-                          "target": {
-                            "group": "",
-                            "kind": "Secret",
-                            "name": "alpha-db",
-                            "namespace": "fmt-a",
-                            "version": "v1"
+                      {
+                        "cells": [
+                          {
+                            "text": "Secret",
+                            "type": "text"
                           },
-                          "text": "alpha-db",
-                          "type": "link"
-                        },
-                        {
-                          "text": "fmt-a",
-                          "type": "text"
-                        }
-                      ],
-                      [
-                        {
-                          "text": "ConfigMap",
-                          "type": "text"
-                        },
-                        {
-                          "target": {
-                            "group": "",
-                            "kind": "ConfigMap",
-                            "name": "alpha-sub",
-                            "namespace": "fmt-a",
-                            "version": "v1"
+                          {
+                            "target": {
+                              "group": "",
+                              "kind": "Secret",
+                              "name": "alpha-db",
+                              "namespace": "fmt-a",
+                              "version": "v1"
+                            },
+                            "text": "alpha-db",
+                            "type": "link"
                           },
-                          "text": "alpha-sub",
-                          "type": "link"
-                        },
-                        {
-                          "text": "fmt-a",
-                          "type": "text"
-                        }
-                      ],
-                      [
-                        {
-                          "text": "ConfigMap",
-                          "type": "text"
-                        },
-                        {
-                          "target": {
-                            "group": "",
-                            "kind": "ConfigMap",
-                            "name": "alpha-config",
-                            "namespace": "fmt-a",
-                            "version": "v1"
+                          {
+                            "text": "fmt-a",
+                            "type": "text"
+                          }
+                        ]
+                      },
+                      {
+                        "cells": [
+                          {
+                            "text": "ConfigMap",
+                            "type": "text"
                           },
-                          "text": "alpha-config",
-                          "type": "link"
-                        },
-                        {
-                          "text": "fmt-a",
-                          "type": "text"
-                        }
-                      ],
-                      [
-                        {
-                          "text": "Service",
-                          "type": "text"
-                        },
-                        {
-                          "target": {
-                            "group": "",
-                            "kind": "Service",
-                            "name": "alpha-svc",
-                            "namespace": "fmt-a",
-                            "version": "v1"
+                          {
+                            "target": {
+                              "group": "",
+                              "kind": "ConfigMap",
+                              "name": "alpha-sub",
+                              "namespace": "fmt-a",
+                              "version": "v1"
+                            },
+                            "text": "alpha-sub",
+                            "type": "link"
                           },
-                          "text": "alpha-svc",
-                          "type": "link"
-                        },
-                        {
-                          "text": "fmt-a",
-                          "type": "text"
-                        }
-                      ]
+                          {
+                            "text": "fmt-a",
+                            "type": "text"
+                          }
+                        ]
+                      },
+                      {
+                        "cells": [
+                          {
+                            "text": "ConfigMap",
+                            "type": "text"
+                          },
+                          {
+                            "target": {
+                              "group": "",
+                              "kind": "ConfigMap",
+                              "name": "alpha-config",
+                              "namespace": "fmt-a",
+                              "version": "v1"
+                            },
+                            "text": "alpha-config",
+                            "type": "link"
+                          },
+                          {
+                            "text": "fmt-a",
+                            "type": "text"
+                          }
+                        ]
+                      },
+                      {
+                        "cells": [
+                          {
+                            "text": "Service",
+                            "type": "text"
+                          },
+                          {
+                            "target": {
+                              "group": "",
+                              "kind": "Service",
+                              "name": "alpha-svc",
+                              "namespace": "fmt-a",
+                              "version": "v1"
+                            },
+                            "text": "alpha-svc",
+                            "type": "link"
+                          },
+                          {
+                            "text": "fmt-a",
+                            "type": "text"
+                          }
+                        ]
+                      }
                     ],
                     "type": "table"
                   }
@@ -268,50 +276,54 @@
                       "Last run"
                     ],
                     "rows": [
-                      [
-                        {
-                          "text": "alpha-hook",
-                          "type": "text"
-                        },
-                        {
-                          "text": "ConfigMap",
-                          "type": "text"
-                        },
-                        {
-                          "text": "post-install, post-upgrade",
-                          "type": "text"
-                        },
-                        {
-                          "text": "5",
-                          "type": "text"
-                        },
-                        {
-                          "text": "Succeeded",
-                          "type": "text"
-                        }
-                      ],
-                      [
-                        {
-                          "text": "alpha-test",
-                          "type": "text"
-                        },
-                        {
-                          "text": "ConfigMap",
-                          "type": "text"
-                        },
-                        {
-                          "text": "test",
-                          "type": "text"
-                        },
-                        {
-                          "text": "0",
-                          "type": "text"
-                        },
-                        {
-                          "text": "Not run",
-                          "type": "text"
-                        }
-                      ]
+                      {
+                        "cells": [
+                          {
+                            "text": "alpha-hook",
+                            "type": "text"
+                          },
+                          {
+                            "text": "ConfigMap",
+                            "type": "text"
+                          },
+                          {
+                            "text": "post-install, post-upgrade",
+                            "type": "text"
+                          },
+                          {
+                            "text": "5",
+                            "type": "text"
+                          },
+                          {
+                            "text": "Succeeded",
+                            "type": "text"
+                          }
+                        ]
+                      },
+                      {
+                        "cells": [
+                          {
+                            "text": "alpha-test",
+                            "type": "text"
+                          },
+                          {
+                            "text": "ConfigMap",
+                            "type": "text"
+                          },
+                          {
+                            "text": "test",
+                            "type": "text"
+                          },
+                          {
+                            "text": "0",
+                            "type": "text"
+                          },
+                          {
+                            "text": "Not run",
+                            "type": "text"
+                          }
+                        ]
+                      }
                     ],
                     "type": "table"
                   }
@@ -559,90 +571,98 @@
                       "Namespace"
                     ],
                     "rows": [
-                      [
-                        {
-                          "text": "Secret",
-                          "type": "text"
-                        },
-                        {
-                          "target": {
-                            "group": "",
-                            "kind": "Secret",
-                            "name": "alpha-db",
-                            "namespace": "fmt-a",
-                            "version": "v1"
+                      {
+                        "cells": [
+                          {
+                            "text": "Secret",
+                            "type": "text"
                           },
-                          "text": "alpha-db",
-                          "type": "link"
-                        },
-                        {
-                          "text": "fmt-a",
-                          "type": "text"
-                        }
-                      ],
-                      [
-                        {
-                          "text": "ConfigMap",
-                          "type": "text"
-                        },
-                        {
-                          "target": {
-                            "group": "",
-                            "kind": "ConfigMap",
-                            "name": "alpha-sub",
-                            "namespace": "fmt-a",
-                            "version": "v1"
+                          {
+                            "target": {
+                              "group": "",
+                              "kind": "Secret",
+                              "name": "alpha-db",
+                              "namespace": "fmt-a",
+                              "version": "v1"
+                            },
+                            "text": "alpha-db",
+                            "type": "link"
                           },
-                          "text": "alpha-sub",
-                          "type": "link"
-                        },
-                        {
-                          "text": "fmt-a",
-                          "type": "text"
-                        }
-                      ],
-                      [
-                        {
-                          "text": "ConfigMap",
-                          "type": "text"
-                        },
-                        {
-                          "target": {
-                            "group": "",
-                            "kind": "ConfigMap",
-                            "name": "alpha-config",
-                            "namespace": "fmt-a",
-                            "version": "v1"
+                          {
+                            "text": "fmt-a",
+                            "type": "text"
+                          }
+                        ]
+                      },
+                      {
+                        "cells": [
+                          {
+                            "text": "ConfigMap",
+                            "type": "text"
                           },
-                          "text": "alpha-config",
-                          "type": "link"
-                        },
-                        {
-                          "text": "fmt-a",
-                          "type": "text"
-                        }
-                      ],
-                      [
-                        {
-                          "text": "Service",
-                          "type": "text"
-                        },
-                        {
-                          "target": {
-                            "group": "",
-                            "kind": "Service",
-                            "name": "alpha-svc",
-                            "namespace": "fmt-a",
-                            "version": "v1"
+                          {
+                            "target": {
+                              "group": "",
+                              "kind": "ConfigMap",
+                              "name": "alpha-sub",
+                              "namespace": "fmt-a",
+                              "version": "v1"
+                            },
+                            "text": "alpha-sub",
+                            "type": "link"
                           },
-                          "text": "alpha-svc",
-                          "type": "link"
-                        },
-                        {
-                          "text": "fmt-a",
-                          "type": "text"
-                        }
-                      ]
+                          {
+                            "text": "fmt-a",
+                            "type": "text"
+                          }
+                        ]
+                      },
+                      {
+                        "cells": [
+                          {
+                            "text": "ConfigMap",
+                            "type": "text"
+                          },
+                          {
+                            "target": {
+                              "group": "",
+                              "kind": "ConfigMap",
+                              "name": "alpha-config",
+                              "namespace": "fmt-a",
+                              "version": "v1"
+                            },
+                            "text": "alpha-config",
+                            "type": "link"
+                          },
+                          {
+                            "text": "fmt-a",
+                            "type": "text"
+                          }
+                        ]
+                      },
+                      {
+                        "cells": [
+                          {
+                            "text": "Service",
+                            "type": "text"
+                          },
+                          {
+                            "target": {
+                              "group": "",
+                              "kind": "Service",
+                              "name": "alpha-svc",
+                              "namespace": "fmt-a",
+                              "version": "v1"
+                            },
+                            "text": "alpha-svc",
+                            "type": "link"
+                          },
+                          {
+                            "text": "fmt-a",
+                            "type": "text"
+                          }
+                        ]
+                      }
                     ],
                     "type": "table"
                   }
@@ -669,50 +689,54 @@
                       "Last run"
                     ],
                     "rows": [
-                      [
-                        {
-                          "text": "alpha-hook",
-                          "type": "text"
-                        },
-                        {
-                          "text": "ConfigMap",
-                          "type": "text"
-                        },
-                        {
-                          "text": "post-install, post-upgrade",
-                          "type": "text"
-                        },
-                        {
-                          "text": "5",
-                          "type": "text"
-                        },
-                        {
-                          "text": "Succeeded",
-                          "type": "text"
-                        }
-                      ],
-                      [
-                        {
-                          "text": "alpha-test",
-                          "type": "text"
-                        },
-                        {
-                          "text": "ConfigMap",
-                          "type": "text"
-                        },
-                        {
-                          "text": "test",
-                          "type": "text"
-                        },
-                        {
-                          "text": "0",
-                          "type": "text"
-                        },
-                        {
-                          "text": "Not run",
-                          "type": "text"
-                        }
-                      ]
+                      {
+                        "cells": [
+                          {
+                            "text": "alpha-hook",
+                            "type": "text"
+                          },
+                          {
+                            "text": "ConfigMap",
+                            "type": "text"
+                          },
+                          {
+                            "text": "post-install, post-upgrade",
+                            "type": "text"
+                          },
+                          {
+                            "text": "5",
+                            "type": "text"
+                          },
+                          {
+                            "text": "Succeeded",
+                            "type": "text"
+                          }
+                        ]
+                      },
+                      {
+                        "cells": [
+                          {
+                            "text": "alpha-test",
+                            "type": "text"
+                          },
+                          {
+                            "text": "ConfigMap",
+                            "type": "text"
+                          },
+                          {
+                            "text": "test",
+                            "type": "text"
+                          },
+                          {
+                            "text": "0",
+                            "type": "text"
+                          },
+                          {
+                            "text": "Not run",
+                            "type": "text"
+                          }
+                        ]
+                      }
                     ],
                     "type": "table"
                   }
@@ -983,27 +1007,29 @@
                       "Namespace"
                     ],
                     "rows": [
-                      [
-                        {
-                          "text": "Secret",
-                          "type": "text"
-                        },
-                        {
-                          "target": {
-                            "group": "",
-                            "kind": "Secret",
-                            "name": "epsilon-credentials",
-                            "namespace": "fmt-a",
-                            "version": "v1"
+                      {
+                        "cells": [
+                          {
+                            "text": "Secret",
+                            "type": "text"
                           },
-                          "text": "epsilon-credentials",
-                          "type": "link"
-                        },
-                        {
-                          "text": "fmt-a",
-                          "type": "text"
-                        }
-                      ]
+                          {
+                            "target": {
+                              "group": "",
+                              "kind": "Secret",
+                              "name": "epsilon-credentials",
+                              "namespace": "fmt-a",
+                              "version": "v1"
+                            },
+                            "text": "epsilon-credentials",
+                            "type": "link"
+                          },
+                          {
+                            "text": "fmt-a",
+                            "type": "text"
+                          }
+                        ]
+                      }
                     ],
                     "type": "table"
                   }
@@ -1269,27 +1295,29 @@
                       "Namespace"
                     ],
                     "rows": [
-                      [
-                        {
-                          "text": "Secret",
-                          "type": "text"
-                        },
-                        {
-                          "target": {
-                            "group": "",
-                            "kind": "Secret",
-                            "name": "epsilon-credentials",
-                            "namespace": "fmt-a",
-                            "version": "v1"
+                      {
+                        "cells": [
+                          {
+                            "text": "Secret",
+                            "type": "text"
                           },
-                          "text": "epsilon-credentials",
-                          "type": "link"
-                        },
-                        {
-                          "text": "fmt-a",
-                          "type": "text"
-                        }
-                      ]
+                          {
+                            "target": {
+                              "group": "",
+                              "kind": "Secret",
+                              "name": "epsilon-credentials",
+                              "namespace": "fmt-a",
+                              "version": "v1"
+                            },
+                            "text": "epsilon-credentials",
+                            "type": "link"
+                          },
+                          {
+                            "text": "fmt-a",
+                            "type": "text"
+                          }
+                        ]
+                      }
                     ],
                     "type": "table"
                   }
@@ -1515,27 +1543,29 @@
                       "Namespace"
                     ],
                     "rows": [
-                      [
-                        {
-                          "text": "ConfigMap",
-                          "type": "text"
-                        },
-                        {
-                          "target": {
-                            "group": "",
-                            "kind": "ConfigMap",
-                            "name": "alpha-plain",
-                            "namespace": "fmt-b",
-                            "version": "v1"
+                      {
+                        "cells": [
+                          {
+                            "text": "ConfigMap",
+                            "type": "text"
                           },
-                          "text": "alpha-plain",
-                          "type": "link"
-                        },
-                        {
-                          "text": "fmt-b",
-                          "type": "text"
-                        }
-                      ]
+                          {
+                            "target": {
+                              "group": "",
+                              "kind": "ConfigMap",
+                              "name": "alpha-plain",
+                              "namespace": "fmt-b",
+                              "version": "v1"
+                            },
+                            "text": "alpha-plain",
+                            "type": "link"
+                          },
+                          {
+                            "text": "fmt-b",
+                            "type": "text"
+                          }
+                        ]
+                      }
                     ],
                     "type": "table"
                   }
@@ -1778,27 +1808,29 @@
                       "Namespace"
                     ],
                     "rows": [
-                      [
-                        {
-                          "text": "ConfigMap",
-                          "type": "text"
-                        },
-                        {
-                          "target": {
-                            "group": "",
-                            "kind": "ConfigMap",
-                            "name": "beta-plain",
-                            "namespace": "fmt-b",
-                            "version": "v1"
+                      {
+                        "cells": [
+                          {
+                            "text": "ConfigMap",
+                            "type": "text"
                           },
-                          "text": "beta-plain",
-                          "type": "link"
-                        },
-                        {
-                          "text": "fmt-b",
-                          "type": "text"
-                        }
-                      ]
+                          {
+                            "target": {
+                              "group": "",
+                              "kind": "ConfigMap",
+                              "name": "beta-plain",
+                              "namespace": "fmt-b",
+                              "version": "v1"
+                            },
+                            "text": "beta-plain",
+                            "type": "link"
+                          },
+                          {
+                            "text": "fmt-b",
+                            "type": "text"
+                          }
+                        ]
+                      }
                     ],
                     "type": "table"
                   }
@@ -2008,27 +2040,29 @@
                       "Namespace"
                     ],
                     "rows": [
-                      [
-                        {
-                          "text": "ConfigMap",
-                          "type": "text"
-                        },
-                        {
-                          "target": {
-                            "group": "",
-                            "kind": "ConfigMap",
-                            "name": "beta-plain",
-                            "namespace": "fmt-b",
-                            "version": "v1"
+                      {
+                        "cells": [
+                          {
+                            "text": "ConfigMap",
+                            "type": "text"
                           },
-                          "text": "beta-plain",
-                          "type": "link"
-                        },
-                        {
-                          "text": "fmt-b",
-                          "type": "text"
-                        }
-                      ]
+                          {
+                            "target": {
+                              "group": "",
+                              "kind": "ConfigMap",
+                              "name": "beta-plain",
+                              "namespace": "fmt-b",
+                              "version": "v1"
+                            },
+                            "text": "beta-plain",
+                            "type": "link"
+                          },
+                          {
+                            "text": "fmt-b",
+                            "type": "text"
+                          }
+                        ]
+                      }
                     ],
                     "type": "table"
                   }
@@ -2271,27 +2305,29 @@
                       "Namespace"
                     ],
                     "rows": [
-                      [
-                        {
-                          "text": "ConfigMap",
-                          "type": "text"
-                        },
-                        {
-                          "target": {
-                            "group": "",
-                            "kind": "ConfigMap",
-                            "name": "beta-plain",
-                            "namespace": "fmt-d",
-                            "version": "v1"
+                      {
+                        "cells": [
+                          {
+                            "text": "ConfigMap",
+                            "type": "text"
                           },
-                          "text": "beta-plain",
-                          "type": "link"
-                        },
-                        {
-                          "text": "fmt-d",
-                          "type": "text"
-                        }
-                      ]
+                          {
+                            "target": {
+                              "group": "",
+                              "kind": "ConfigMap",
+                              "name": "beta-plain",
+                              "namespace": "fmt-d",
+                              "version": "v1"
+                            },
+                            "text": "beta-plain",
+                            "type": "link"
+                          },
+                          {
+                            "text": "fmt-d",
+                            "type": "text"
+                          }
+                        ]
+                      }
                     ],
                     "type": "table"
                   }
@@ -2549,27 +2585,29 @@
                       "Namespace"
                     ],
                     "rows": [
-                      [
-                        {
-                          "text": "ConfigMap",
-                          "type": "text"
-                        },
-                        {
-                          "target": {
-                            "group": "",
-                            "kind": "ConfigMap",
-                            "name": "beta-plain",
-                            "namespace": "fmt-d",
-                            "version": "v1"
+                      {
+                        "cells": [
+                          {
+                            "text": "ConfigMap",
+                            "type": "text"
                           },
-                          "text": "beta-plain",
-                          "type": "link"
-                        },
-                        {
-                          "text": "fmt-d",
-                          "type": "text"
-                        }
-                      ]
+                          {
+                            "target": {
+                              "group": "",
+                              "kind": "ConfigMap",
+                              "name": "beta-plain",
+                              "namespace": "fmt-d",
+                              "version": "v1"
+                            },
+                            "text": "beta-plain",
+                            "type": "link"
+                          },
+                          {
+                            "text": "fmt-d",
+                            "type": "text"
+                          }
+                        ]
+                      }
                     ],
                     "type": "table"
                   }
