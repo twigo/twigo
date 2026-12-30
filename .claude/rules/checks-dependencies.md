@@ -28,8 +28,7 @@ paths:
 - tokio-tungstenite moves only together with kube-client, which requires `0.30.0` in 5.2.0 for its WebSocket sessions, so the development host shares its tungstenite; axum 0.8.9 would bring a second one, so the host has none.
 - gtk, gdkwayland-sys and gdkx11-sys, which twigo-keyboard builds on Linux, move only together with Tauri's gtk: gtk-sys and gdk-sys link their C library once per graph (`links = "gtk-3"`, `"gdk-3"`).
   With tauri 2.13, on gtk 0.19, and 0.18 beside it Cargo could not resolve the lock at all (2026-12-05).
-- Linux builds two D-Bus stacks: twigo-netmon, which listens on the system bus, has zbus 6, since RUSTSEC-2026-0724 is fixed only from 6.9.0, and `tauri-plugin-opener` and `tauri-plugin-single-instance` require 5.
-  `deny.toml` ignores the advisory for the plugins, so it no longer says when twigo-netmon falls below 6.9.0.
+- Linux builds two D-Bus stacks: twigo-netmon has zbus 6, and `tauri-plugin-opener` and `tauri-plugin-single-instance` require 5, so an advisory on zbus moves both in the lock.
 - TLS takes aws-lc-rs alone: `rustls`, `hyper-rustls`, `tokio-rustls` and `rcgen` name it, and `kube` too, with its default features off, since they name `ring`.
   A crate that turns `ring` on beside it leaves rustls two providers, and `ClientConfig::builder()`, which kube's `rustls_client_config` calls for every client, then panics, as rustls picks a process default only when exactly one is on (`CryptoProvider::from_crate_features`, rustls 0.23.48).
   `cargo tree -i ring --target all` finds nothing; `Cargo.lock` still lists ring 0.17.14, which rustls-webpki's weak feature `ring?/alloc` keeps there unbuilt ([cargo#10801](https://github.com/rust-lang/cargo/issues/10801)).
