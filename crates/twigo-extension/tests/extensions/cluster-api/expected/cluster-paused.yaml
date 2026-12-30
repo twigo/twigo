@@ -60,3 +60,10 @@ page:
               namespace: fleet
               name: search-7qnkm
             text: DevCluster search-7qnkm
+actions:
+  resume:
+    note: What changed in it since it was paused is reconciled at once.
+    destructive: false
+    patch:
+      spec:
+        paused: false

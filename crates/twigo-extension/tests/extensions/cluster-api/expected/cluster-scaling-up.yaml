@@ -61,3 +61,12 @@ page:
               namespace: fleet
               name: payments-l6fmv
             text: DevCluster payments-l6fmv
+actions:
+  pause:
+    note: >-
+      Until it is resumed, Cluster API makes, replaces and removes none of its
+      machines.
+    destructive: false
+    patch:
+      spec:
+        paused: true

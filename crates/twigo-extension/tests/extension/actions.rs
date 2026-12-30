@@ -2,11 +2,11 @@ use std::collections::HashMap;
 
 use serde_json::{Value as Json, json};
 use twigo_extension::{
-    Body, Form, Given, Kind, Progress, Reader, Sight, Unwritten, User, Write, Written,
+    Body, Extension, Form, Given, Kind, Progress, Reader, Sight, Unwritten, User, Write, Written,
 };
 use twigo_ipc::{ActionWrites, FormField, FormInput};
 
-use crate::widget;
+use crate::{folders, widget};
 
 /// A kind with each thing an action can have.
 const SYNCED: &str = r#"
@@ -102,12 +102,16 @@ fn given<const N: usize>(values: [(&str, Json); N]) -> Given {
 
 /// What `then` makes of what the action's expressions see of `object`.
 fn seeing<T>(object: &Json, then: impl FnOnce(&Sight<'_>) -> T) -> T {
+    seeing_at("2026-12-26T12:00:00Z", object, then)
+}
+
+fn seeing_at<T>(now: &str, object: &Json, then: impl FnOnce(&Sight<'_>) -> T) -> T {
     let (lists, user) = (HashMap::new(), user());
     then(&Sight {
         object,
         lists: &lists,
         user: Some(&user),
-        now: "2026-12-26T12:00:00Z".parse().unwrap(),
+        now: now.parse().unwrap(),
     })
 }
 
@@ -555,6 +559,56 @@ fn a_followed_action_goes_on_until_it_says_how_it_ended() {
     let stop = kind.action("stop").unwrap();
     let progress = seeing(&object(), |sight| kind.progress(stop, sight, &write, None));
     assert_eq!(progress, Ok(Progress::Done), "nothing to follow");
+}
+
+#[test]
+fn a_rollout_of_the_example_ends_with_its_own_condition_and_not_the_one_before() {
+    let read = |file: &str| std::fs::read_to_string(folders().join("cluster-api").join(file));
+    let extension = Extension::read("cluster-api", &read("extension.yaml").unwrap()).unwrap();
+    let kind = extension
+        .kinds
+        .iter()
+        .find(|kind| kind.kind == "MachineDeployment")
+        .unwrap();
+    let rollout = kind.action("rollout").unwrap();
+    let example = read("examples/worker-group-available.yaml").unwrap();
+    let mut object = serde_saphyr::from_str::<Json>(&example).unwrap()["object"].take();
+    let after = "2026-12-26T20:00:00Z";
+    let write = |object: &Json| {
+        seeing_at(after, object, |sight| {
+            kind.write(rollout, sight, &Given::new())
+        })
+    };
+    let written = write(&object).unwrap();
+    let progress = |object: &Json| {
+        seeing_at(after, object, |sight| {
+            kind.progress(rollout, sight, &written, None)
+        })
+    };
+    object["spec"]["rollout"] = json!({ "after": after });
+    let running = |text: &str| Ok(Progress::Running(Some(text.to_owned())));
+    assert_eq!(
+        progress(&object),
+        running("Waiting for the rollout to start")
+    );
+    let mut went = |status: &str, at: &str, new: u32| {
+        object["status"]["upToDateReplicas"] = json!(new);
+        let conditions = object["status"]["conditions"].as_array_mut().unwrap();
+        let rolling = conditions
+            .iter_mut()
+            .find(|condition| condition["type"] == "RollingOut")
+            .unwrap();
+        rolling["status"] = json!(status);
+        rolling["lastTransitionTime"] = json!(at);
+        let offered = write(&object).is_ok();
+        assert_eq!(offered, status == "False", "one rollout at a time");
+        progress(&object)
+    };
+    assert_eq!(
+        went("True", "2026-12-26T20:00:09Z", 1),
+        running("1 of 3 machines are new")
+    );
+    assert_eq!(went("False", "2026-12-26T20:04:00Z", 3), Ok(Progress::Done));
 }
 
 #[test]
