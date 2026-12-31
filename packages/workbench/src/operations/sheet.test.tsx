@@ -73,7 +73,7 @@ const form = (
   inputs: FormInput[],
   rest: Partial<ActionForm> = {},
 ): ActionForm => ({
-  title: "Sync",
+  question: "Sync: widget web in shop on dev",
   refused: null,
   inputs,
   faults: [],
@@ -314,14 +314,20 @@ test("an earlier plan that answers first neither shows nor enables", async () =>
 });
 
 test("an input that another brings is asked with it, and only what the person touched is sent", async () => {
-  const which = input("objects", "Which", {
-    kind: "choices",
-    value: [],
-    options: [
-      { value: { name: "api" }, text: "api", detail: "Deployment" },
-      { value: { name: "cache" }, text: "cache", detail: "Service" },
-    ],
-  });
+  const which = (value: unknown[]) =>
+    input(
+      "objects",
+      "Which",
+      {
+        kind: "choices",
+        value,
+        options: [
+          { value: { name: "api" }, text: "api", detail: "Deployment" },
+          { value: { name: "cache" }, text: "cache", detail: "Service" },
+        ],
+      },
+      { required: true },
+    );
   const { forms, plans } = await opened();
   await forms.answer(0, form([REVISION, SCOPE]));
   await plans.answer(0, planned(1, "scope: all"));
@@ -329,20 +335,25 @@ test("an input that another brings is asked with it, and only what the person to
 
   fireEvent.click(screen.getByRole("button", { name: "Choose" }));
   expect(forms.request(1)).toEqual({ ...ASKED, inputs: { scope: "some" } });
-  await forms.answer(1, form([REVISION, SCOPE, which], { ready: false }));
+  await forms.answer(1, form([REVISION, SCOPE, which([])], { ready: false }));
   expect(plans.count).toBe(1);
   expect(lines()).toEqual([]);
   expect(confirm()).toHaveProperty("disabled", true);
   expect(dialog().textContent).toContain(
     "What it would write shows once the form is filled in.",
   );
+  expect(within(dialog()).getByRole("heading").textContent).toBe(
+    "Sync: widget web in shop on dev",
+  );
 
-  const list = screen.getByRole("group", { name: /Which/ });
+  const list = screen.getByRole("group", { name: "Which required" });
   fireEvent.click(within(list).getByRole("checkbox", { name: /api/ }));
   expect(forms.request(2)).toEqual({
     ...ASKED,
     inputs: { scope: "some", objects: [{ name: "api" }] },
   });
+  await forms.answer(2, form([REVISION, SCOPE, which([{ name: "api" }])]));
+  expect(screen.getByRole("group", { name: "Which 1 of 2" })).toBeDefined();
 });
 
 test("a long list counts what is chosen past its filter, whose Enter confirms nothing and whose first Escape only empties it", async () => {

@@ -1396,7 +1396,7 @@ async fn a_form_asks_with_each_objects_defaults_and_says_why_it_cannot_be() {
         .form(kit.request("sync", &["web"], json!({})))
         .await
         .unwrap();
-    assert_eq!(form.title, "Sync");
+    assert_eq!(form.question, "Sync: widget web in shop on kind-a");
     assert_eq!((form.refused.as_deref(), form.ready), (None, true));
     let names: Vec<&str> = form
         .inputs

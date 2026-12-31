@@ -167,7 +167,9 @@ pub struct ActionRequest {
 /// What an action asks before it is planned, for the values given so far.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct ActionForm {
-    pub title: String,
+    /// What is asked, as `Sync: widget web in shop on dev`, until a plan says
+    /// it of the objects it is for.
+    pub question: String,
     /// Why it cannot be done with any of the objects now, none where it can.
     pub refused: Option<String>,
     /// The inputs to show, in their order. One that several objects have

@@ -275,7 +275,7 @@ function ChoiceList({
   const chose =
     value === null
       ? EACH
-      : options.length > 0
+      : options.length > 0 && !(input.required && chosen.size === 0)
         ? `${chosen.size.toLocaleString("en")} of ${options.length.toLocaleString("en")}`
         : undefined;
   const shown = filtered(

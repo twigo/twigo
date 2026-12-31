@@ -149,7 +149,7 @@ const REVISION: FormInput = {
   problem: null,
 };
 const FORM: ActionForm = {
-  title: "Sync",
+  question: "Sync: deployment payments-api in payments on prod-eu",
   refused: null,
   inputs: [REVISION],
   faults: [],

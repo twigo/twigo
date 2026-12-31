@@ -26,7 +26,12 @@ export type Ack = { id: SubscriptionId, seq: number, };
 /**
  * What an action asks before it is planned, for the values given so far.
  */
-export type ActionForm = { title: string, 
+export type ActionForm = { 
+/**
+ * What is asked, as `Sync: widget web in shop on dev`, until a plan says
+ * it of the objects it is for.
+ */
+question: string, 
 /**
  * Why it cannot be done with any of the objects now, none where it can.
  */

@@ -2937,7 +2937,7 @@ interface Command extends CommandDescriptor {
   - A rollback, as an apply, plans from a preview the person has read: `rollback_preview` dry-runs kubectl's request and keeps what it prepared under a `PreviewId` for the page, and `PlanRequest::Rollback` takes it (6.5).
   - What an extension says can be done with an object of its kind (5.4): `PlanRequest::Extension` names the extension, the action, the objects and what the person filled in, and the plan holds the server's dry run of each write as the lines of YAML that change (`Plan::dry_run`), so the dialog that asks is the preview, with none beside it: a changed input is a new plan.
     `extension_action_form` answers what the action asks for the values given so far.
-    The dialog (`packages/workbench/src/operations`) opens at once under the action's title, asks for the form, and while the form is `ready` for the plan, anew after each change, and after a key in a field once typing rests for 300 ms.
+    The dialog (`packages/workbench/src/operations`) opens at once under the action's title, asks for the form, which says what it is asked of, and while the form is `ready` for the plan, anew after each change, and after a key in a field once typing rests for 300 ms.
     Only what was asked last counts, whatever order the answers come in, and a plan that is replaced or left is cancelled.
     Its button, and Enter, run only the plan on screen that was made for the values on screen: while a newer one is on its way the old lines stay, dimmed, and the button waits.
     A name is typed for one plan, and the next one asks for it again.

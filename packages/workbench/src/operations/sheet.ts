@@ -50,7 +50,7 @@ export class ActionSheet {
 
   constructor(
     readonly asked: ActionAsked,
-    /** The action's own title, which stands until a plan asks its question. */
+    /** The action's own title, which stands until its form comes. */
     readonly title: string,
     /** Whether the action has a form. */
     readonly asks: boolean,

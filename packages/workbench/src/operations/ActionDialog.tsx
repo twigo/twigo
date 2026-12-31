@@ -46,7 +46,7 @@ export function ActionDialog({
             accent: contextAccent(colors.of(context)),
           }),
         })}
-      question={plan?.question ?? sheet.title}
+      question={plan?.question ?? form?.question ?? sheet.title}
       lead={
         <div
           className={cn(

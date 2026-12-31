@@ -298,6 +298,13 @@ fn what(targets: &[Target], words: &str) -> String {
     }
 }
 
+/// `Sync: widget web in shop on dev`, with what is `made` for it, if that is to be said.
+fn question(title: &str, targets: &[Target], words: &str, made: &str) -> String {
+    let context = &targets[0].context;
+    let (what, place) = (what(targets, words), place(targets));
+    format!("{title}: {what}{place}{made} on {context}")
+}
+
 /// Who the API server says the person is.
 async fn person(clients: &Clients) -> Result<User, IpcError> {
     let review = json!({ "apiVersion": "authentication.k8s.io/v1", "kind": "SelfSubjectReview" });
@@ -375,8 +382,9 @@ pub(crate) async fn form(core: &Core, request: ActionRequest) -> Result<ActionFo
     let context = targets[0].context.clone();
     let (kind, at) = find(core, &of, &targets[0].resource, &inputs)?;
     let action = &kind.actions[at];
+    let question = question(&action.title, &targets, &kind_words(&kind.kind), "");
     let blank = |refused| ActionForm {
-        title: action.title.clone(),
+        question,
         refused,
         inputs: Vec::new(),
         faults: Vec::new(),
@@ -708,7 +716,7 @@ pub(crate) async fn extension(
 
     let targets: Vec<Target> = each.iter().map(|each| each.target.clone()).collect();
     let (title, words) = (act.title().to_owned(), act.words());
-    let (what, place) = (what(&targets, &words), place(&targets));
+    let what = what(&targets, &words);
     // Of the new objects that do not go where the objects they are for are.
     let elsewhere = each.iter().filter_map(|each| {
         let namespace = match goes {
@@ -748,7 +756,7 @@ pub(crate) async fn extension(
         _ => String::new(),
     };
     Ok(Planned {
-        question: format!("{title}: {what}{place}{made} on {context}"),
+        question: question(&title, &targets, &words, &made),
         confirm: title.clone(),
         doing: format!("{title}: {what}"),
         destructive,
