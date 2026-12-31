@@ -325,6 +325,7 @@ An action that writes to `rbac.authorization.k8s.io`, `admissionregistration.k8s
 With `many` the person fills in one form and confirms once, and your expressions are computed for each object.
 One whose `when` is false is left out and named, and one whose write fails leaves the others sent.
 A `note` that is not the same for all is said of each object by its name.
+While Twigo sends, it says how many it has changed, and the person can stop it: what is under way is let through, the rest stays as it was, and nothing is followed.
 
 Actions are for a person: an agent's answer has none of them.
 

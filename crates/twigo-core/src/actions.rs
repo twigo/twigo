@@ -303,21 +303,21 @@ pub(crate) async fn lost(attempt: usize) {
 }
 
 /// What a run's check of the object it just read decides.
-pub(crate) enum Check<T> {
+pub(crate) enum Check<T, E = Finished> {
     /// Write as of that read, keeping what the check read beside it.
     Write(T),
-    /// End the run without writing, as it says.
-    End(Finished),
+    /// End without writing, as it says.
+    End(E),
 }
 
 /// How a write as of a read went.
-pub(crate) enum AsOf<T> {
+pub(crate) enum AsOf<T, E = Finished> {
     /// The server's answer to the write, and what the check kept.
     Written {
         answer: Value,
         kept: T,
     },
-    Ended(Finished),
+    Ended(E),
 }
 
 /// Reads the object at `read`, which `check` refuses, ends the run on or
@@ -325,7 +325,7 @@ pub(crate) enum AsOf<T> {
 /// resourceVersion, so a write in between makes it fail with a `409`
 /// instead of being lost to it. A write that lost reads again, up to
 /// [`ATTEMPTS`] times, before the run gives up with `changing`.
-pub(crate) async fn write_as_of<T, Checked>(
+pub(crate) async fn write_as_of<T, E, Checked>(
     clients: &Clients,
     read: &str,
     patched: &str,
@@ -333,9 +333,9 @@ pub(crate) async fn write_as_of<T, Checked>(
     patch: &Value,
     mut check: impl FnMut(Value) -> Checked,
     changing: IpcError,
-) -> Result<AsOf<T>, IpcError>
+) -> Result<AsOf<T, E>, IpcError>
 where
-    Checked: Future<Output = Result<Check<T>, IpcError>>,
+    Checked: Future<Output = Result<Check<T, E>, IpcError>>,
 {
     let mut patch = patch.clone();
     for attempt in 0..ATTEMPTS {

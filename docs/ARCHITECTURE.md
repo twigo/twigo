@@ -2488,7 +2488,7 @@ A toast about a space or a context leads with that space's tile, which `notify` 
 The toasts exist; the centre does not yet.
 Every long operation reports progress from Rust: drain, apply, Helm.
 A command's run tells how it goes over the channel of `command_execute` (5.1).
-One that takes a while, as it waits for a deleted namespace to go, is said among what waits until it ends (4.1); a toast says how it ended, and an error waits to be read.
+One that takes a while, as it waits for a deleted namespace to go or changes many objects, `Grow: changed 16 of 36 widgets; 1 failed`, is said among what waits until it ends (4.1); a toast says how it ended, and an error waits to be read.
 Its button in the menu reads Stop while a stop keeps something from being sent, and Stop waiting where that only ends the wait for what was sent (`OperationEvent::Running`, [decision](decisions/command-bus.md)).
 An action with an undo ends in a toast that offers it for as long as it lasts, a bar running down under it, and ⌘Z in the list does the same (6.4).
 A toast has one button beside Dismiss, and `more` after it where a message comes with several ways to go on, as a problem of Twigo's own files does (4.10); `notify.dismiss(key)` takes a toast away by its key, as a kubeconfig file's warning goes when the file reads well again.
@@ -2952,7 +2952,7 @@ interface Command extends CommandDescriptor {
     A drain therefore evicts no pod that came on its node after its plan: one still running stops it, the node cordoned, with the pods named and the way on, a drain planned again, and one that has finished it leaves and names in its result, as it holds nothing on the node.
     The one exception is a dry run that the gate takes for a write, of an apply's preview or of an extension's action as it is planned (6.4).
     A delete or a drain that waits for its objects to go says that it cannot watch them once the context reaches another cluster, since what that one holds says nothing of them.
-  - `command_cancel` drops a plan, or stops a run where stopping leaves what it sent standing, as the wait for a deleted object to go.
+  - `command_cancel` drops a plan, or stops a run where stopping leaves what it sent standing: between two objects, or in the wait for a deleted object to go.
   - Args are resource references (`ResourceRef`), never full objects.
     What a command still needs is asked in quick access, as VS Code's input box: scale's replicas, prefilled with what the row says.
 - **A command says what it needs and what it sends**, beside its enablement:

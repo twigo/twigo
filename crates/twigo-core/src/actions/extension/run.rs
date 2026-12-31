@@ -1,7 +1,10 @@
 //! Sends the writes that a plan showed, and follows what they were written to
 //! until the extension says how it ended.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
+use std::future::ready;
+use std::iter;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use futures::StreamExt;
@@ -57,20 +60,13 @@ enum State {
 impl Run {
     pub(super) async fn run(self, cx: RunCx) -> Result<Finished, IpcError> {
         let clients = cx.clients(self.goes.nothing()).await?;
-        let sending: Vec<_> = (self.each.iter())
-            .map(|each| self.send(&clients, each))
-            .collect();
-        let sent: Vec<_> = stream::iter(sending).buffered(AT_ONCE).collect().await;
-        let (mut taken, mut failed) = (Vec::new(), Vec::new());
-        for (each, sent) in self.each.iter().zip(sent) {
-            match sent {
-                Ok(sent) => taken.push(sent),
-                Err(error) => failed.push((each, error)),
-            }
+        let (taken, mut failed) = self.send_all(&clients, &cx.progress).await;
+        let wrote = self.wrote(taken.len(), taken.first());
+        if taken.len() + failed.len() < self.each.len() {
+            return Ok(self.stopped(&format!("; it {wrote}"), &failed));
         }
         if taken.is_empty() || !self.act.action().follows() {
-            let told = format!("{} {}", self.sent(), self.named(taken.len(), taken.first()));
-            return self.finished(told, &failed);
+            return self.finished(wrote, &failed);
         }
         let told = Told {
             run: &self,
@@ -102,19 +98,12 @@ impl Run {
                 State::Under(_) | State::Untold(_) => left += 1,
             }
         }
-        let title = self.act.title();
         if stopped {
             let left = match self.each.len() {
                 1 => self.named(1, taken.first()),
                 _ => counted(left, &self.noun()),
             };
-            return Ok(Finished::Stopped {
-                text: format!("{title}: stopped following {left}; what was sent stands"),
-                failed: failed
-                    .iter()
-                    .map(|(each, error)| named(each, error))
-                    .collect(),
-            });
+            return Ok(self.stopped(&format!(" following {left}; what was sent stands"), &failed));
         }
         let only = taken.first();
         let text = match (self.each.len(), unseen) {
@@ -141,6 +130,12 @@ impl Run {
         }
     }
 
+    /// What the server took, as [`Run::named`] names it: `changed 2 of 3
+    /// widgets`.
+    fn wrote(&self, count: usize, only: Option<&Sent<'_>>) -> String {
+        format!("{} {}", self.sent(), self.named(count, only))
+    }
+
     /// The words of the kind it writes: `widget`.
     fn noun(&self) -> String {
         match &self.act.action().writes {
@@ -163,6 +158,16 @@ impl Run {
         }
     }
 
+    /// The end of a run that was stopped, which `told` goes on to say.
+    fn stopped(&self, told: &str, failed: &[(&Each, IpcError)]) -> Finished {
+        Finished::Stopped {
+            text: format!("{}: stopped{told}", self.act.title()),
+            failed: (failed.iter())
+                .map(|(each, error)| named(each, error))
+                .collect(),
+        }
+    }
+
     /// The end of the run, which `told` says, with each failure where there
     /// are several objects, and the failure alone where there is one.
     fn finished(&self, told: String, failed: &[(&Each, IpcError)]) -> Result<Finished, IpcError> {
@@ -179,9 +184,77 @@ impl Run {
         }
     }
 
-    /// Sends the plan's write for one object, as of a read of it that comes to
-    /// the same write.
-    async fn send<'a>(&self, clients: &Clients, each: &'a Each) -> Result<Sent<'a>, IpcError> {
+    /// Sends the plan's writes, and of several tells after each answer how far
+    /// it has come: those the server took, and those that failed, both in the
+    /// plan's order. A stop keeps back what has not gone out, which is in
+    /// neither, and lets the rest answer, so the run knows what stands.
+    async fn send_all<'a>(
+        &'a self,
+        clients: &Clients,
+        progress: &Progress,
+    ) -> (Vec<Sent<'a>>, Vec<(&'a Each, IpcError)>) {
+        let mut rest = self.each.iter().enumerate();
+        let sends = iter::from_fn(|| {
+            let (at, each) = rest.next().filter(|_| !progress.stopping())?;
+            Some(async move { Some((at, self.send(clients, progress, each).await?)) })
+        });
+        let mut answers = stream::iter(sends)
+            .buffer_unordered(AT_ONCE)
+            .filter_map(ready);
+        let (mut taken, mut failed) = (BTreeMap::new(), BTreeMap::new());
+        while taken.len() + failed.len() < self.each.len() {
+            if self.each.len() > 1 {
+                let title = self.act.title();
+                let wrote = self.wrote(taken.len(), None);
+                progress.sending(match failed.len() {
+                    0 => format!("{title}: {wrote}"),
+                    failed => format!("{title}: {wrote}; {failed} failed"),
+                });
+            }
+            match answers.next().await {
+                Some((at, Ok(sent))) => {
+                    taken.insert(at, sent);
+                }
+                Some((at, Err(error))) => {
+                    failed.insert(at, (&self.each[at], error));
+                }
+                None => break,
+            }
+        }
+        (
+            taken.into_values().collect(),
+            failed.into_values().collect(),
+        )
+    }
+
+    /// Sends the plan's write for one object; none where a stop kept it from
+    /// going out, whatever came of its read.
+    async fn send<'a>(
+        &self,
+        clients: &Clients,
+        progress: &Progress,
+        each: &'a Each,
+    ) -> Option<Result<Sent<'a>, IpcError>> {
+        let went = AtomicBool::new(false);
+        let goes = || {
+            let goes = !progress.stopping();
+            went.fetch_or(goes, Relaxed);
+            goes
+        };
+        match self.write(clients, each, goes).await {
+            Err(_) if progress.stopping() && !went.load(Relaxed) => None,
+            sent => sent.transpose(),
+        }
+    }
+
+    /// Writes one object as of a read of it that comes to the plan's write;
+    /// none where `goes`, asked right before each try, holds it back.
+    async fn write<'a>(
+        &self,
+        clients: &Clients,
+        each: &'a Each,
+        goes: impl Fn() -> bool,
+    ) -> Result<Option<Sent<'a>>, IpcError> {
         let (answer, object) = match self.goes {
             Goes::Patch { .. } => {
                 let path = strictly(&each.path, false);
@@ -191,27 +264,36 @@ impl Run {
                     &path,
                     super::MERGE_PATCH,
                     &each.body,
-                    async |object| self.held(each, object).await.map(Check::Write),
+                    async |object| {
+                        let object = self.held(each, object).await?;
+                        Ok(match goes() {
+                            true => Check::Write(object),
+                            false => Check::End(()),
+                        })
+                    },
                     kept_changing(&each.what),
                 );
                 match written.await? {
                     AsOf::Written { answer, kept } => (answer, kept),
-                    AsOf::Ended(_) => unreachable!("the check never ends the run"),
+                    AsOf::Ended(()) => return Ok(None),
                 }
             }
             Goes::Create(_) => {
                 let object = self.held(each, get(clients, &each.target.path).await?);
                 let object = object.await?;
+                if !goes() {
+                    return Ok(None);
+                }
                 let answer = clients.api.request(each.request(false, &each.body)).await;
                 let refused = |error| not_taken(self.act.title(), &error);
                 (answer.map_err(refused)?, object)
             }
         };
-        Ok(Sent {
+        Ok(Some(Sent {
             each,
             object,
             answer: Arc::new(answer),
-        })
+        }))
     }
 
     /// The object as the run read it, refused where it is not the plan's, or

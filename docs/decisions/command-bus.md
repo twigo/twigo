@@ -50,7 +50,7 @@ Nor does a patch that comes out the same do the same: a literal list replaces wh
 So the run holds what the patch replaces as well, a parent that was not there told from one that was, and what it does not touch costs only another try.
 It holds the values and not the lines of the diff, which come from the whole object drawn as text, while the values are read off the patch's own paths.
 
-A request that is cut short leaves unknown whether the server took it, so a stop waits for the answers under way.
+A request that is cut short leaves unknown whether the server took it, so a stop waits for the answers under way, eight at most of an extension's action.
 One word for every run would promise a person who stops a delete's wait that the objects stay, while the server goes on deleting them.
 
 An undo cannot hold to the resourceVersion its own write left: status moves it within a second (a scale's went 873 to 888 on kind 1.37, 2026-11-08).

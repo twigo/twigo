@@ -52,6 +52,7 @@ Findings that belong to no step yet.
   - A custom resource that no extension says `owns` of says None under Owns in its Tree tab, and its delete's plan lists nothing as going with it, whatever its controller made: the kinds to read come from Twigo's table (`twigo_kinds::Kind::makes`) and the extensions alone.
 - Actions of extensions (`twigo_core::actions::extension`, ARCHITECTURE 5.3):
   - A plan of several objects reads and dry-runs each, and a run that follows them holds a watch of each until it ends, so an action on hundreds of marked rows takes hundreds of the context's streams.
+  - A window reloaded while a run changes several objects stops it before the rest, which the audit log records but the page cannot show.
   - The checker evaluates no `follow`, so one that fails or is never true shows only on a cluster.
 - Overviews (`twigo_describe`, ARCHITECTURE 4.3):
   - A CronJob shows its last schedule and last success but not its next run, which needs its schedule read in its time zone.
