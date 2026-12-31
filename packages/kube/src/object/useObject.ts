@@ -61,12 +61,13 @@ export function objectQuery(
 }
 
 /**
- * The resource of the object a link points at, found in the space's
- * resources by its group and kind, its version preferred.
+ * The resource of a group's kind, such as the object's a link points at, its
+ * version preferred where one is named.
  */
 export function refResource(
   resources: readonly Resource[],
-  target: Pick<ObjectRef, "group" | "version" | "kind">,
+  target: Pick<ObjectRef, "group" | "kind"> &
+    Partial<Pick<ObjectRef, "version">>,
 ): Resource | undefined {
   const candidates = resources.filter(
     (resource) =>

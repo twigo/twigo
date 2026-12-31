@@ -7,6 +7,7 @@ import type {
 } from "@twigo/protocol";
 import { useChanges, useEditorShown, useWorkbench } from "@twigo/workbench";
 import { isSectioned, kindKey, likelyResource, pluralTitle } from "../kinds";
+import { refResource } from "../object/useObject";
 import type { ListServices } from "../services";
 import { listUri } from "../uri";
 import { addedBy, type Allowed } from "./allowed";
@@ -49,9 +50,7 @@ export function usePage(
       (spoken) => spoken.group === group && spoken.kind === kind,
     );
     if (own) return title(own);
-    const found = served?.find(
-      (resource) => resource.gvr.group === group && resource.kind === kind,
-    );
+    const found = served && refResource(served, { group, kind });
     return pluralTitle(kind, found?.gvr.resource ?? likelyResource(kind));
   };
   return {

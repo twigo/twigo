@@ -28,6 +28,7 @@ import type {
 import type { ActionGroups } from "@twigo/ui";
 import type { Lookup, Workbench } from "@twigo/workbench";
 import { pluralTitle } from "../kinds";
+import { refResource } from "../object/useObject";
 import type { ListServices } from "../services";
 import {
   onMarked,
@@ -130,9 +131,7 @@ export function registerExtensionActions(
     for (const { id } of workbench.spaces.list) {
       const loaded = discovery.last(id);
       if (loaded?.state !== "ready") continue;
-      const found = loaded.value.find(
-        (resource) => resource.gvr.group === group && resource.kind === kind,
-      );
+      const found = refResource(loaded.value, { group, kind });
       if (found) return found;
     }
     return undefined;
