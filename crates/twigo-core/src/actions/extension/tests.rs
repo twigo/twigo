@@ -1138,9 +1138,14 @@ async fn a_new_object_elsewhere_says_where() {
             "widgets/api in shop, a new WidgetBackup in vault",
         ),
         (
+            &["web", "api"],
+            "Act: 2 widgets in shop, a new WidgetBackup in 2 namespaces on kind-a",
+            "2 widgets in shop, a new WidgetBackup in 2 namespaces",
+        ),
+        (
             &["web", "api", "job"],
-            "Act: 3 widgets in shop, a new WidgetBackup in 2 namespaces on kind-a",
-            "3 widgets in shop, a new WidgetBackup in 2 namespaces",
+            "Act: 3 widgets in shop, a new WidgetBackup in 3 namespaces on kind-a",
+            "3 widgets in shop, a new WidgetBackup in 3 namespaces",
         ),
     ] {
         let plan = kit.plan("act", names, json!({})).await.unwrap();

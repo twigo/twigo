@@ -522,6 +522,14 @@ struct Each {
 }
 
 impl Each {
+    /// The namespace of what it writes.
+    fn goes_to(&self, goes: &Goes) -> Option<&str> {
+        match goes {
+            Goes::Create(_) => self.body["metadata"]["namespace"].as_str(),
+            Goes::Patch { .. } => self.target.namespace.as_deref(),
+        }
+    }
+
     fn attributes(&self) -> Attributes {
         Attributes::request(self.method.clone(), &self.path)
     }
@@ -717,15 +725,13 @@ pub(crate) async fn extension(
     let targets: Vec<Target> = each.iter().map(|each| each.target.clone()).collect();
     let (title, words) = (act.title().to_owned(), act.words());
     let what = what(&targets, &words);
-    // Of the new objects that do not go where the objects they are for are.
-    let elsewhere = each.iter().filter_map(|each| {
-        let namespace = match goes {
-            Goes::Create(_) => each.body["metadata"]["namespace"].as_str(),
-            Goes::Patch { .. } => None,
-        };
-        namespace.filter(|namespace| each.target.namespace.as_deref() != Some(namespace))
-    });
-    let elsewhere = within(elsewhere);
+    // Said once one new object does not go where the object it is for is.
+    let apart = |each: &Each| each.goes_to(&goes) != each.target.namespace.as_deref();
+    let elsewhere = if each.iter().any(apart) {
+        within(each.iter().filter_map(|each| each.goes_to(&goes)))
+    } else {
+        String::new()
+    };
     let mut consequences = notes(&each);
     if !gone.is_empty() {
         consequences.push(format!(
