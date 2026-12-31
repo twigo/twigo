@@ -67,7 +67,8 @@ Those are facts to compute from objects the core has read already.
 - An action cannot call a product's API, write two objects, or ask for something to be looked up while the person types; and a file that is there can offer a person a write that is wrong for their cluster, which the dialog's dry run, the friction and the context's mode stand before.
   What an action creates is any kind but a Secret, so a grant (`rbac.authorization.k8s.io`) can be one: the person's own rights and the dialog, which shows the object whole, are what hold it.
 - A follow trusts its author's `done`: one that is true too early ends the run too early, and one that is never true goes on until the person stops it.
-- The run holds the plan's lists as they were read, so it does not see another object that changed between the dialog and the write.
+- The run holds the plan's lists as they were read, so it does not see another object that changed between the dialog and the write, and a follow, which would wait for one in vain, reads none.
+- A `note` that quotes a status its controller keeps writing costs the person a refusal, since what they confirmed has to hold as the write goes out.
 - A list's rule sees only what the server prints, since lists are kept as Table rows (ARCHITECTURE 3.3), so what an operator does not print cannot be a row's health.
 
 ## What it replaces

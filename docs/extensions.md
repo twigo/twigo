@@ -288,7 +288,9 @@ actions:
 
 An action is one write that you declare and a person asks for: a `patch` of the object, or a `create` of one new object.
 Twigo opens a dialog with what you ask, sends the write to the API server as a dry run, shows what would change, and writes it once the person confirms.
-It always asks, and what it sends is what it showed: when the object has changed by then so that your expressions would write something else, or `when` no longer holds, it sends nothing and says so.
+It always asks, and what it sends is what it showed.
+It sends nothing, and says so, where the object has changed by then so that your expressions would write something else or say another `note`, so that a `patch` would replace another value than it showed, or so that `when` does not hold.
+Any other change of the object is no hindrance, so keep a status that its controller writes often out of a `note`.
 
 A person finds it in the object's row of actions, in the menu of a row of a list, in the command palette, and with `many` over the rows they marked.
 The object's page offers it only while `when` holds; a list does not read the object, so it offers every action of the kind, and the dialog says why one cannot be done.

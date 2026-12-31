@@ -1,6 +1,7 @@
 //! Sends the writes that a plan showed, and follows what they were written to
 //! until the extension says how it ended.
 
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use futures::future::join_all;
@@ -13,7 +14,7 @@ use twigo_kube::client::Clients;
 use super::super::{
     AsOf, Check, Found, Target, counted, find, get, kind_words, same, sentence, write_as_of,
 };
-use super::{Act, Each, Goes, by_name, kept_changing, not_taken, strictly};
+use super::{Act, Each, Goes, kept_changing, not_taken, replaced, strictly};
 use crate::bus::{Finished, Progress, RunCx};
 
 pub(super) struct Run {
@@ -57,7 +58,7 @@ impl Run {
                 Err(error) => failed.push((each, error)),
             }
         }
-        if !self.act.action().follows() {
+        if taken.is_empty() || !self.act.action().follows() {
             let told = format!("{} {}", self.sent(), self.named(taken.len(), taken.first()));
             return self.finished(told, &failed);
         }
@@ -204,17 +205,25 @@ impl Run {
     }
 
     /// The object as the run read it, refused where it is not the plan's, or
-    /// where the action would not write now what the plan showed.
+    /// where the action would not write now what the plan showed, over what it
+    /// showed.
     async fn held(&self, each: &Each, object: Value) -> Result<Arc<Value>, IpcError> {
         let nothing = self.goes.nothing();
         same(&object, &each.uid, &each.what, nothing)?;
         let object = Arc::new(object);
         let planned = &each.write;
         let why = match self.act.write(&object, &each.lists).await {
-            Ok(write) if write.body == planned.body && write.destructive == planned.destructive => {
-                return Ok(object);
+            Ok(write)
+                if write.body != planned.body
+                    || write.note != planned.note
+                    || write.destructive != planned.destructive =>
+            {
+                "the write would be another now".to_owned()
             }
-            Ok(_) => "the write would be another now".to_owned(),
+            Ok(write) if replaced(&object, &write.body) != each.replaced => {
+                "what the write replaces is another now".to_owned()
+            }
+            Ok(_) => return Ok(object),
             Err(Unwritten::NotOffered) => "the action is not offered for it now".to_owned(),
             Err(why) => self.act.unwritten("it", &why).message,
         };
@@ -310,10 +319,11 @@ impl Run {
     /// and whether that is how it ended.
     async fn look(&self, sent: &Sent<'_>, now: Arc<Value>, tell: &impl Fn(State)) -> bool {
         let (act, object) = (Arc::clone(&self.act), Arc::clone(&sent.object));
-        let (lists, write) = (Arc::clone(&sent.each.lists), Arc::clone(&sent.each.write));
+        let write = Arc::clone(&sent.each.write);
         let creates = matches!(self.goes, Goes::Create(_));
         let going = twigo_panic::blocking(move || {
-            let lists = by_name(&lists);
+            // No follow reads one, since they stay as the plan read them.
+            let lists = HashMap::new();
             let (object, created) = if creates {
                 (&object, Some(&*now))
             } else {

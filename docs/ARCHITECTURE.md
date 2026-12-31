@@ -2938,7 +2938,7 @@ interface Command extends CommandDescriptor {
     Only what was asked last counts, whatever order the answers come in, and a plan that is replaced or left is cancelled.
     Its button, and Enter, run only the plan on screen that was made for the values on screen: while a newer one is on its way the old lines stay, dimmed, and the button waits.
     A refusal stands where the lines would, beside the form, `unmarked` asks what the context is and `read-only` offers the unlock, as elsewhere (6.4).
-    The run reads each object again and computes the write again, with the inputs, the lists, the person and the time of the plan; it sends the plan's own bytes, as of that read, only where the two writes are the same, the action still holds and the object has the plan's uid, and else ends with `action.object-changed`.
+    The run reads each object again and computes the write again, with the inputs, the lists, the person and the time of the plan; it sends the plan's own bytes, as of that read, only where the two writes are the same, with the author's `note` and `destructive`, what stands at each path the patch writes is what stood there at the plan, the action still holds and the object has the plan's uid, and else ends with `action.object-changed`.
     So a status that moves on costs another try, and nothing goes out that the dialog did not show.
   - A change of a context's protection: the person's mode, the type they mark it as, and an unlock (6.4), which send nothing to a cluster, and starting over from the person's protection file that cannot be read (4.8), which acts on no context.
   - Each is an action of the command bus in `twigo-core`, planned first through `command_plan`.
@@ -3182,6 +3182,7 @@ It is a file of declarations, with a logo and examples beside it, and what it ha
   Every one asks in a dialog, and one its author calls destructive asks for a name typed (6.4), so no word of an extension makes a write go out at once.
   Of several objects each has a write of its own, computed for it: one the action does not hold for is left out and named, and one that fails leaves the others sent.
   A run follows the object it wrote, or made, through the hub until the author's `done` or `failed` says how it ended, looking first at what the server answered and then only at what is as new; it has no time limit, and an object that goes meanwhile ends it as `target.gone`.
+  A run of which the server took nothing follows nothing and ends as the failure it is.
   It has no undo: the core cannot know what puts back what a controller did.
 - **No Secret.**
   One that names Secrets as a kind, in its reads or as what an action makes is refused, so no expression sees or writes a value of theirs.

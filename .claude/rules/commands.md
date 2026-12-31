@@ -19,5 +19,5 @@ paths:
 - A rule of the bus is tested on `Bus` alone, through the `Kit` of `crates/twigo-core/src/bus/tests.rs`: a policy of its own, its clients over a `Script`, no core; an action is tested end to end over a core.
 - Its kubectl command does what it does: `crates/twigo-core/tests/live/bus/` runs it on kind.
 - A plan sends no write before the confirmation: the exact objects it lists come from reads, never from a server dry-run of a DELETE, an eviction or a scale, which the gate takes for a write.
-  The one dry run a plan sends is of an extension's action, which its dialog shows, with the clients of `PlanCx::previewing` for each and after `authorize`; the run sends the bytes that dry run showed, or nothing.
+  The one dry run a plan sends is of an extension's action, which its dialog shows, with the clients of `PlanCx::previewing` for each and after `authorize`; the run sends the bytes that dry run showed, over the values they replaced there, or nothing.
 - An action an undo can put back ends with what reverts it, which holds to the object's generation, or to the field it set where there is none, and never to the resourceVersion of its own write.

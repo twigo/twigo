@@ -15,7 +15,7 @@ Decided 2026-11-07 with the command bus (ARCHITECTURE 5.1, 6.4).
 - The kubectl command a dialog shows does what the action does: `crates/twigo-core/tests/live/bus/` runs each on kind.
 - A plan lists the exact objects it acts on and those that follow by reading them, and sends no write before the confirmation (decided 2026-11-08).
   An extension's action is the one whose plan dry-runs its write, a merge patch or a create, so that the dialog shows what the API server makes of it (decided 2026-12-31).
-- The run of an extension's action reads the object again and computes the write again, and sends the plan's own bytes only where the two are the same (decided 2026-12-31).
+- The run of an extension's action reads the object again and computes the write again, and sends the plan's own bytes only where the two are the same, with what the author says of them, and what stands at each path the patch writes is what stood there at the plan (decided 2026-12-31).
 - Scale, cordon and suspend end with what reverts them: for 30 s the space's last action can be put back, from its toast or ⌘Z, refused once anyone else changed the object (decided 2026-11-08).
   So does a rollback to a revision: its undo rolls back to the revision the workload ran at the preview, by that revision's object, and is refused where that revision is gone (decided 2026-12-07).
   That undo runs as the rollback does, at once in `read-write`, only while it leaves a Deployment the annotations the rollback's preview read; where it brings back, removes or changes one it names the keys and asks as a lasting change does (decided 2026-12-07).
@@ -40,7 +40,9 @@ A dry run of a merge patch or a create is one in kube-apiserver, on `/status` to
 
 The object can change between the plan and the run, and most change every few seconds in a status their controller writes.
 Holding the write to the resourceVersion of the plan would refuse nearly every run, and sending the planned bytes to whatever the object holds by then could revert someone's change, since a merge patch replaces a list whole.
-A write that comes out the same from the object as it is now does what the dialog showed.
+Nor does a patch that comes out the same do the same: a literal list replaces whatever list it meets, `null` removes whatever stands there, and a map is merged into one that nobody saw in the dialog.
+So the run holds what the patch replaces as well, a parent that was not there told from one that was, and what it does not touch costs only another try.
+It holds the values and not the lines of the diff, which come from the whole object drawn as text, while the values are read off the patch's own paths.
 
 An undo cannot hold to the resourceVersion its own write left: status moves it within a second (a scale's went 873 to 888 on kind 1.37, 2026-11-08).
 The generation moves only when someone changes the spec, so the undo holds to that, or for a node, which has none, to the field it set, and its write carries the resourceVersion it checked.

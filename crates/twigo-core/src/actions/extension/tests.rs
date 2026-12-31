@@ -131,6 +131,10 @@ impl Server {
                 ],
             ),
             ("", vec![("configmaps", "ConfigMap", true)]),
+            (
+                "rbac.authorization.k8s.io",
+                vec![("rolebindings", "RoleBinding", true)],
+            ),
         ] {
             state.served.insert(
                 group.to_owned(),
@@ -221,15 +225,17 @@ impl Server {
             let mut made = taken.body.clone();
             let number = self.taken.lock().unwrap().len();
             let metadata = &mut made["metadata"];
-            if metadata["name"].is_null() {
+            if metadata["name"].as_str().unwrap_or_default().is_empty() {
                 let start = metadata["generateName"].as_str().unwrap();
                 metadata["name"] = json!(format!("{start}x{number}"));
             }
             metadata["uid"] = json!(format!("uid-{number}"));
             metadata["creationTimestamp"] = json!("2026-12-31T10:00:00Z");
             if !taken.dry() {
+                let namespace = metadata["namespace"].as_str().unwrap().to_owned();
+                let plural = path.rsplit('/').next().unwrap();
                 let path = format!("{path}/{}", metadata["name"].as_str().unwrap());
-                self.fake.put(group, "widgetbackups", Some("shop"), made);
+                self.fake.put(group, plural, Some(&namespace), made);
                 made = self.held(&path);
             }
             return (StatusCode::CREATED, made);
@@ -315,8 +321,17 @@ impl Kit {
     }
 
     async fn over(server: Server, environment: Option<Environment>) -> Self {
+        Self::of(server, environment, KINDS).await
+    }
+
+    /// Whose widgets can be given one action, `act`, with the fields of `action`.
+    async fn acting(action: Value) -> Self {
+        Self::of(Server::new(), Some(Environment::Local), &on_widgets(action)).await
+    }
+
+    async fn of(server: Server, environment: Option<Environment>, kinds: &str) -> Self {
         let data = tempfile::tempdir().unwrap();
-        install(data.path(), KINDS);
+        install(data.path(), kinds);
         let pipe = Pipe::new(tower::service_fn({
             let server = server.clone();
             move |request| server.clone().answer(request)
@@ -390,6 +405,18 @@ impl Kit {
         let mut events = self.start(plan).await;
         ended(&mut events).await
     }
+}
+
+/// The kind of [`Kit::acting`].
+fn on_widgets(action: Value) -> String {
+    let mut action = action;
+    action["name"] = json!("act");
+    action["title"] = json!("Act");
+    let kind = json!({
+        "group": "example.com", "kind": "Widget", "resource": "widgets", "versions": ["v1"],
+        "actions": [action],
+    });
+    format!("- {kind}")
 }
 
 fn install(data: &std::path::Path, kinds: &str) {
@@ -594,6 +621,114 @@ async fn an_object_that_would_be_written_otherwise_now_is_left_as_it_is() {
 }
 
 #[tokio::test]
+async fn a_patch_goes_out_only_over_what_it_was_shown_to_change() {
+    let sync = json!({ "operation": { "sync": { "revision": "v2" } } });
+    let theirs = json!({ "by": "bob", "sync": { "revision": "v9", "prune": true } });
+    let hold = json!({ "spec": { "hold": null } });
+    let parts = json!({ "spec": { "parts": ["a"] } });
+    for (patch, held, now, goes) in [
+        (
+            json!({ "metadata": { "finalizers": [] } }),
+            json!({ "metadata": { "finalizers": ["a"] } }),
+            json!({ "metadata": { "finalizers": ["a", "keep-the-volume"] } }),
+            false,
+        ),
+        (
+            parts.clone(),
+            json!({ "spec": { "parts": ["a", "b"] } }),
+            json!({ "spec": { "parts": ["a", "b", "c", "d"] } }),
+            false,
+        ),
+        (
+            hold.clone(),
+            json!({ "spec": { "hold": "one" } }),
+            json!({ "spec": { "hold": "two" } }),
+            false,
+        ),
+        (
+            sync.clone(),
+            json!({}),
+            json!({ "operation": theirs }),
+            false,
+        ),
+        (
+            sync.clone(),
+            json!({}),
+            json!({ "operation": { "by": "bob" } }),
+            false,
+        ),
+        (
+            sync.clone(),
+            json!({ "operation": { "by": "ann" } }),
+            json!({ "operation": null }),
+            false,
+        ),
+        (
+            sync,
+            json!({ "operation": { "by": "ann" } }),
+            json!({ "operation": { "by": "bob" }, "status": { "seen": 2 } }),
+            true,
+        ),
+        (
+            parts,
+            json!({ "spec": { "parts": ["a", "b"] } }),
+            json!({ "spec": { "size": 7 }, "metadata": { "finalizers": ["b"] } }),
+            true,
+        ),
+    ] {
+        let kit = Kit::acting(json!({ "patch": patch })).await;
+        kit.server.widget("web", held);
+        let plan = kit.plan("act", &["web"], json!({})).await.unwrap();
+        kit.server.taken();
+        let mut web = kit.server.web();
+        json_patch::merge(&mut web, &now);
+        kit.server
+            .fake
+            .put("example.com", "widgets", Some("shop"), web);
+        let before = kit.server.web();
+        let ended = kit.run(&plan).await;
+        if goes {
+            ended.unwrap();
+            continue;
+        }
+        let case = format!("{patch} over {now}");
+        assert_eq!(
+            ended.map_err(|error| error.code),
+            Err(ErrorCode::ActionObjectChanged),
+            "{case}"
+        );
+        assert_eq!(kit.server.sent(), [], "{case}");
+        assert_eq!(kit.server.web(), before, "{case}");
+    }
+}
+
+#[tokio::test]
+async fn a_write_and_what_is_said_of_it_hold_as_it_goes_out() {
+    let paused = json!({ "spec": { "paused": true } });
+    for action in [
+        json!({ "patch": paused, "note": "${'Of size ' + string(object.spec.size) + '.'}" }),
+        json!({ "patch": paused, "destructive": "${object.spec.size > 1}" }),
+        json!({ "patch": { "spec": { "was": "${object.spec.size}" } } }),
+        json!({ "create": {
+            "apiVersion": "example.com/v1", "kind": "WidgetBackup",
+            "metadata": { "name": "web" }, "spec": { "size": "${object.spec.size}" },
+        } }),
+    ] {
+        let case = action.to_string();
+        let kit = Kit::acting(action).await;
+        let plan = kit.plan("act", &["web"], json!({})).await.unwrap();
+        kit.server.taken();
+        kit.server.widget("web", json!({ "spec": { "size": 2 } }));
+        assert_eq!(
+            kit.run(&plan).await.map_err(|error| error.code),
+            Err(ErrorCode::ActionObjectChanged),
+            "{case}"
+        );
+        assert_eq!(kit.server.sent(), [], "{case}");
+    }
+}
+
+#[tokio::test]
 async fn a_status_is_written_where_the_cluster_takes_it() {
     for served in [true, false] {
         let server = Server::new();
@@ -775,6 +910,65 @@ async fn an_object_that_goes_while_it_is_followed_ends_it_and_a_stop_leaves_what
     };
     assert_eq!(next(&mut events).await, stopped);
     assert_eq!(kit.server.web()["operation"]["by"], "ada");
+}
+
+#[tokio::test]
+async fn a_stop_of_a_run_that_sent_nothing_leaves_it_the_failure_it_is() {
+    for _ in 0..8 {
+        let kit = Kit::new().await;
+        let plan = kit.plan("sync", &["web"], json!({})).await.unwrap();
+        kit.server.widget("web", json!({ "operation": {} }));
+        let mut events = kit.start(&plan).await;
+        kit.core.command_cancel(&kit.window, plan.id);
+        let error = match next(&mut events).await {
+            OperationEvent::Failed { error } => error,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(error.code, ErrorCode::ActionObjectChanged);
+    }
+}
+
+#[tokio::test]
+async fn a_list_from_before_the_write_does_not_end_its_follow() {
+    let kit = Kit::acting(json!({
+        "patch": { "operation": { "by": "ada" } },
+        "follow": {
+            "running": "${object.?status.message.orValue('Waiting')}",
+            "done": "${!has(object.operation)}",
+        },
+    }))
+    .await;
+    let widgets = twigo_kinds::Resource {
+        group: "example.com".to_owned(),
+        version: "v1".to_owned(),
+        resource: "widgets".to_owned(),
+        namespaced: true,
+    };
+    let namespace = Some("shop".to_owned());
+    let held = kit.core.hub.object("kind-a", widgets, namespace, "web");
+    let mut held = held.unwrap();
+    held.whole().await.unwrap();
+    let plan = kit.plan("act", &["web"], json!({})).await.unwrap();
+    kit.server.before(|fake| {
+        fake.end_watches();
+        fake.state().unavailable = usize::MAX;
+    });
+    let mut events = kit.start(&plan).await;
+    assert_eq!(running(&mut events).await, "Waiting");
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert!(held.items()[0].json.get().contains("\"size\":1"));
+    assert!(!held.items()[0].json.get().contains("operation"));
+    kit.server.fake.state().unavailable = 0;
+    kit.server.widget(
+        "web",
+        json!({ "operation": {}, "status": { "message": "1 of 2" } }),
+    );
+    assert_eq!(running(&mut events).await, "1 of 2");
+    kit.server.widget("web", json!({}));
+    assert_eq!(
+        ended(&mut events).await.unwrap(),
+        "Act: widget web finished"
+    );
 }
 
 #[tokio::test]

@@ -6,8 +6,9 @@
 //! the plan: a changed input is a new plan. The run computes each write again,
 //! from the object as it reads then and with the inputs, the lists, the person
 //! and the time of the plan, and sends the plan's own, as of that read, only
-//! where the two are the same: a status that moves on costs another try, and
-//! nothing goes out that the dialog did not show.
+//! where the two are the same and what a patch changes stands as it stood: a
+//! status that moves on costs another try, and nothing goes out that the
+//! dialog did not show.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -489,6 +490,8 @@ struct Each {
     method: Method,
     path: String,
     body: Value,
+    /// What it writes over, as planned.
+    replaced: Value,
 }
 
 impl Each {
@@ -526,6 +529,28 @@ impl Each {
                 piped(&self.body, &shell_line(&words)?)
             }
         }
+    }
+}
+
+/// What a write of `object` replaces: at each path of a patch what stands
+/// there, and null where nothing does, or for a parent that the patch makes. A
+/// new object replaces nothing.
+fn replaced(object: &Value, written: &Written) -> Value {
+    fn under(held: &Value, patch: &Value) -> Value {
+        match (held, patch) {
+            (Value::Object(held), Value::Object(patch)) => patch
+                .iter()
+                .map(|(key, patch)| {
+                    let held = held.get(key).unwrap_or(&Value::Null);
+                    (key.clone(), under(held, patch))
+                })
+                .collect(),
+            _ => held.clone(),
+        }
+    }
+    match written {
+        Written::Patch(patch) => under(object, patch),
+        Written::Create(_) => Value::Null,
     }
 }
 
@@ -790,6 +815,7 @@ async fn weigh(
             uid: uid(&object, &target.name).map_err(refused)?,
             target: target.clone(),
             lists: Arc::clone(&lists),
+            replaced: replaced(&object, &write.body),
             write: Arc::new(write),
             method,
             path,
