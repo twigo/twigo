@@ -192,12 +192,16 @@ export class Operations {
    */
   act(
     asked: ActionAsked,
-    { title, ...look }: Look & { readonly title: string },
+    {
+      title,
+      asks,
+      ...look
+    }: Look & { readonly title: string; readonly asks: boolean },
     inputs: Readonly<Record<string, unknown>> = {},
   ): Promise<Outcome> {
     this.#sheet?.cancel();
     return new Promise((resolve) => {
-      const sheet = new ActionSheet(asked, title, look, inputs, {
+      const sheet = new ActionSheet(asked, title, asks, look, inputs, {
         backend: this.backend,
         changed: () => {
           this.changes.emit();

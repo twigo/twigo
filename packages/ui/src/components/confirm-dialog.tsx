@@ -70,7 +70,9 @@ export interface ConfirmDialogProps {
   readonly guardMs?: number;
   /** Whether a click on the overlay cancels; false for a dialog that comes unbidden, where that click was meant for what lies behind. */
   readonly outsideCancels?: boolean;
-  /** The ways to go ahead; the first is the primary one, which Enter in the typed field takes. */
+  /** What it says is of values that are gone, so it is dimmed until the new words come. */
+  readonly stale?: boolean;
+  /** The ways to go ahead; the first is the primary one, which Enter in a text field takes. */
   readonly choices: readonly ConfirmChoice[];
   readonly cancel?: string;
   readonly onCancel: () => void;
@@ -100,6 +102,7 @@ export function ConfirmDialog({
   busy = false,
   guardMs = 0,
   outsideCancels = true,
+  stale = false,
   choices,
   cancel: declines = "Cancel",
   onCancel,
@@ -154,6 +157,7 @@ export function ConfirmDialog({
       rest();
     }
   }, [rest]);
+  const dimmed = stale && "opacity-50";
   const choose = (choice: ConfirmChoice | undefined) => {
     if (
       choice?.disabled !== true &&
@@ -211,16 +215,30 @@ export function ConfirmDialog({
             event.preventDefault();
             choose(choices[0]);
           }}
+          onKeyDown={(event) => {
+            // A browser submits a form on Enter in a checkbox too.
+            if (
+              event.key === "Enter" &&
+              event.target instanceof HTMLInputElement &&
+              event.target.type === "checkbox"
+            )
+              event.preventDefault();
+          }}
         >
           <div className="grid min-h-0 grid-cols-[minmax(0,1fr)] gap-3 overflow-y-auto px-[18px] pt-4 pb-1">
             {badge && <div className="flex items-center gap-2">{badge}</div>}
-            <DialogTitle className="text-[15px] leading-[21px] font-semibold wrap-anywhere">
+            <DialogTitle
+              className={cn(
+                "text-[15px] leading-[21px] font-semibold wrap-anywhere",
+                dimmed,
+              )}
+            >
               {question}
             </DialogTitle>
             {lead}
             {consequences.length > 0 ? (
               <DialogDescription asChild>
-                <ul className="grid gap-1 text-support">
+                <ul className={cn("grid gap-1 text-support", dimmed)}>
                   {consequences.map((consequence) => (
                     <li key={consequence}>{consequence}</li>
                   ))}
@@ -232,9 +250,9 @@ export function ConfirmDialog({
               </DialogDescription>
             )}
             {lists.map((list) => (
-              <Listed key={list.title} list={list} />
+              <Listed key={list.title} list={list} className={dimmed} />
             ))}
-            {command && <CommandLine command={command} />}
+            {command && <CommandLine command={command} className={dimmed} />}
             {children}
             {error !== undefined && (
               <div role="alert">
@@ -313,10 +331,16 @@ export function ConfirmDialog({
 }
 
 /** A list of objects under its title and count, scrolling past a few rows. */
-function Listed({ list }: { list: ConfirmList }) {
+function Listed({
+  list,
+  className,
+}: {
+  list: ConfirmList;
+  className: string | false;
+}) {
   const heading = useId();
   return (
-    <section aria-labelledby={heading} className="grid gap-1">
+    <section aria-labelledby={heading} className={cn("grid gap-1", className)}>
       <h3
         id={heading}
         className="flex items-center gap-1.5 text-2xs font-semibold text-support"
@@ -345,10 +369,21 @@ function Listed({ list }: { list: ConfirmList }) {
 }
 
 /** A command line in code, with a button that copies it. */
-function CommandLine({ command }: { command: string }) {
+function CommandLine({
+  command,
+  className,
+}: {
+  command: string;
+  className: string | false;
+}) {
   const [copied, setCopied] = useState(false);
   return (
-    <div className="flex items-start gap-1 rounded-lg bg-row-active py-1.5 pr-1 pl-2 font-mono text-2xs leading-[18px] text-support">
+    <div
+      className={cn(
+        "flex items-start gap-1 rounded-lg bg-row-active py-1.5 pr-1 pl-2 font-mono text-2xs leading-[18px] text-support",
+        className,
+      )}
+    >
       <code className="min-w-0 flex-1 whitespace-pre-wrap select-text">
         {command.split(" ").map((word, at) => (
           <Fragment key={at}>

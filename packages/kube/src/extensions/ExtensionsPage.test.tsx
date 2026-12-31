@@ -816,7 +816,13 @@ const WRITES: ExtensionKind = {
       { name: "pause", title: "Pause", writes: { what: "object" } },
       { name: "approve", title: "Approve", writes: { what: "status" } },
     ] as const
-  ).map((action) => ({ ...action, icon: null, pinned: false, many: false })),
+  ).map((action) => ({
+    ...action,
+    icon: null,
+    pinned: false,
+    many: false,
+    asks: false,
+  })),
 };
 const COPIES: ExtensionKind = {
   ...MACHINE,
@@ -828,6 +834,7 @@ const COPIES: ExtensionKind = {
       icon: null,
       pinned: false,
       many: false,
+      asks: false,
       writes: { what: "create", group: "batch", version: "v1", kind: "Job" },
     },
   ],

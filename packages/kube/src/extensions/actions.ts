@@ -177,7 +177,7 @@ export function registerExtensionActions(
             extension,
             name: action.name,
           },
-          { title: action.title, icon },
+          { title: action.title, asks: action.asks, icon },
           inputs,
         );
         if (

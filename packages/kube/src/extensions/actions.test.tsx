@@ -47,6 +47,7 @@ const action = (
   icon: null,
   pinned: false,
   many: false,
+  asks: false,
   writes: { what: "object" },
   ...rest,
 });

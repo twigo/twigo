@@ -52,6 +52,8 @@ export class ActionSheet {
     readonly asked: ActionAsked,
     /** The action's own title, which stands until a plan asks its question. */
     readonly title: string,
+    /** Whether the action has a form. */
+    readonly asks: boolean,
     readonly look: Look,
     inputs: Readonly<Record<string, unknown>>,
     private readonly host: SheetHost,

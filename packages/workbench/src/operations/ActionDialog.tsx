@@ -28,7 +28,8 @@ export function ActionDialog({
   const access =
     context === undefined ? undefined : catalog.find(context)?.access;
   const inputs = form?.inputs ?? [];
-  const fields = inputs.length > 0;
+  // Until the form comes its place is kept, so nothing moves as it does.
+  const fields = form ? inputs.length > 0 : sheet.asks;
   return (
     <ConfirmDialog
       {...(context !== undefined &&
@@ -70,7 +71,8 @@ export function ActionDialog({
       lists={plan ? confirmLists(plan) : []}
       {...(plan?.commandLine != null && { command: plan.commandLine })}
       {...(plan?.friction.kind === "typed" && { typed: plan.friction.text })}
-      {...(fields && { width: "form" as const })}
+      {...(sheet.asks && { width: "form" as const })}
+      stale={sheet.pending && plan !== undefined}
       choices={[
         {
           label: plan?.confirm ?? sheet.title,

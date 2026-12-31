@@ -192,6 +192,42 @@ test("a choice that is held back takes neither its press nor Enter", () => {
   expect(onConfirm).not.toHaveBeenCalled();
 });
 
+test("Enter in a checkbox confirms nothing, and in a text field it does", () => {
+  several({
+    children: (
+      <>
+        <input type="checkbox" aria-label="Prune" />
+        <input aria-label="Revision" />
+      </>
+    ),
+  });
+  const enter = (label: string) =>
+    fireEvent.keyDown(screen.getByLabelText(label), { key: "Enter" });
+  expect(enter("Prune")).toBe(false);
+  expect(enter("Revision")).toBe(true);
+});
+
+test("words of values that are gone are dimmed, and what is filled in is not", () => {
+  several({
+    stale: true,
+    question: "Sync: widget web?",
+    lead: <p>The form.</p>,
+    consequences: ["It is replaced."],
+    lists: [
+      { title: "With it go", items: [{ key: "a", kind: "Gadget", name: "a" }] },
+    ],
+    command: "kubectl patch",
+  });
+  const dimmed = (text: string) =>
+    screen.getByText(text).closest(".opacity-50") !== null;
+  expect(
+    ["Sync: widget web?", "It is replaced.", "With it go", "kubectl"].map(
+      dimmed,
+    ),
+  ).toEqual([true, true, true, true]);
+  expect(dimmed("The form.")).toBe(false);
+});
+
 test("while an answer is on its way no button works, and a refusal is read aloud above them", () => {
   const { once, lasting, onCancel } = several({
     busy: true,

@@ -156,9 +156,11 @@ const settle = () => act(() => vi.advanceTimersByTimeAsync(0));
 const pause = () => act(() => vi.advanceTimersByTimeAsync(TYPING_PAUSE_MS));
 
 async function opened({
+  asks = true,
   inputs = {},
   targets = [target("web")],
 }: {
+  asks?: boolean;
   inputs?: Record<string, unknown>;
   targets?: ReturnType<typeof target>[];
 } = {}) {
@@ -175,7 +177,7 @@ async function opened({
   const outcome = act(async () => {
     const running = workbench.operations.act(
       { ...ASKED, targets },
-      { title: "Sync", icon: RefreshCw },
+      { title: "Sync", asks, icon: RefreshCw },
       inputs,
     );
     await vi.advanceTimersByTimeAsync(0);
@@ -206,6 +208,18 @@ test("the dialog opens with the title before any answer, and draws that it waits
     "Asking what it would write",
   );
   expect(forms.request(0)).toEqual({ ...ASKED, inputs: {} });
+});
+
+test("the dialog is as wide before its form comes as with it", async () => {
+  for (const asks of [true, false]) {
+    const { forms, plans } = await opened({ asks });
+    const before = dialog().className;
+    expect(before.includes("max-w-[760px]")).toBe(asks);
+    await forms.answer(0, form(asks ? [REVISION] : []));
+    await plans.answer(0, planned(1, "revision: HEAD"));
+    expect(dialog().className).toBe(before);
+    cleanup();
+  }
 });
 
 test("the plan is asked once the form is ready, and confirming it runs that plan alone", async () => {
@@ -247,12 +261,15 @@ test("while the values on screen have no plan yet the old lines stay dimmed and 
   expect(plans.count).toBe(2);
   expect(lines()).toEqual(["+ revision: HEAD"]);
   expect(dialog().querySelector("[aria-busy='true']")).not.toBeNull();
+  const question = within(dialog()).getByRole("heading", { level: 2 });
+  expect(question.className).toContain("opacity-50");
   fireEvent.submit(dialog().querySelector("form") ?? dialog());
   fireEvent.click(confirm());
   expect(executed(fake)).toEqual([]);
 
   await plans.answer(1, planned(3, "revision: v2"));
   expect(lines()).toEqual(["+ revision: v2"]);
+  expect(question.className).not.toContain("opacity-50");
   expect(confirm()).toHaveProperty("disabled", false);
 });
 
