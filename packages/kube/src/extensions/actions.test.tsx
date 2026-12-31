@@ -614,7 +614,7 @@ test("the marked rows' bar acts on all of them where each allows it, and takes t
   tick(1);
   tick(1);
   await settle(4);
-  expect(bar()).toBeDefined();
+  expect(bar()).not.toBeNull();
   expect(sync()).toBeNull();
   refused = undefined;
   tick(1);
