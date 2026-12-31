@@ -353,16 +353,21 @@ impl Run {
         self.act.failed("how it goes", faults)
     }
 
-    /// The end of one that went wrong, under the action's title where nothing
-    /// else names it.
+    /// The end of one that went wrong, said of the one object: of several, the
+    /// end of the run names it.
     fn badly(&self, code: ErrorCode, why: &str) -> State {
         State::Badly(IpcError::new(
             code,
             match self.each.len() {
-                1 => format!("{}: {why}", self.act.title()),
+                1 => self.said(why),
                 _ => why.to_owned(),
             },
         ))
+    }
+
+    /// `Sync: widget web: 1 of 2`, so that two runs at once tell apart.
+    fn said(&self, text: &str) -> String {
+        format!("{}: {}: {text}", self.act.title(), self.what)
     }
 }
 
@@ -413,7 +418,8 @@ impl Told<'_> {
         let title = run.act.title();
         if run.each.len() == 1 {
             return match &states[0] {
-                State::Under(Some(text)) | State::Untold(text) => Some(text.clone()),
+                State::Under(Some(text)) => Some(run.said(text)),
+                State::Untold(text) => Some(text.clone()),
                 State::Under(None) => Some(format!("{title}: {}", run.what)),
                 State::Finished | State::Badly(_) | State::Unseen => None,
             };

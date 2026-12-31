@@ -553,13 +553,16 @@ async fn what_the_dialog_shows_is_what_is_sent_and_it_is_followed_to_its_end() {
     assert_eq!(kit.server.taken(), [taken(DRY)]);
 
     let mut events = kit.start(&plan).await;
-    assert_eq!(running(&mut events).await, "Waiting for the controller");
+    assert_eq!(
+        running(&mut events).await,
+        "Sync: widget web: Waiting for the controller"
+    );
     assert_eq!(kit.server.taken(), [taken(SENT)]);
     kit.server.widget(
         "web",
         json!({ "operation": {}, "status": { "phase": "Running", "message": "1 of 2" } }),
     );
-    assert_eq!(running(&mut events).await, "1 of 2");
+    assert_eq!(running(&mut events).await, "Sync: widget web: 1 of 2");
     kit.server
         .widget("web", json!({ "status": { "phase": "Synced" } }));
     assert_eq!(
@@ -915,7 +918,7 @@ async fn a_new_object_is_shown_whole_and_followed_by_the_name_the_server_gave_it
             "{line}"
         );
         let mut events = kit.start(&plan).await;
-        assert_eq!(running(&mut events).await, "Pending");
+        assert_eq!(running(&mut events).await, "Back Up: widget web: Pending");
         let taken = kit.server.taken();
         assert_eq!(taken[0].body, taken[1].body);
         assert_eq!(taken[1].line, format!("POST {BACKUPS}{SENT}"));
@@ -928,7 +931,7 @@ async fn a_new_object_is_shown_whole_and_followed_by_the_name_the_server_gave_it
             (Ok(text), Ok(told)) => assert_eq!(text, told),
             (Err(error), Err(code)) => {
                 assert_eq!(error.code, code);
-                assert!(error.message.contains("the disk is full"));
+                assert_eq!(error.message, "Back Up: widget web: the disk is full");
             }
             (ended, _) => panic!("{ended:?}"),
         }
@@ -1000,7 +1003,7 @@ async fn a_list_from_before_the_write_does_not_end_its_follow() {
         fake.state().unavailable = usize::MAX;
     });
     let mut events = kit.start(&plan).await;
-    assert_eq!(running(&mut events).await, "Waiting");
+    assert_eq!(running(&mut events).await, "Act: widget web: Waiting");
     tokio::time::sleep(std::time::Duration::from_millis(300)).await;
     assert!(held.items()[0].json.get().contains("\"size\":1"));
     assert!(!held.items()[0].json.get().contains("operation"));
@@ -1009,7 +1012,7 @@ async fn a_list_from_before_the_write_does_not_end_its_follow() {
         "web",
         json!({ "operation": {}, "status": { "message": "1 of 2" } }),
     );
-    assert_eq!(running(&mut events).await, "1 of 2");
+    assert_eq!(running(&mut events).await, "Act: widget web: 1 of 2");
     kit.server.widget("web", json!({}));
     assert_eq!(
         ended(&mut events).await.unwrap(),
