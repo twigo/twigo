@@ -8,6 +8,7 @@ use futures::StreamExt;
 use futures::future::join_all;
 use futures::stream;
 use serde_json::Value;
+use tokio::sync::Semaphore;
 use twigo_cache::hub::Hub;
 use twigo_extension::{Progress as Going, UNSORTED, Unwritten};
 use twigo_ipc::{ActionWrites, ErrorCode, IpcError};
@@ -18,6 +19,10 @@ use super::super::{
 };
 use super::{AT_ONCE, Act, Each, Goes, kept_changing, not_taken, replaced, strictly};
 use crate::bus::{Finished, Progress, RunCx};
+
+/// Taken for each look at how a followed object goes: all are followed at
+/// once, and nothing bounds the memory that one look takes.
+pub(super) static LOOKS: Semaphore = Semaphore::const_new(AT_ONCE);
 
 pub(super) struct Run {
     pub hub: Hub,
@@ -332,7 +337,9 @@ impl Run {
         let (act, object) = (Arc::clone(&self.act), Arc::clone(&sent.object));
         let write = Arc::clone(&sent.each.write);
         let creates = matches!(self.goes, Goes::Create(_));
+        let turn = LOOKS.acquire().await.expect("nothing closes it");
         let going = twigo_panic::blocking(move || {
+            let _turn = turn;
             // No follow reads one, since they stay as the plan read them.
             let lists = HashMap::new();
             let (object, created) = if creates {

@@ -19,7 +19,7 @@ use twigo_ipc::{
 use twigo_kube::client::Pipe;
 
 use super::AT_ONCE;
-use super::run::is_since;
+use super::run::{LOOKS, is_since};
 use crate::Started;
 use crate::testing::{self, TestCore, next, until};
 use crate::windows::{Window, Windows};
@@ -1213,6 +1213,20 @@ async fn many_objects_are_dry_run_and_written_a_few_at_a_time() {
     kit.run(&plan).await.unwrap();
     assert!(kit.server.most_at_once() <= AT_ONCE);
     assert_eq!(kit.server.sent().len(), names.len());
+}
+
+#[tokio::test]
+async fn a_followed_object_waits_while_as_many_are_looked_at_as_may_be() {
+    let follow = json!({ "done": "${true}" });
+    let kit = Kit::acting(json!({ "patch": { "spec": { "size": 2 } }, "follow": follow })).await;
+    let plan = kit.plan("act", &["web"], json!({})).await.unwrap();
+    let looks = LOOKS.acquire_many(AT_ONCE.try_into().unwrap()).await;
+    let mut events = kit.start(&plan).await;
+    until("the write", || kit.server.web()["spec"]["size"] == 2).await;
+    let early = tokio::time::timeout(Duration::from_millis(100), ended(&mut events)).await;
+    assert!(early.is_err(), "{early:?}");
+    drop(looks);
+    ended(&mut events).await.unwrap();
 }
 
 #[tokio::test]
