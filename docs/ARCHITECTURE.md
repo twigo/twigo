@@ -1914,6 +1914,7 @@ A resolver maps a kind to an editor pane by priority, as VS Code's editor resolv
   A command on rows acts on the list its lookup names, `list.uri` (5.1), whichever editor is active, and on nothing where it names none.
 - Marks: X marks the row under the cursor, ⇧↓ and ⇧↑ mark as they move, a click on a row's box marks it; Space shows the details (4.3).
   Marked rows get a bar at the bottom with the commands of `resource/marked`, under which the list keeps free room so that its last rows come clear of it; Esc clears them.
+  A command on them takes the marks off once it is done; cancelled, stopped or failed, it leaves them, so that what it left can be asked again.
   As the list narrows the bar's keys go first, then its commands into a More menu from the last one back, the pinned ones after the others: Delete, Clear Marks and what an extension pins.
   A grid that grows shorter, as when the panel opens or that bar comes, keeps the row under the cursor in sight.
   A change of the list's text, health or, for a namespaced kind, namespaces clears them too, as a new search clears a selection, so no command acts on rows the list no longer shows.

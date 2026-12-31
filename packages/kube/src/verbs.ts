@@ -94,7 +94,7 @@ export const reference = (subject: Subject): ResourceRef => ({
 
 /**
  * Asks `what` of the marked rows of the list a command was run from, as the
- * objects it acts on, and takes the marks off once that is done or stopped.
+ * objects it acts on, and takes the marks off once that is done.
  */
 export async function onMarked(
   selection: Selection,
@@ -118,8 +118,7 @@ export async function onMarked(
     };
   });
   const { state } = await what(list.space, targets);
-  if (state === "done" || state === "stopped")
-    selection.mark(uri, marked, false);
+  if (state === "done") selection.mark(uri, marked, false);
 }
 
 /** A command on a list's selected row or on its marked rows, and the menus that place it. */
