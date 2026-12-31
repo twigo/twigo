@@ -1,6 +1,6 @@
 import { useId, useState } from "react";
 import { ChevronDown } from "lucide-react";
-import type { FormField, FormInput, FormOption } from "@twigo/protocol";
+import type { FormInput, FormOption } from "@twigo/protocol";
 import {
   ActionDropdown,
   Checkbox,
@@ -30,17 +30,14 @@ const wordsOf = ({ text, detail }: FormOption) =>
 /** Several objects whose values differ take none, and keep theirs. */
 const EACH = "Each keeps its own";
 
-type Flag = FormInput & { field: Extract<FormField, { kind: "flag" }> };
-
-const isFlag = (input: FormInput): input is Flag => input.field.kind === "flag";
+const isFlag = ({ field }: FormInput) => field.kind === "flag";
 
 /** Flags that follow each other stand together. */
-function grouped(inputs: readonly FormInput[]): (FormInput | Flag[])[] {
-  const groups: (FormInput | Flag[])[] = [];
+function grouped(inputs: readonly FormInput[]): FormInput[][] {
+  const groups: FormInput[][] = [];
   for (const input of inputs) {
     const [last] = groups.slice(-1);
-    if (!isFlag(input)) groups.push(input);
-    else if (Array.isArray(last)) last.push(input);
+    if (last?.every(isFlag) && isFlag(input)) last.push(input);
     else groups.push([input]);
   }
   return groups;
@@ -65,30 +62,21 @@ export function ActionFields({
       : field.value;
   return (
     <div className="grid content-start gap-3">
-      {grouped(inputs).map((group) =>
-        Array.isArray(group) ? (
-          <div
-            key={group[0]?.name}
-            className="grid grid-cols-2 items-start gap-x-3 gap-y-1.5"
-          >
-            {group.map((input) => (
-              <FlagField
-                key={input.name}
-                input={input}
-                value={valueOf(input) as boolean | null}
-                onSet={onSet}
-              />
-            ))}
-          </div>
-        ) : (
-          <Field
-            key={group.name}
-            input={group}
-            value={valueOf(group)}
-            onSet={onSet}
-          />
-        ),
-      )}
+      {grouped(inputs).map((group) => (
+        <div
+          key={group[0]?.name}
+          className="grid grid-cols-2 items-start gap-x-3 gap-y-1.5"
+        >
+          {group.map((input) => (
+            <Field
+              key={input.name}
+              input={input}
+              value={valueOf(input)}
+              onSet={onSet}
+            />
+          ))}
+        </div>
+      ))}
     </div>
   );
 }
@@ -117,33 +105,6 @@ function Title({ input, empty }: { input: FormInput; empty: boolean }) {
   );
 }
 
-function FlagField({
-  input,
-  value,
-  onSet,
-}: {
-  input: Flag;
-  value: boolean | null;
-  onSet: (name: string, value: unknown) => void;
-}) {
-  const said = useId();
-  return (
-    <div className="grid gap-0.5">
-      <label className="flex min-h-6 cursor-pointer items-center gap-2">
-        <Checkbox
-          checked={value}
-          describedBy={input.problem === null ? undefined : said}
-          onChange={(on) => {
-            onSet(input.name, on);
-          }}
-        />
-        <span>{input.title}</span>
-      </label>
-      <Problem id={said} problem={input.problem} />
-    </div>
-  );
-}
-
 function Field({
   input,
   value,
@@ -158,17 +119,18 @@ function Field({
   const said = useId();
   const { name, field, problem } = input;
   const described = problem === null ? undefined : said;
+  const kept = value === null;
   switch (field.kind) {
     case "text":
       return (
-        <div className="grid gap-1">
+        <div className="col-span-full grid gap-1">
           <label htmlFor={id} className={LABEL}>
             <Title input={input} empty={!value} />
           </label>
           <input
             id={id}
             value={(value as string | null) ?? ""}
-            placeholder={value === null ? EACH : undefined}
+            placeholder={kept ? EACH : undefined}
             autoComplete="off"
             autoCapitalize="off"
             autoCorrect="off"
@@ -191,7 +153,7 @@ function Field({
       const chosen = field.options.find(
         (option) => value !== null && keyOf(option.value) === keyOf(value),
       );
-      const none = value === null && !input.required ? EACH : "Choose…";
+      const none = kept && !input.required ? EACH : "Choose…";
       const beside =
         field.options.length <= SEGMENTS &&
         field.options.every(
@@ -199,7 +161,7 @@ function Field({
             detail === null && text.length <= SEGMENT_LETTERS,
         );
       return (
-        <div className="grid justify-items-start gap-1">
+        <div className="col-span-full grid justify-items-start gap-1">
           <span id={label} className={LABEL}>
             <Title input={input} empty={!chosen} />
           </span>
@@ -253,7 +215,21 @@ function Field({
         />
       );
     case "flag":
-      return null;
+      return (
+        <div className="grid gap-0.5">
+          <label className="flex min-h-6 cursor-pointer items-center gap-2">
+            <Checkbox
+              checked={value as boolean | null}
+              describedBy={described}
+              onChange={(on) => {
+                onSet(name, on);
+              }}
+            />
+            <span>{input.title}</span>
+          </label>
+          <Problem id={said} problem={problem} />
+        </div>
+      );
   }
 }
 
@@ -291,7 +267,7 @@ function ChoiceList({
       role="group"
       aria-labelledby={label}
       aria-describedby={input.problem === null ? undefined : said}
-      className="grid min-w-0 gap-1"
+      className="col-span-full grid min-w-0 gap-1"
     >
       <span id={label} className={LABEL}>
         <Title input={input} empty={chosen.size === 0} />
