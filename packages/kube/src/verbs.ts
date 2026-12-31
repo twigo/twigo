@@ -132,7 +132,7 @@ export interface Verb {
   readonly requires?: CommandDescriptor["requires"];
   readonly danger?: true;
   readonly sends?: CommandDescriptor["sends"];
-  /** Each menu, its group, and in `resource/details` where it is pinned. */
+  /** Each menu, its group, and where it is pinned there. */
   readonly menus: readonly (readonly [MenuId, string, string?])[];
   /** Where it stands among its group. */
   readonly order: number;

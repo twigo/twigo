@@ -59,14 +59,14 @@ export function UserFileEditor({ file }: { file: UserFile }) {
         <span className="min-w-0 flex-1 truncate text-support">
           {NOTES[file]}
         </span>
-        {toolbar.length > 0 && <ActionBar inline actions={toolbar} />}
+        {toolbar.length > 0 && <ActionBar actions={toolbar} />}
       </div>
       {changed && (
         <Banner
           tone="warn"
           icon={TriangleAlert}
           title="Changed on disk"
-          action={<ActionBar inline actions={actions("userFile/changed")} />}
+          action={<ActionBar actions={actions("userFile/changed")} />}
         >
           The file changed after you opened it.
         </Banner>

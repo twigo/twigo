@@ -78,7 +78,7 @@
         },
         "pinned": {
           "default": false,
-          "description": "Whether the object's page has it as a button of its own rather than in its menu.",
+          "description": "Whether the object's page has it as a button of its own rather than in its menu. The bar over\nmarked rows, as it narrows, folds it into its menu last.",
           "type": "boolean"
         },
         "title": {

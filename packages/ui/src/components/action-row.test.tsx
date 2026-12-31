@@ -14,11 +14,12 @@ import {
   SquareTerminal,
   Trash2,
 } from "lucide-react";
-import { afterEach, expect, test, vi } from "vitest";
-import { resize } from "../../test/resize";
+import { afterEach, describe, expect, test, vi } from "vitest";
+import { resize, withScreenSize } from "../../test/resize";
 import {
   ActionRow,
   FullActionRow,
+  MarkedBar,
   type Action,
   type ActionGroups,
 } from "./actions";
@@ -346,4 +347,82 @@ test("a disabled action of the full row keeps its place, says why and does nothi
   );
   fireEvent.click(shell);
   expect(run).not.toHaveBeenCalled();
+});
+
+describe("the bar over marked rows", () => {
+  const layout = withScreenSize(1000);
+  const run = vi.fn();
+  const bar = () => screen.getByRole("toolbar", { name: "Marked rows" });
+  const shown = () => bar().textContent;
+  const behindMore = () => {
+    fireEvent.pointerDown(within(bar()).getByRole("button", { name: "More" }), {
+      button: 0,
+      ctrlKey: false,
+    });
+    const items = screen.getAllByRole("menuitem");
+    return items.map(({ textContent }) => textContent);
+  };
+  const room = (width: number) => {
+    const [needs, box] = [[500, 400, 350, 300, 250, 200], bar().parentElement];
+    const copies = [...(box?.lastElementChild?.children ?? [])];
+    expect(copies).toHaveLength(needs.length);
+    copies.forEach((copy, stage) => {
+      layout.resize(copy, needs[stage] ?? 0);
+    });
+    if (box) layout.resize(box, width);
+  };
+  const marked = () =>
+    render(
+      <MarkedBar
+        count={1200}
+        actions={[
+          [action("Copy", { keys: "C" })],
+          [action("Sync", { pinned: true }), action("Refresh", { run })],
+          [action("Delete", { keys: "D", danger: true, pinned: true })],
+        ]}
+      />,
+    );
+
+  test("the keys go first, then the actions go into More from the last one back, the pinned ones after the others, and each comes back in its place", () => {
+    marked();
+    room(501);
+    expect(shown()).toBe("1,200 markedCopyCSyncRefreshDeleteD");
+    room(500);
+    expect(shown()).toBe("1,200 markedCopySyncRefreshDelete");
+    room(400);
+    expect(shown()).toBe("1,200 markedCopySyncDeleteMore");
+    room(350);
+    expect(shown()).toBe("1,200 markedSyncDeleteMore");
+    room(300);
+    expect(shown()).toBe("1,200 markedSyncMore");
+    room(100);
+    expect(shown()).toBe("1,200 markedMore");
+    room(501);
+    expect(shown()).toBe("1,200 markedCopySyncRefreshDelete");
+    room(517);
+    expect(shown()).toBe("1,200 markedCopyCSyncRefreshDeleteD");
+  });
+
+  test("what is behind More keeps its groups and runs from there", async () => {
+    marked();
+    room(100);
+    expect(behindMore()).toEqual(["CopyC", "Sync", "Refresh", "DeleteD"]);
+    expect(screen.getAllByRole("separator")).toHaveLength(2);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Refresh" }));
+    await act(() => Promise.resolve());
+    expect(run).toHaveBeenCalledOnce();
+  });
+
+  test("it is one tab stop, and the arrows move along its buttons to More", () => {
+    marked();
+    room(350);
+    const buttons = within(bar()).getAllByRole("button");
+    expect(buttons.map(({ tabIndex }) => tabIndex)).toEqual([0, -1, -1]);
+    act(() => {
+      buttons[0]?.focus();
+    });
+    fireEvent.keyDown(buttons[0] ?? bar(), { key: "End" });
+    expect(document.activeElement).toBe(buttons[2]);
+    expect(buttons[2]).toHaveAccessibleName("More");
+  });
 });

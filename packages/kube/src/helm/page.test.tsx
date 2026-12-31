@@ -831,8 +831,7 @@ test("the revisions marked in History are gone when the release is uninstalled a
 test("two marked revisions bring the marked bar, as the pods list's: the count, the three comparisons and Clear Marks, which Escape does too", async () => {
   const { fake } = core();
   const workbench = await openHistory(fake);
-  const bar = () =>
-    screen.queryByText("marked")?.closest('[role="toolbar"]') ?? null;
+  const bar = () => screen.queryByRole("toolbar", { name: "Marked rows" });
   expect(bar()).toBeNull();
   await mark(2);
   expect(bar()?.textContent).toBe("1 markedClear Marks⎋");
@@ -845,7 +844,7 @@ test("two marked revisions bring the marked bar, as the pods list's: the count, 
     .spyOn(workbench.editors, "open")
     .mockImplementation(() => undefined);
   fireEvent.click(
-    within(bar() as HTMLElement).getByRole("button", {
+    within(bar() ?? document.body).getByRole("button", {
       name: /^Compare Manifests/,
     }),
   );
@@ -861,7 +860,9 @@ test("two marked revisions bring the marked bar, as the pods list's: the count, 
   );
 
   fireEvent.click(
-    within(bar() as HTMLElement).getByRole("button", { name: /^Clear Marks/ }),
+    within(bar() ?? document.body).getByRole("button", {
+      name: /^Clear Marks/,
+    }),
   );
   await settle(2);
   expect(markedRevisions()).toEqual([]);
@@ -941,11 +942,15 @@ test("Escape in the inspector's History clears its marks and leaves the inspecto
   if (!first) throw new Error("no revision rows");
   fireEvent.click(within(first).getByRole("checkbox", { name: "Mark row" }));
   await settle(2);
-  expect(within(aside()).getByText("marked")).toBeDefined();
+  expect(
+    within(aside()).getByRole("toolbar", { name: "Marked rows" }),
+  ).toBeDefined();
 
   fireEvent.keyDown(grid(), { key: "Escape", code: "Escape" });
   await settle(2);
-  expect(within(aside()).queryByText("marked")).toBeNull();
+  expect(
+    within(aside()).queryByRole("toolbar", { name: "Marked rows" }),
+  ).toBeNull();
   expect(aside()).toBeDefined();
 
   fireEvent.keyDown(grid(), { key: "Escape", code: "Escape" });

@@ -11,6 +11,7 @@ import {
 import { Check, ChevronDown, Lock, type LucideIcon } from "lucide-react";
 import { cn } from "../lib/cn";
 import { rovingMove } from "../lib/roving";
+import { STAGE_COPIES, useStage } from "../lib/stage";
 import { useWidth } from "../lib/useWidth";
 import {
   ContextMenu,
@@ -463,41 +464,33 @@ function ButtonTooltip({
   );
 }
 
+const DIVIDER = <span aria-hidden className="mx-1 h-4 w-px bg-border" />;
+
 /**
- * Actions as labelled buttons with their keys: a selection's floating bar,
- * or `inline` in a toolbar or a banner, as the editors' edit actions and the
- * empty panel's are. `outlined` draws them as `Button`s of the outline
- * variant, as an empty state does.
+ * Actions as labelled buttons with their keys in a toolbar or a banner, as the
+ * editors' edit actions and the empty panel's are. `outlined` draws them as
+ * `Button`s of the outline variant, as an empty state does.
  */
 export function ActionBar({
   actions,
-  inline = false,
   outlined = false,
   className,
-  children,
 }: {
   actions: ActionGroups;
-  inline?: boolean;
   outlined?: boolean;
   className?: string;
-  /** What the bar is about, before the actions: `2 selected`. */
-  children?: ReactNode;
 }) {
   return (
     <div
       role="toolbar"
       className={cn(
-        "flex items-center text-xs whitespace-nowrap",
-        inline ? "gap-1" : "gap-0.5 rounded-lg bg-popover p-1 shadow-lg",
+        "flex items-center gap-1 text-xs whitespace-nowrap",
         className,
       )}
     >
-      {children}
       {actions.map((group, index) => (
         <Fragment key={group[0]?.id ?? index}>
-          {(index > 0 || children !== undefined) && (
-            <span aria-hidden className="mx-1 h-4 w-px bg-border" />
-          )}
+          {index > 0 && DIVIDER}
           {group.map((action) => {
             const props = {
               disabled: action.disabled,
@@ -748,6 +741,128 @@ export function ActionRow({
   );
 }
 
+/** What the bar over marked rows shows at `stage`, and what is behind its More: the keys go first, then the actions one at a time from the last one back, the pinned ones after the others. */
+function markedAt(actions: ActionGroups, stage: number) {
+  const back = actions.flat().reverse();
+  const behind = new Set(
+    [
+      ...back.filter(({ pinned }) => pinned !== true),
+      ...back.filter(({ pinned }) => pinned === true),
+    ].slice(0, Math.max(0, stage - 1)),
+  );
+  const part = (more: boolean) =>
+    actions
+      .map((group) => group.filter((action) => behind.has(action) === more))
+      .filter((group) => group.length > 0);
+  const form: Form = stage === 0 ? "full" : "label";
+  return { shown: part(false), more: part(true), form };
+}
+
+const MARKED_BAR =
+  "flex w-max items-center gap-0.5 rounded-lg bg-popover p-1 text-xs whitespace-nowrap";
+
+/**
+ * What can be done to a list's marked rows, floating over its end: how many
+ * they are, then the actions with their labels and keys. As the list narrows
+ * the keys go first, then the actions into More. One tab stop, and the
+ * arrows, Home and End move along it.
+ */
+export function MarkedBar({
+  count,
+  actions,
+}: {
+  count: number;
+  actions: ActionGroups;
+}) {
+  const flat = actions.flat();
+  const stages: [number, ...number[]] = [0, 1, ...flat.map((_, at) => at + 2)];
+  const [room, setRoom] = useState<HTMLElement | null>(null);
+  const [copies, setCopies] = useState<HTMLElement | null>(null);
+  const drawn = [
+    count,
+    flat.map(({ label, keys, locked }) => [label, keys, locked]),
+  ];
+  const { stage } = useStage(stages, room, copies, JSON.stringify(drawn));
+  const { shown, more } = markedAt(actions, stage);
+  const buttons = shown.flat();
+  const { roving, onKeyDown } = useRoving(
+    buttons.length + (more.length > 0 ? 1 : 0),
+  );
+  const parts = (
+    at: number,
+    button: (action: Action, form: Form) => ReactNode,
+    trigger: ReactNode,
+  ) => {
+    const { shown, more, form } = markedAt(actions, at);
+    return (
+      <>
+        <span className="px-2 tabular-nums">
+          <span className="font-semibold">{count.toLocaleString("en")}</span>{" "}
+          marked
+        </span>
+        {shown.map((group, index) => (
+          <Fragment key={group[0]?.id ?? index}>
+            {DIVIDER}
+            {group.map((action) => (
+              <Fragment key={action.id}>{button(action, form)}</Fragment>
+            ))}
+          </Fragment>
+        ))}
+        {more.length > 0 && (
+          <>
+            {DIVIDER}
+            {trigger}
+          </>
+        )}
+      </>
+    );
+  };
+  return (
+    <div
+      ref={setRoom}
+      className="pointer-events-none absolute inset-x-1.5 bottom-3 z-[5] flex justify-center"
+    >
+      <div
+        role="toolbar"
+        aria-label="Marked rows"
+        onKeyDown={onKeyDown}
+        className={cn(MARKED_BAR, "pointer-events-auto shadow-lg")}
+      >
+        {parts(
+          stage,
+          (action, form) => (
+            <RowButton
+              action={action}
+              form={form}
+              roving={roving(buttons.indexOf(action))}
+            />
+          ),
+          <ActionDropdown actions={more} label="More">
+            <button type="button" {...roving(buttons.length)} className={MORE}>
+              {MORE_FACE}
+            </button>
+          </ActionDropdown>,
+        )}
+      </div>
+      <div aria-hidden ref={setCopies} className={STAGE_COPIES}>
+        {stages.map((at) => (
+          <div key={at} className={MARKED_BAR}>
+            {parts(
+              at,
+              (action, form) => (
+                <span className={BUTTON}>
+                  <ButtonFace action={action} form={form} />
+                </span>
+              ),
+              <span className={MORE}>{MORE_FACE}</span>,
+            )}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 /**
  * Every action of an object in one row, for a page that has the room
  * (ARCHITECTURE 4.3): each with its label and keys, in its groups with a
@@ -779,9 +894,7 @@ export function FullActionRow({
             {apart ? (
               <span aria-hidden className="ml-auto" />
             ) : (
-              index > 0 && (
-                <span aria-hidden className="mx-1 h-4 w-px bg-border" />
-              )
+              index > 0 && DIVIDER
             )}
             {group.map((action) => (
               <RowButton

@@ -2,10 +2,10 @@ import { useState } from "react";
 import { History as HistoryIcon } from "lucide-react";
 import type { RevisionLine } from "@twigo/protocol";
 import {
-  ActionBar,
   DataGrid,
   type ActionGroups,
   EmptyState,
+  MarkedBar,
   ROW_HEIGHT,
   StatusLabel,
   type GridColumn,
@@ -138,13 +138,7 @@ export function HistoryList({
         register={register}
       />
       {marked.length > 0 && (
-        <div className="absolute bottom-3 left-1/2 z-[5] -translate-x-1/2">
-          <ActionBar actions={bar(marked)}>
-            <span className="px-2 tabular-nums">
-              <span className="font-semibold">{marked.length}</span> marked
-            </span>
-          </ActionBar>
-        </div>
+        <MarkedBar count={marked.length} actions={bar(marked)} />
       )}
     </>
   );

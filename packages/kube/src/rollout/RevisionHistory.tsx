@@ -2,9 +2,9 @@ import { useState } from "react";
 import { History as HistoryIcon } from "lucide-react";
 import type { History, Revision, ViewState } from "@twigo/protocol";
 import {
-  ActionBar,
   DataGrid,
   EmptyState,
+  MarkedBar,
   ROW_HEIGHT,
   StatusLabel,
   type GridColumn,
@@ -183,22 +183,17 @@ export function RevisionHistory({
         register={register}
       />
       {marked.length > 0 && (
-        <div className="absolute bottom-3 left-1/2 z-[5] -translate-x-1/2">
-          <ActionBar
-            actions={workbench.actions(
-              "rollout/marked",
-              workbench.keys.overlay(lookup, {
-                [ROLLOUT_MARKED]: true,
-                [ROLLOUT_PAIR]: pair,
-              }),
-              { editor, ...(pair && ends(marked)) },
-            )}
-          >
-            <span className="px-2 tabular-nums">
-              <span className="font-semibold">{marked.length}</span> marked
-            </span>
-          </ActionBar>
-        </div>
+        <MarkedBar
+          count={marked.length}
+          actions={workbench.actions(
+            "rollout/marked",
+            workbench.keys.overlay(lookup, {
+              [ROLLOUT_MARKED]: true,
+              [ROLLOUT_PAIR]: pair,
+            }),
+            { editor, ...(pair && ends(marked)) },
+          )}
+        />
       )}
     </div>
   );

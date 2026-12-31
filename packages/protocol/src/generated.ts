@@ -940,7 +940,8 @@ name: string, title: string,
  */
 icon: ActionIcon | null, 
 /**
- * The object's page has it as a button of its own, not in the menu.
+ * The object's page has it as a button of its own, not in the menu, and
+ * the bar over marked rows folds it last.
  */
 pinned: boolean, 
 /**

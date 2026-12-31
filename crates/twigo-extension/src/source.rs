@@ -99,7 +99,8 @@ pub(crate) struct Action {
     #[serde(default)]
     #[schemars(schema_with = "icon")]
     pub icon: Option<String>,
-    /// Whether the object's page has it as a button of its own rather than in its menu.
+    /// Whether the object's page has it as a button of its own rather than in its menu. The bar over
+    /// marked rows, as it narrows, folds it into its menu last.
     #[serde(default)]
     pub pinned: bool,
     /// Whether several objects of a list can be given it at once, a write for each.

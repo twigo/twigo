@@ -7,7 +7,7 @@ import {
 } from "react";
 import { CircleAlert } from "lucide-react";
 import { isHelmList, type Resource } from "@twigo/protocol";
-import { ActionBar, EmptyState, GridSkeleton, useWidth } from "@twigo/ui";
+import { EmptyState, GridSkeleton, MarkedBar, useWidth } from "@twigo/ui";
 import {
   useChanges,
   useClusterLine,
@@ -298,21 +298,10 @@ function Loaded({
           }}
         />
         {marks.size > 0 && (
-          <div className="absolute bottom-3 left-1/2 z-[5] -translate-x-1/2">
-            <ActionBar
-              actions={workbench.actions(
-                "resource/marked",
-                keys.lookup(wrapper),
-              )}
-            >
-              <span className="px-2 tabular-nums">
-                <span className="font-semibold">
-                  {marks.size.toLocaleString("en")}
-                </span>{" "}
-                marked
-              </span>
-            </ActionBar>
-          </div>
+          <MarkedBar
+            count={marks.size}
+            actions={workbench.actions("resource/marked", keys.lookup(wrapper))}
+          />
         )}
       </div>
       {open &&

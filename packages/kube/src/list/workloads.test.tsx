@@ -529,11 +529,9 @@ test("over marked pods the bar offers what acts on pods, whatever row is selecte
   for (const name of ["7cc94bdd97-2dffx", "7cc94bdd97-9x9t9"])
     await click(within(named(name)).getByRole("checkbox"));
   const offered = () => {
-    const bar = screen
-      .getAllByRole("toolbar")
-      .find(({ textContent }) => textContent.includes("2 marked"));
+    const bar = screen.getByRole("toolbar", { name: "Marked rows" });
     return ["Sync…", "Poke…"].filter((name) =>
-      within(bar ?? document.body).queryByRole("button", { name }),
+      within(bar).queryByRole("button", { name }),
     );
   };
   for (const row of ["7cc94bdd97-2dffx", "payment-gateway"]) {

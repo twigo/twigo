@@ -505,10 +505,7 @@ test("a table's row with actions has a menu of them, which opens the dialog with
   expect(screen.getByRole("dialog")).toBeTruthy();
 });
 
-const bar = () =>
-  screen
-    .queryAllByRole("toolbar")
-    .find(({ textContent }) => textContent.includes("marked"));
+const bar = () => screen.queryByRole("toolbar", { name: "Marked rows" });
 const tick = (at: number) => {
   const row = rows()[at] ?? document.body;
   fireEvent.click(within(row).getByRole("checkbox"));
@@ -576,5 +573,5 @@ test("the marked rows' bar acts on all of them where each allows it, and takes t
     first,
     second,
   ]);
-  expect(bar()).toBeUndefined();
+  expect(bar()).toBeNull();
 });

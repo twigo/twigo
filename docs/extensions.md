@@ -300,20 +300,20 @@ The Extensions page says what your actions can change and create, and in the sto
 A key can be bound to `k8s.extension.<extension>.<name>.<resource>.<group>`, without the last part in the core group.
 That is the command for one object; an action with `many` has another for the marked rows, the same name with `.marked` at its end.
 
-| Field         | What                                                                                                             |
-| ------------- | ---------------------------------------------------------------------------------------------------------------- |
-| `name`        | Its name in the kind, written as a variable's is                                                                 |
-| `title`       | What the person presses, the same for every object; any phrase, since Twigo builds no sentence around it         |
-| `icon`        | `sync`, `restart`, `back`, `stop`, `pause`, `resume`, `create`, `edit`, `approve`, `upgrade`, `archive` or `key` |
-| `pinned`      | The object's page has it as a button of its own, not in the menu                                                 |
-| `many`        | Several objects marked in a list can be given it at once                                                         |
-| `when`        | It can be done with the object only where this is true                                                           |
-| `inputs`      | What the person is asked ([Inputs](#inputs))                                                                     |
-| `note`        | What the person should know before they confirm, and what the dry run does not show                              |
-| `destructive` | It takes something away for good, so the person types the object's name; `true`, or an expression                |
-| `patch`       | What changes in the object ([What it writes](#what-it-writes))                                                   |
-| `create`      | The new object ([What it writes](#what-it-writes))                                                               |
-| `follow`      | How it ends ([How it ends](#how-it-ends))                                                                        |
+| Field         | What                                                                                                              |
+| ------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `name`        | Its name in the kind, written as a variable's is                                                                  |
+| `title`       | What the person presses, the same for every object; any phrase, since Twigo builds no sentence around it          |
+| `icon`        | `sync`, `restart`, `back`, `stop`, `pause`, `resume`, `create`, `edit`, `approve`, `upgrade`, `archive` or `key`  |
+| `pinned`      | The object's page has it as a button of its own, not in the menu, and a narrow bar over marked rows folds it last |
+| `many`        | Several objects marked in a list can be given it at once                                                          |
+| `when`        | It can be done with the object only where this is true                                                            |
+| `inputs`      | What the person is asked ([Inputs](#inputs))                                                                      |
+| `note`        | What the person should know before they confirm, and what the dry run does not show                               |
+| `destructive` | It takes something away for good, so the person types the object's name; `true`, or an expression                 |
+| `patch`       | What changes in the object ([What it writes](#what-it-writes))                                                    |
+| `create`      | The new object ([What it writes](#what-it-writes))                                                                |
+| `follow`      | How it ends ([How it ends](#how-it-ends))                                                                         |
 
 Each has a `name`, a `title` and one of `patch` and `create`; the rest is optional.
 

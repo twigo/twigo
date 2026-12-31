@@ -659,7 +659,7 @@ export function registerResourceActions(
       ],
       danger: true,
       sends: "write",
-      menus: [["resource/marked", "8_delete"]],
+      menus: [["resource/marked", "8_delete", "true"]],
       run: (lookup) =>
         onMarked(selection, statuses, lookup, (space, targets) =>
           workbench.operations.run(
@@ -672,7 +672,7 @@ export function registerResourceActions(
       id: "k8s.list.clearMarks",
       title: "Clear Marks",
       icon: X,
-      menus: [["resource/marked", "9_clear"]],
+      menus: [["resource/marked", "9_clear", "true"]],
       run: (lookup) => {
         const uri = listIn(lookup);
         if (uri) selection.mark(uri, [...selection.marks(uri)], false);

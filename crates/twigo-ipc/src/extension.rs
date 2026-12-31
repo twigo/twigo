@@ -82,7 +82,8 @@ pub struct ExtensionAction {
     pub title: String,
     /// None for Twigo's own.
     pub icon: Option<ActionIcon>,
-    /// The object's page has it as a button of its own, not in the menu.
+    /// The object's page has it as a button of its own, not in the menu, and
+    /// the bar over marked rows folds it last.
     pub pinned: bool,
     /// Several objects can be given it at once.
     pub many: bool,

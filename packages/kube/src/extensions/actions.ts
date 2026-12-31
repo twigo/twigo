@@ -148,6 +148,7 @@ export function registerExtensionActions(
     const offered = `;${namedAs({ extension, name })};`;
     const id = actionCommandId({ extension, name }, kind);
     const menu = `6_${extension}`;
+    const pinned = action.pinned ? "true" : undefined;
     const ask = (
       space: string,
       targets: ResourceRef[],
@@ -166,7 +167,7 @@ export function registerExtensionActions(
       requires: requiresOf(action, served, "row"),
       menus: [
         ["resource/context", menu],
-        ["resource/details", menu, action.pinned ? "true" : undefined],
+        ["resource/details", menu, pinned],
       ],
       run: async (lookup, args) => {
         const subject = subjectOf(selection, lookup, args);
@@ -185,7 +186,7 @@ export function registerExtensionActions(
       id: `${id}.marked`,
       when: `marked.group == '${kind.group}' && marked.kind == '${kind.kind}'`,
       requires: requiresOf(action, served, "marks"),
-      menus: [["resource/marked", menu]],
+      menus: [["resource/marked", menu, pinned]],
       run: (lookup) => onMarked(selection, statuses, lookup, ask),
     };
     return [row, marks];
