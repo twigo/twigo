@@ -1,9 +1,7 @@
 import { ConfirmDialog, cn } from "@twigo/ui";
 import { useChanges, useWorkbench } from "../react";
-import { contextAccent } from "../spaces/colors";
 import { ActionFields } from "./ActionFields";
-import { confirmLists } from "./confirmLists";
-import { ContextBadge } from "./ContextBadge";
+import { contextProps, planProps } from "./confirmProps";
 import type { ActionSheet } from "./sheet";
 import { Writes } from "./Writes";
 
@@ -33,20 +31,16 @@ export function ActionDialog({
   return (
     <ConfirmDialog
       {...(context !== undefined &&
-        access && {
-          badge: (
-            <ContextBadge
-              context={context}
-              environment={access.environment}
-              mode={access.mode}
-              unmarked={access.source.kind === "unmarked"}
-            />
-          ),
-          ...(access.environment === "production" && {
-            accent: contextAccent(colors.of(context)),
-          }),
-        })}
-      question={plan?.question ?? form?.question ?? action.title}
+        access &&
+        contextProps(colors, {
+          context,
+          environment: access.environment,
+          mode: access.mode,
+          unmarked: access.source.kind === "unmarked",
+        }))}
+      {...(plan
+        ? planProps(plan)
+        : { question: form?.question ?? action.title, consequences: [] })}
       lead={
         <div
           className={cn(
@@ -67,11 +61,7 @@ export function ActionDialog({
           <Writes sheet={sheet} />
         </div>
       }
-      consequences={plan?.consequences ?? []}
-      lists={plan ? confirmLists(plan) : []}
-      {...(plan?.commandLine != null && { command: plan.commandLine })}
       asked={plan?.id}
-      {...(plan?.friction.kind === "typed" && { typed: plan.friction.text })}
       {...(action.asks && { width: "form" as const })}
       stale={sheet.pending && plan !== undefined}
       choices={[

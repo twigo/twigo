@@ -1,8 +1,7 @@
 import { ConfirmDialog } from "@twigo/ui";
 import { useChanges, useReturnFocus, useWorkbench } from "../react";
-import { contextAccent } from "../spaces/colors";
 import { ActionDialog } from "./ActionDialog";
-import { confirmLists } from "./confirmLists";
+import { contextProps, planProps } from "./confirmProps";
 import { ContextBadge } from "./ContextBadge";
 import { environmentChoices, environmentLines } from "./environmentChoices";
 
@@ -61,23 +60,13 @@ export function ConfirmHost() {
   return (
     <ConfirmDialog
       key={plan.id}
-      {...(context !== null && {
-        badge: (
-          <ContextBadge
-            context={context.name}
-            environment={context.environment}
-            mode={context.mode}
-          />
-        ),
-      })}
-      {...(context?.environment === "production" && {
-        accent: contextAccent(colors.of(context.name)),
-      })}
-      question={plan.question}
-      consequences={plan.consequences}
-      lists={confirmLists(plan)}
-      {...(plan.commandLine !== null && { command: plan.commandLine })}
-      {...(plan.friction.kind === "typed" && { typed: plan.friction.text })}
+      {...(context !== null &&
+        contextProps(colors, {
+          context: context.name,
+          environment: context.environment,
+          mode: context.mode,
+        }))}
+      {...planProps(plan)}
       choices={[
         {
           label: plan.confirm,
