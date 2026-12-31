@@ -214,6 +214,8 @@ test("each action is a command of its own kind, under an id that tells two kinds
   expect(labels(workbench, "resource/context", rowOf("Pod"))).toEqual([
     "Sync…",
   ]);
+  const sibling = rowOf("Deployment", { "resource.kind": "ReplicaSet" });
+  expect(labels(workbench, "resource/context", sibling)).toEqual([]);
   expect(
     workbench
       .actions("resource/details", row)
@@ -362,6 +364,15 @@ test.each([
     ),
   );
   expect(await off(fake)).toEqual(said);
+});
+
+test("where a kind serves no status subresource, an action on its status needs a patch of the object", async () => {
+  const workbench = await mountKube(cluster());
+  const row = rowOf("Deployment", {
+    "resource.statusServed": false,
+    "resource.capability.patch": false,
+  });
+  expect(labels(workbench, "resource/context", row)).toEqual(["Back Up…"]);
 });
 
 test("what goes to another namespace is not held back by what the object's allows", async () => {
