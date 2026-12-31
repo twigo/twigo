@@ -18,6 +18,7 @@ import type { Keys } from "../keybindings/service";
 import { notifyError } from "../notifyError";
 import { spaceMark } from "../parts/spaceMark";
 import type { Spaces } from "../spaces/store";
+import { ActionSheet, type ActionAsked } from "./sheet";
 import { unlockAction } from "./unlock";
 
 /** The context key that holds while a countdown runs, which ⌘Z cancels. */
@@ -114,6 +115,7 @@ export class Operations {
   readonly changes = new Changes();
   #asking: Asking | undefined;
   #marking: Marking | undefined;
+  #sheet: ActionSheet | undefined;
   /** How many commands wait on the question what a context nobody marked is: from its asking until the command opens its own confirmation, or ends without one. */
   #questions = 0;
   readonly #running = new Map<number, Running>();
@@ -159,9 +161,18 @@ export class Operations {
     return this.#marking;
   }
 
-  /** Whether a plan's confirmation is open, or the question of what a context is, and the command it asks for has not yet opened its own, which the asks of processes wait behind. */
+  /** The dialog of an extension's action, which a question of the bus covers while it lasts. */
+  get sheet(): ActionSheet | undefined {
+    return this.#sheet;
+  }
+
+  /** Whether a plan's confirmation or an action's dialog is open, or the question of what a context is, and the command it asks for has not yet opened its own, which the asks of processes wait behind. */
   get confirming(): boolean {
-    return this.#asking !== undefined || this.#questions > 0;
+    return (
+      this.#asking !== undefined ||
+      this.#sheet !== undefined ||
+      this.#questions > 0
+    );
   }
 
   /** The same array until the next change, for `useSyncExternalStore`. */
@@ -172,6 +183,50 @@ export class Operations {
   /** Plans `request`, asks as its friction says, and runs it once the person agrees. */
   run(request: PlanRequest, look: Look): Promise<Outcome> {
     return this.#run(request, look, undefined);
+  }
+
+  /**
+   * Opens the dialog of an extension's action, which asks its form and then the
+   * plan of what the values would write, and runs the plan the person confirms
+   * there. `inputs` are given from where the action was chosen.
+   */
+  act(
+    asked: ActionAsked,
+    { title, ...look }: Look & { readonly title: string },
+    inputs: Readonly<Record<string, unknown>> = {},
+  ): Promise<Outcome> {
+    this.#sheet?.cancel();
+    return new Promise((resolve) => {
+      const sheet = new ActionSheet(asked, title, look, inputs, {
+        backend: this.backend,
+        changed: () => {
+          this.changes.emit();
+        },
+        report: this.report,
+        mark: async (context) => (await this.#mark(context)).state === "done",
+        unlock: async (context) =>
+          (await this.unlock(context)).state === "done",
+        end: (answer) => {
+          this.#sheet = undefined;
+          this.changes.emit();
+          resolve(
+            answer
+              ? this.#execute(
+                  answer.plan,
+                  answer.typed,
+                  asked.space,
+                  this.#tile(asked.space, answer.plan.context?.name),
+                  look,
+                  undefined,
+                )
+              : { state: "cancelled" },
+          );
+        },
+      });
+      this.#sheet = sheet;
+      this.changes.emit();
+      sheet.open();
+    });
   }
 
   /** Lifts a read-only context's lock for 15 minutes, which asks in a dialog. */

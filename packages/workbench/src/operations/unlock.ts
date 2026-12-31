@@ -21,6 +21,8 @@ export function canUnlock(blocked: Blocked): boolean {
   );
 }
 
+export const UNLOCK = "Unlock for 15 minutes";
+
 /** The button of a toast that says the mode refused a command, where the person may lift the lock: it plans the unlock, which asks in a dialog. */
 export function unlockAction(
   operations: Pick<Operations, "unlock">,
@@ -30,7 +32,7 @@ export function unlockAction(
   if (!blocked || !canUnlock(blocked)) return undefined;
   const { context } = blocked;
   return {
-    label: "Unlock for 15 minutes",
+    label: UNLOCK,
     run: () => {
       void operations.unlock(context);
     },

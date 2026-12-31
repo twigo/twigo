@@ -1,0 +1,91 @@
+import { ConfirmDialog, cn } from "@twigo/ui";
+import { useChanges, useWorkbench } from "../react";
+import { contextAccent } from "../spaces/colors";
+import { ActionFields } from "./ActionFields";
+import { confirmLists } from "./confirmLists";
+import { ContextBadge } from "./ContextBadge";
+import type { ActionSheet } from "./sheet";
+import { Writes } from "./Writes";
+
+/**
+ * The dialog of an extension's action (ARCHITECTURE 5.3): the form beside what
+ * its values would write, then what follows from it and the name to type, all
+ * of the one plan that its button runs.
+ */
+export function ActionDialog({
+  sheet,
+  onCloseAutoFocus,
+}: {
+  sheet: ActionSheet;
+  onCloseAutoFocus: (event: Event) => void;
+}) {
+  const { spaces, catalog, colors } = useWorkbench();
+  useChanges(spaces.changes);
+  useChanges(catalog.changes);
+  useChanges(colors.changes);
+  const { plan, form } = sheet;
+  const context = spaces.get(sheet.asked.space)?.contexts[0];
+  const access =
+    context === undefined ? undefined : catalog.find(context)?.access;
+  const inputs = form?.inputs ?? [];
+  const fields = inputs.length > 0;
+  return (
+    <ConfirmDialog
+      {...(context !== undefined &&
+        access && {
+          badge: (
+            <ContextBadge
+              context={context}
+              environment={access.environment}
+              mode={access.mode}
+              unmarked={access.source.kind === "unmarked"}
+            />
+          ),
+          ...(access.environment === "production" && {
+            accent: contextAccent(colors.of(context)),
+          }),
+        })}
+      question={plan?.question ?? sheet.title}
+      lead={
+        <div
+          className={cn(
+            "grid min-w-0 items-start gap-5",
+            fields &&
+              "grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)] max-[640px]:grid-cols-1",
+          )}
+        >
+          {fields && (
+            <ActionFields
+              inputs={inputs}
+              values={sheet.inputs}
+              onSet={(name, value, typing) => {
+                sheet.set(name, value, typing);
+              }}
+            />
+          )}
+          <Writes sheet={sheet} />
+        </div>
+      }
+      consequences={plan?.consequences ?? []}
+      lists={plan ? confirmLists(plan) : []}
+      {...(plan?.commandLine != null && { command: plan.commandLine })}
+      {...(plan?.friction.kind === "typed" && { typed: plan.friction.text })}
+      {...(fields && { width: "form" as const })}
+      choices={[
+        {
+          label: plan?.confirm ?? sheet.title,
+          icon: sheet.look.icon,
+          ...(plan && { destructive: plan.destructive }),
+          disabled: !sheet.confirmable,
+          onSelect: (typed) => {
+            sheet.confirm(typed);
+          },
+        },
+      ]}
+      onCancel={() => {
+        sheet.cancel();
+      }}
+      onCloseAutoFocus={onCloseAutoFocus}
+    />
+  );
+}
