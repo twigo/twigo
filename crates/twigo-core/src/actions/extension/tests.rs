@@ -7,7 +7,6 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use bytes::Bytes;
-use futures::future::join_all;
 use http::{Method, Request, Response, StatusCode};
 use http_body_util::{BodyExt, Full};
 use serde_json::{Value, json};
@@ -19,7 +18,7 @@ use twigo_ipc::{
 };
 use twigo_kube::client::Pipe;
 
-use super::computed;
+use super::AT_ONCE;
 use super::run::is_since;
 use crate::Started;
 use crate::testing::{self, TestCore, next, until};
@@ -119,6 +118,8 @@ struct Server {
     taken: Arc<Mutex<Vec<Taken>>>,
     /// What happens as the next write that is no dry run arrives.
     before: Arc<Mutex<Option<Hook>>>,
+    /// The writes under way, and the most there were.
+    under_way: Arc<(AtomicUsize, AtomicUsize)>,
 }
 
 impl Server {
@@ -211,6 +212,11 @@ impl Server {
         let mut taken = self.taken();
         taken.retain(|taken| !taken.dry());
         taken
+    }
+
+    /// The most writes under way at once since this was asked last.
+    fn most_at_once(&self) -> usize {
+        self.under_way.1.swap(0, SeqCst)
     }
 
     fn before(&self, hook: impl FnOnce(&Fake) + Send + 'static) {
@@ -316,6 +322,10 @@ impl Server {
             let user = json!({ "userInfo": { "username": "ada", "groups": ["dev"] } });
             (StatusCode::CREATED, json!({ "status": user }))
         } else {
+            let (now, most) = &*self.under_way;
+            most.fetch_max(now.fetch_add(1, SeqCst) + 1, SeqCst);
+            tokio::time::sleep(Duration::from_millis(2)).await;
+            now.fetch_sub(1, SeqCst);
             let answer = self.write(&taken, &method, &path);
             self.taken.lock().unwrap().push(taken);
             answer
@@ -1191,18 +1201,18 @@ async fn a_computed_namespace_is_one_that_a_server_can_have() {
 }
 
 #[tokio::test]
-async fn what_an_action_computes_is_computed_one_object_at_a_time() {
-    let (at_once, most) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
-    join_all((0..8).map(|_| {
-        let (at_once, most) = (Arc::clone(&at_once), Arc::clone(&most));
-        computed(move || {
-            most.fetch_max(at_once.fetch_add(1, SeqCst) + 1, SeqCst);
-            std::thread::sleep(Duration::from_millis(5));
-            at_once.fetch_sub(1, SeqCst);
-        })
-    }))
-    .await;
-    assert_eq!(most.load(SeqCst), 1);
+async fn many_objects_are_dry_run_and_written_a_few_at_a_time() {
+    let names: Vec<String> = (0..3 * AT_ONCE).map(|at| format!("w{at}")).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let kit = Kit::acting(json!({ "many": true, "patch": { "spec": { "size": 2 } } })).await;
+    for name in &names {
+        kit.server.widget(name, json!({}));
+    }
+    let plan = kit.plan("act", &names, json!({})).await.unwrap();
+    assert!(kit.server.most_at_once() <= AT_ONCE);
+    kit.run(&plan).await.unwrap();
+    assert!(kit.server.most_at_once() <= AT_ONCE);
+    assert_eq!(kit.server.sent().len(), names.len());
 }
 
 #[tokio::test]

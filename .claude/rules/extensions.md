@@ -18,7 +18,7 @@ paths:
 
 - An extension is data: it runs no code, reads nothing and writes nothing by itself, and what it cannot say becomes a contribution of the format, never a hook ([decision](../../docs/decisions/extensions.md)).
 - An action computes one write, and the core does the rest: it dry-runs it, always asks, sends what the dialog showed or nothing, and follows it.
-  No word of an extension lowers what is asked, and a write to RBAC, admission or API registration takes a typed name whatever it says.
+  No word of an extension lowers what is asked, and a write to RBAC, admission, a kind's definition or API registration takes a typed name whatever it says.
 - Whatever an action writes stands in its dialog, or the plan is refused: what `sides` leaves out or masks is nothing that a patch or a new object can hold.
   The words before a write show every character, through `crates/twigo-extension/src/words.rs`.
 - An action's title is any phrase, so no sentence is built around it: `Stop Sync: widget web in shop`.

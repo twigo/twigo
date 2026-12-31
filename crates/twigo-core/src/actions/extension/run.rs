@@ -4,7 +4,9 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
+use futures::StreamExt;
 use futures::future::join_all;
+use futures::stream;
 use serde_json::Value;
 use twigo_cache::hub::Hub;
 use twigo_extension::{Progress as Going, UNSORTED, Unwritten};
@@ -14,7 +16,7 @@ use twigo_kube::client::Clients;
 use super::super::{
     AsOf, Check, Found, Target, counted, find, get, kind_words, same, sentence, write_as_of,
 };
-use super::{Act, Each, Goes, computed, kept_changing, not_taken, replaced, strictly};
+use super::{AT_ONCE, Act, Each, Goes, kept_changing, not_taken, replaced, strictly};
 use crate::bus::{Finished, Progress, RunCx};
 
 pub(super) struct Run {
@@ -50,9 +52,12 @@ enum State {
 impl Run {
     pub(super) async fn run(self, cx: RunCx) -> Result<Finished, IpcError> {
         let clients = cx.clients(self.goes.nothing()).await?;
-        let sending = self.each.iter().map(|each| self.send(&clients, each));
+        let sending: Vec<_> = (self.each.iter())
+            .map(|each| self.send(&clients, each))
+            .collect();
+        let sent: Vec<_> = stream::iter(sending).buffered(AT_ONCE).collect().await;
         let (mut taken, mut failed) = (Vec::new(), Vec::new());
-        for (each, sent) in self.each.iter().zip(join_all(sending).await) {
+        for (each, sent) in self.each.iter().zip(sent) {
             match sent {
                 Ok(sent) => taken.push(sent),
                 Err(error) => failed.push((each, error)),
@@ -327,7 +332,7 @@ impl Run {
         let (act, object) = (Arc::clone(&self.act), Arc::clone(&sent.object));
         let write = Arc::clone(&sent.each.write);
         let creates = matches!(self.goes, Goes::Create(_));
-        let going = computed(move || {
+        let going = twigo_panic::blocking(move || {
             // No follow reads one, since they stay as the plan read them.
             let lists = HashMap::new();
             let (object, created) = if creates {

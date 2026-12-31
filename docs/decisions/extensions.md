@@ -70,7 +70,7 @@ Those are facts to compute from objects the core has read already.
   A second key beside `kinds` could still bring code later without changing any extension written before.
 - `cel` 0.16.1 bounds an expression's time and iterations, not its memory, and nothing stops an expression with no iteration once it runs: a page whose variables each hold the one before four times was stopped at the tenth by the page's 100 ms, after 0.4 s and with 4.66 GB resident (a test build, an Apple M4 Max, 2026-12-31).
   Such a file can slow Twigo down or end it while its object is open, and can do nothing else.
-  What an action computes takes turns, one object after another, so marked rows do not add to it.
+  Of marked rows eight are computed at a time, and what each gives, its inputs and its write, is kept until the last.
 - An action cannot call a product's API, write two objects, or ask for something to be looked up while the person types; and a file that is there can offer a person a write that is wrong for their cluster, which the dialog's dry run, the friction and the context's mode stand before.
 - A title can say another thing than the action does, or look like `Cancel` in letters of another alphabet: the rule on that word only keeps an honest author's from saying what the dialog's other button says.
   What stands before such a file is the store's review, and the lines of the write in the dialog.

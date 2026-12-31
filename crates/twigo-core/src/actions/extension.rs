@@ -13,14 +13,14 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use futures::future::join_all;
+use futures::StreamExt;
+use futures::stream;
 use http::Method;
 use jiff::Timestamp;
 use k8s_openapi::api::authentication::v1::SelfSubjectReview;
 use kube::Api;
 use kube::api::PostParams;
 use serde_json::{Value, json};
-use tokio::sync::Semaphore;
 use twigo_apply::apply::FIELD_MANAGER;
 use twigo_describe::Need;
 use twigo_extension::{Action, Fault, Given, Kind, Needs, Sight, Unwritten, User, Write, Written};
@@ -64,19 +64,10 @@ const GUARDED: [&str; 4] = [
     "apiregistration.k8s.io",
 ];
 
-/// Taken for each computation of an action, since nothing bounds the memory
-/// that one holds and an action can be of any number of objects.
-static TURN: Semaphore = Semaphore::const_new(1);
-
-/// What `job` computes by an action's expressions, off the async workers.
-async fn computed<T: Send + 'static>(job: impl FnOnce() -> T + Send + 'static) -> T {
-    let turn = TURN.acquire().await.expect("nothing closes it");
-    twigo_panic::blocking(move || {
-        let _turn = turn;
-        job()
-    })
-    .await
-}
+/// The objects whose writes are computed and sent at once: nothing bounds the
+/// memory that one computation takes. The rest wait before they are read and
+/// not after, or a busy object would change under each.
+const AT_ONCE: usize = 8;
 
 /// The lists an expression sees beside an object, by the names it reads them
 /// under.
@@ -117,14 +108,14 @@ impl Act {
         }
     }
 
-    /// What it writes for `object`.
+    /// What it writes for `object`, off the async workers.
     async fn write(
         self: &Arc<Self>,
         object: &Arc<Value>,
         lists: &Arc<Lists>,
     ) -> Result<Write, Unwritten> {
         let (act, object, lists) = (Arc::clone(self), Arc::clone(object), Arc::clone(lists));
-        computed(move || {
+        twigo_panic::blocking(move || {
             let lists = by_name(&lists);
             let sight = act.sight(&object, &lists);
             act.kind.write(act.action(), &sight, &act.given)
@@ -278,9 +269,9 @@ impl Seen {
         })
     }
 
-    /// What the action asks for them.
+    /// What the action asks for them, off the async workers.
     async fn form(self) -> (Self, twigo_extension::Form) {
-        computed(move || {
+        twigo_panic::blocking(move || {
             let form = {
                 let lists: Vec<_> = self.lists.iter().map(|lists| by_name(lists)).collect();
                 let sights: Vec<Sight<'_>> = self
@@ -693,7 +684,7 @@ pub(crate) async fn extension(
             unsuited.push(object_ref(&object));
         }
     }
-    let weighed = join_all(weighing).await;
+    let weighed: Vec<_> = stream::iter(weighing).buffered(AT_ONCE).collect().await;
     let (mut each, mut unchanged) = (Vec::new(), Vec::new());
     let mut dry_run = DryRun {
         changes: Vec::new(),
