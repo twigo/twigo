@@ -23,7 +23,14 @@ import type {
 } from "@twigo/protocol";
 import { withScreenSize } from "@twigo/ui/testing";
 import { answering, METERED_POD_COLUMNS, serving } from "../../test/cluster";
-import { installing, mountKube, openList, spoken, used } from "../../test/fake";
+import {
+  action,
+  installing,
+  mountKube,
+  openList,
+  spoken,
+  used,
+} from "../../test/fake";
 import { settle } from "../../test/workbench";
 import { DWELL_MS } from "../Details";
 
@@ -507,15 +514,8 @@ test("marked pods are deleted in their namespaces, whatever the selected workloa
 });
 
 test("over marked pods the bar offers what acts on pods, whatever row is selected", async () => {
-  const many = (title: string) => ({
-    name: title.toLowerCase(),
-    title,
-    icon: null,
-    pinned: false,
-    many: true,
-    asks: false,
-    writes: { what: "object" as const },
-  });
+  const many = (title: string) =>
+    action(title.toLowerCase(), title, { many: true });
   const kinds = [
     { ...spoken("apps", "Deployment", "deployments"), actions: [many("Sync")] },
     { ...spoken("", "Pod", "pods"), actions: [many("Poke")] },

@@ -22,8 +22,10 @@ import {
 import { notify } from "@twigo/ui";
 import type { Workbench } from "@twigo/workbench";
 import {
+  action,
   held,
   installing,
+  JOB,
   mountKube,
   offered,
   spoken,
@@ -811,39 +813,14 @@ test("with no space open the command says it needs one and offers to show the fo
 
 const WRITES: ExtensionKind = {
   ...MACHINE,
-  actions: (
-    [
-      { name: "pause", title: "Pause", writes: { what: "object" } },
-      { name: "approve", title: "Approve", writes: { what: "status" } },
-    ] as const
-  ).map((action) => ({
-    ...action,
-    icon: null,
-    pinned: false,
-    many: false,
-    asks: false,
-  })),
+  actions: [
+    action("pause", "Pause"),
+    action("approve", "Approve", { writes: { what: "status" } }),
+  ],
 };
 const COPIES: ExtensionKind = {
   ...MACHINE,
-  actions: [
-    ...WRITES.actions,
-    {
-      name: "backup",
-      title: "Back Up",
-      icon: null,
-      pinned: false,
-      many: false,
-      asks: false,
-      writes: {
-        what: "create",
-        group: "batch",
-        version: "v1",
-        kind: "Job",
-        elsewhere: false,
-      },
-    },
-  ],
+  actions: [...WRITES.actions, action("backup", "Back Up", { writes: JOB })],
 };
 
 const fact = (element: HTMLElement, title: string) =>

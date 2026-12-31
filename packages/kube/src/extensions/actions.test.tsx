@@ -14,6 +14,7 @@ import type {
   FormInput,
   Plan,
   RowAction,
+  Section,
 } from "@twigo/protocol";
 import {
   createFake,
@@ -23,7 +24,15 @@ import {
 } from "@twigo/protocol/testing";
 import type { Lookup, MenuId, Workbench } from "@twigo/workbench";
 import { opened, serving } from "../../test/cluster";
-import { held, installing, mountKube, spoken, used } from "../../test/fake";
+import {
+  action,
+  held,
+  installing,
+  JOB,
+  mountKube,
+  spoken,
+  used,
+} from "../../test/fake";
 import { settle } from "../../test/workbench";
 import { withScreenSize } from "@twigo/ui/testing";
 import { actionCommandId } from "./actions";
@@ -42,21 +51,6 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-const action = (
-  name: string,
-  title: string,
-  rest: Partial<ExtensionAction> = {},
-): ExtensionAction => ({
-  name,
-  title,
-  icon: null,
-  pinned: false,
-  many: false,
-  asks: false,
-  writes: { what: "object" },
-  ...rest,
-});
-
 const SYNC = action("sync", "Sync", {
   icon: "sync",
   pinned: true,
@@ -66,13 +60,6 @@ const STOP = action("stop", "Stop Sync", {
   icon: "stop",
   writes: { what: "status" },
 });
-const JOB = {
-  what: "create",
-  group: "batch",
-  version: "v1",
-  kind: "Job",
-  elsewhere: false,
-} as const;
 const BACKUP = action("backup", "Back Up", { writes: JOB });
 
 const DEPLOYMENTS: ExtensionKind = {
@@ -122,7 +109,10 @@ const labels = (workbench: Workbench, menu: MenuId, row: Lookup) =>
     .filter(({ id }) => id.startsWith("k8s.extension."))
     .map(({ label }) => label);
 
-function cluster(header: readonly ActionRef[] = []): FakeBackend {
+function cluster(
+  header: readonly ActionRef[] = [],
+  sections?: Section[],
+): FakeBackend {
   const fake = installing([WIDGETS], serving(createFake()));
   fake.reply("extension_preview", null);
   fake.reply("object_open", (open, stream) => {
@@ -136,6 +126,7 @@ function cluster(header: readonly ActionRef[] = []): FakeBackend {
               overview: {
                 ...overview,
                 header: { ...overview.header, actions: [...header] },
+                ...(sections && { sections }),
               },
             }
           : batch,
@@ -435,58 +426,29 @@ test("from the menu to the end by the keyboard alone, and the focus goes back wh
 });
 
 test("a table's row with actions has a menu of them, which opens the dialog with what the row fills in", async () => {
-  const fake = acting(cluster([{ extension: "widgets", name: "sync" }]));
+  const sync = { extension: "widgets", name: "sync" };
   const actions: RowAction[] = [
-    {
-      title: "Sync to This",
-      inputs: { revision: "abc123" },
-      extension: "widgets",
-      name: "sync",
-    },
+    { title: "Sync to This", inputs: { revision: "abc123" }, ...sync },
   ];
   const text = (value: string) => ({ type: "text" as const, text: value });
-  const before = fake.requests("object_open").length;
-  fake.reply("object_open", (request, stream) => {
-    queueMicrotask(() => {
-      const batch = opened(request);
-      const { overview } = batch;
-      stream.push(
-        overview
-          ? {
-              ...batch,
-              overview: {
-                ...overview,
-                header: {
-                  ...overview.header,
-                  actions: [{ extension: "widgets", name: "sync" }],
-                },
-                sections: [
-                  {
-                    id: "widgets.history",
-                    title: "History",
-                    summary: [],
-                    tone: null,
-                    fold: "open" as const,
-                    blocks: [
-                      {
-                        type: "table" as const,
-                        columns: ["Revision"],
-                        rows: [
-                          { cells: [text("abc123")], actions },
-                          { cells: [text("def456")] },
-                        ],
-                      },
-                    ],
-                  },
-                ],
-              },
-            }
-          : batch,
-      );
-    });
-    return fake.streams("object_open").length;
-  });
-  expect(before).toBe(0);
+  const history: Section = {
+    id: "widgets.history",
+    title: "History",
+    summary: [],
+    tone: null,
+    fold: "open",
+    blocks: [
+      {
+        type: "table",
+        columns: ["Revision"],
+        rows: [
+          { cells: [text("abc123")], actions },
+          { cells: [text("def456")] },
+        ],
+      },
+    ],
+  };
+  const fake = acting(cluster([sync], [history]));
   await open(fake, OBJECT);
 
   const table = screen.getByRole("table", { name: "History" });
