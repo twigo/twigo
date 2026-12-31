@@ -2,7 +2,8 @@ use std::collections::HashMap;
 
 use serde_json::{Value as Json, json};
 use twigo_extension::{
-    Body, Extension, Form, Given, Kind, Progress, Reader, Sight, Unwritten, User, Write, Written,
+    Action, Body, Extension, Form, Given, Kind, Progress, Reader, Sight, Unwritten, User, Write,
+    Written,
 };
 use twigo_ipc::{ActionWrites, FormField, FormInput};
 
@@ -558,8 +559,10 @@ fn an_input_has_at_most_five_thousand_options() {
 }
 
 #[test]
-fn an_action_says_what_it_writes() {
+fn an_action_says_what_it_writes_and_whether_it_has_a_form() {
     let kind = widget(SYNCED);
+    let asks: Vec<bool> = kind.actions.iter().map(Action::asks).collect();
+    assert_eq!(asks, [true, false, false]);
     let writes: Vec<&ActionWrites> = kind.actions.iter().map(|action| &action.writes).collect();
     assert_eq!(
         writes,

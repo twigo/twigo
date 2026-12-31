@@ -15,7 +15,12 @@ import type {
   Plan,
   RowAction,
 } from "@twigo/protocol";
-import { createFake, plan, type FakeBackend } from "@twigo/protocol/testing";
+import {
+  createFake,
+  plan,
+  RESOURCES,
+  type FakeBackend,
+} from "@twigo/protocol/testing";
 import type { Lookup, MenuId, Workbench } from "@twigo/workbench";
 import { opened, serving } from "../../test/cluster";
 import { held, installing, mountKube, spoken, used } from "../../test/fake";
@@ -511,23 +516,71 @@ const tick = (at: number) => {
   fireEvent.click(within(row).getByRole("checkbox"));
 };
 
-test("who may patch the status alone has over marked rows what writes the status", async () => {
-  const actions = [SYNC, { ...STOP, many: true }];
-  const fake = installing(
-    [used("widgets", [{ ...DEPLOYMENTS, actions }])],
-    serving(createFake()),
-  );
-  fake.reply("access_review", ({ checks }) =>
-    checks.map(
-      ({ verb, subresource }) => verb !== "patch" || subresource === "status",
+test.each([
+  ["who may patch the status alone has", ["status"], "status", ["Stop Sync…"]],
+  [
+    "where the kind serves no status of its own, who may patch the object has",
+    [],
+    null,
+    ["Sync…", "Stop Sync…"],
+  ],
+])(
+  "%s over marked rows what writes the status",
+  async (_, subresources, granted, names) => {
+    const actions = [SYNC, { ...STOP, many: true }];
+    const fake = installing(
+      [used("widgets", [{ ...DEPLOYMENTS, actions }])],
+      serving(createFake()),
+    );
+    fake.reply("resources_watch", (id, stream) => {
+      stream.push({
+        state: "ready",
+        cluster: `https://${id}.example:6443`,
+        resources: RESOURCES.map((each) =>
+          each.gvr.resource === "deployments"
+            ? { ...each, subresources }
+            : each,
+        ),
+      });
+      return null;
+    });
+    fake.reply("access_review", ({ checks }) =>
+      checks.map(
+        ({ verb, subresource }) => verb !== "patch" || subresource === granted,
+      ),
+    );
+    await open(fake, LIST);
+    tick(0);
+    await settle(4);
+    const offered = within(bar() ?? document.body);
+    expect(
+      offered
+        .queryAllByRole("button", { name: /Sync…$/ })
+        .map(({ textContent }) => textContent),
+    ).toEqual(names);
+  },
+);
+
+test("over marked rows Delete, Clear Marks and what an extension pins are pinned", async () => {
+  const actions = [action("check", "Check", { many: true }), SYNC];
+  const workbench = await mountKube(
+    installing(
+      [used("widgets", [{ ...DEPLOYMENTS, actions }])],
+      serving(createFake()),
     ),
   );
-  await open(fake, LIST);
-  tick(0);
-  await settle(4);
-  const offered = within(bar() ?? document.body);
-  expect(offered.queryByRole("button", { name: "Stop Sync…" })).not.toBeNull();
-  expect(offered.queryByRole("button", { name: "Sync…" })).toBeNull();
+  const lookup = rowOf("Deployment", {
+    listMarked: true,
+    "marked.group": "apps",
+    "marked.kind": "Deployment",
+  });
+  expect(
+    workbench
+      .actions("resource/marked", lookup)
+      .flat()
+      .filter(({ pinned }) => pinned)
+      .map(({ label }) => label),
+  ).toEqual(["Sync…", "Delete", "Clear Marks"]);
 });
 
 test("the marked rows' bar acts on all of them where each allows it, and takes the marks off once it is done", async () => {

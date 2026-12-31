@@ -210,14 +210,17 @@ test("the dialog opens with the title before any answer, and draws that it waits
   expect(forms.request(0)).toEqual({ ...ASKED, inputs: {} });
 });
 
-test("the dialog is as wide before its form comes as with it", async () => {
+test("the dialog is as wide before its form comes as with it, and keeps the form's place", async () => {
   for (const asks of [true, false]) {
     const { forms, plans } = await opened({ asks });
-    const before = dialog().className;
-    expect(before.includes("max-w-[760px]")).toBe(asks);
+    const drawn = () => [
+      dialog().className.includes("max-w-[760px]"),
+      dialog().querySelector('[class*="1.1fr"]') !== null,
+    ];
+    expect(drawn()).toEqual([asks, asks]);
     await forms.answer(0, form(asks ? [REVISION] : []));
     await plans.answer(0, planned(1, "revision: HEAD"));
-    expect(dialog().className).toBe(before);
+    expect(drawn()).toEqual([asks, asks]);
     cleanup();
   }
 });
