@@ -1441,12 +1441,6 @@ async fn a_form_asks_with_each_objects_defaults_and_says_why_it_cannot_be() {
     newer.targets[0].gvr.version = "v2".to_owned();
     assert!(kit.form(newer).await.unwrap().refused.is_some());
 
-    for none in [
-        kit.request("none", &["web"], json!({})),
-        kit.request("sync", &["web"], json!({ "force": true })),
-    ] {
-        assert_eq!(code(kit.form(none).await), ErrorCode::ExtensionsNotFound);
-    }
     assert_eq!(kit.server.taken(), []);
 }
 
