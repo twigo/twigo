@@ -17,7 +17,7 @@ import {
   type LineMark,
   type Plan,
 } from "@twigo/protocol";
-import { ACCESS, type FakeBackend } from "@twigo/protocol/testing";
+import { ACCESS, context, type FakeBackend } from "@twigo/protocol/testing";
 import { testWorkbench, threeSpaces } from "../fake";
 import { inWorkbench } from "../testing";
 import { ConfirmHost } from "./ConfirmHost";
@@ -290,6 +290,18 @@ test("a plan that comes after a newer change is cancelled, and never shown", asy
   expect(executed(fake)).toEqual([{ plan: 2, typed: null }]);
 });
 
+test("a refusal that comes after a newer change leaves the newer plan on screen", async () => {
+  const { forms, plans } = await opened();
+  await forms.answer(0, form([PRUNE]));
+  fireEvent.click(screen.getByRole("checkbox", { name: "Prune" }));
+  await forms.answer(1, form([PRUNE]));
+  await plans.answer(1, planned(2, "prune: true"));
+  await plans.fail(0, new IpcError("server.unavailable", "no route"));
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(lines()).toEqual(["+ prune: true"]);
+  expect(confirm()).toHaveProperty("disabled", false);
+});
+
 test("an earlier plan that answers first neither shows nor enables", async () => {
   const { fake, forms, plans } = await opened();
   await forms.answer(0, form([PRUNE]));
@@ -413,7 +425,59 @@ test("what the form refuses and the faults it finds are said in the dialog", asy
   );
   expect(plans.count).toBe(0);
   expect(confirm()).toHaveProperty("disabled", true);
+  cleanup();
+
+  const wrong = await opened();
+  await wrong.forms.answer(
+    0,
+    form([{ ...REVISION, problem: "Revision is no commit" }], {
+      ready: false,
+      faults: ["widget web: patch: no such key: tier"],
+    }),
+  );
+  expect(screen.getByRole("alert").textContent).toContain(
+    "widget web: patch: no such key: tier",
+  );
+  const said = screen
+    .getByLabelText("Revision")
+    .getAttribute("aria-describedby");
+  expect(document.getElementById(said ?? "")?.textContent).toBe(
+    "Revision is no commit",
+  );
 });
+
+test("what the plan says beside its lines is in the dialog", async () => {
+  const { forms, plans } = await opened();
+  await forms.answer(0, form([]));
+  await plans.answer(
+    0,
+    planned(1, "a: 1", {
+      consequences: ["Its pods start again."],
+      affected: [
+        { title: "Goes with it", objects: [change("gear", []).object] },
+      ],
+      commandLine: "kubectl patch widgets.example.com web",
+    }),
+  );
+  const said = dialog().textContent;
+  expect(said).toContain("Its pods start again.");
+  expect(said).toContain("Goes with it");
+  expect(said).toContain("gear");
+  expect(said).toContain("kubectl patch widgets.example.com web");
+});
+
+test.each(["production", "staging", "development"] as const)(
+  "a strip along the top is for production alone: %s",
+  async (environment) => {
+    const { fake } = await opened();
+    act(() => {
+      fake.contexts(context("dev", { access: ACCESS[environment] }));
+    });
+    await settle();
+    const strip = dialog().querySelector("[aria-hidden][style*='background']");
+    expect(strip !== null).toBe(environment === "production");
+  },
+);
 
 const BLOCKED: Blocked = {
   context: "dev",
@@ -629,6 +693,22 @@ test("leaving the dialog cancels the plan on screen, and an answer still on its 
   await expect(second.outcome).resolves.toEqual({ state: "cancelled" });
   expect(cancelled(second.fake)).toEqual([7]);
   expect(executed(second.fake)).toEqual([]);
+});
+
+test("an action asked while another's dialog stands takes its place, and the plan there is cancelled", async () => {
+  const { workbench, fake, forms, plans, outcome } = await opened();
+  await forms.answer(0, form([]));
+  await plans.answer(0, planned(1, "a: 1"));
+  await act(async () => {
+    void workbench.operations.act(
+      { ...ASKED, name: "stop" },
+      { title: "Stop", asks: false, icon: RefreshCw },
+    );
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  await expect(outcome).resolves.toEqual({ state: "cancelled" });
+  expect(cancelled(fake)).toEqual([1]);
+  expect(within(dialog()).getByRole("heading").textContent).toBe("Stop");
 });
 
 test("the dialog keeps the processes' asks waiting while it stands", async () => {
