@@ -35,7 +35,6 @@ import {
   reference,
   registerVerb,
   subjectOf,
-  type Subject,
   type Verb,
 } from "../verbs";
 
@@ -227,12 +226,10 @@ export function rowActions(
   lookup: Lookup,
   gvr: Gvr,
   offered: readonly RowAction[],
-  subject?: Subject,
 ): ActionGroups {
   return [
     offered.flatMap(({ title, inputs, ...ref }, at) => {
       const action = workbench.action(actionCommandId(ref, gvr), lookup, {
-        ...subject,
         inputs,
       });
       return action
