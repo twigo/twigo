@@ -1,10 +1,10 @@
 import type { Backend, Frames, KeyboardLayout } from "@twigo/protocol";
 import { toIpcError } from "@twigo/protocol";
-import { notify, type ActionGroups } from "@twigo/ui";
+import { notify, type Action, type ActionGroups } from "@twigo/ui";
 import { AgentOpens } from "./agents/opens";
 import { Agents } from "./agents/service";
 import { Approvals } from "./approvals/service";
-import { menuActions } from "./commands/actions";
+import { commandAction, menuActions } from "./commands/actions";
 import { Menus, type MenuId } from "./commands/menus";
 import { Commands } from "./commands/registry";
 import { WORKBENCH_KEYS } from "./contextkey/keys";
@@ -212,6 +212,11 @@ export class Workbench {
   /** A menu's commands as actions to draw, run against `lookup` with `args`, such as the space a cluster row's menu is about. */
   actions(menu: MenuId, lookup: Lookup, args?: unknown): ActionGroups {
     return menuActions(this, menu, lookup, args);
+  }
+
+  /** One command as an action to draw, run against `lookup` with `args`, for what no menu lists, as a table's row. */
+  action(id: string, lookup: Lookup, args?: unknown): Action | undefined {
+    return commandAction(this, id, lookup, args);
   }
 
   /** Opens a link in the person's browser: https, or http to this computer; Rust checks it first. */

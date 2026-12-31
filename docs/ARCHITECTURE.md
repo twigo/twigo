@@ -3033,7 +3033,7 @@ interface Command extends CommandDescriptor {
   - `pageFocus`: the focus is in the details or an object editor while their Overview view is shown, which the bare keys of 5.2 and the filter's `/` and Escape read
   - `object.filtered`: that page's filter holds text
   - `inQuickOpen`, `quickOpenToSide` (the open provider opens rows to the side), `quickOpenCanPickMany` (it takes ticked rows)
-  - `resource.group`, `resource.kind`, `resource.namespaced`, `resource.scalable` (discovery lists its `scale` subresource), `resource.logs`, `resource.shell`, `resource.forward` (its kind has logs, a shell or ports to forward)
+  - `resource.group`, `resource.kind`, `resource.namespaced`, `resource.scalable` and `resource.statusServed` (discovery lists its `scale` and its `status` subresource), `resource.logs`, `resource.shell`, `resource.forward` (its kind has logs, a shell or ports to forward)
   - `resource.selected`: a command of a resource has an object to act on, the list's selected row, or an object editor's once discovery names its resource, and false in a list inside an Overview
   - `resource.cordoned`, `resource.suspended`, `resource.ended`: what the selected row's cells say, or an object editor's printed cells (`header.printed`) once its Overview has come, so a menu offers Uncordon only on a cordoned node, Resume only on a suspended Job or CronJob, and neither Suspend nor Resume on a Job that ended
   - `resource.noContainerRuns`: on the scope of the details and of an object editor, true only while the object's Overview lists containers and none of them runs, on every view (4.6)

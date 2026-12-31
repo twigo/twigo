@@ -13,5 +13,6 @@ export function kindKeys({ gvr, kind, namespaced, subresources }: Resource) {
     "resource.kind": kind,
     "resource.namespaced": namespaced,
     "resource.scalable": subresources.includes("scale"),
+    "resource.statusServed": subresources.includes("status"),
   };
 }

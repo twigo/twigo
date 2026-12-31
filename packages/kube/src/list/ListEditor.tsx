@@ -18,6 +18,7 @@ import {
 import { Details } from "../Details";
 import { ReleaseDetails } from "../helm/ReleaseEditor";
 import { STREAM_NEEDS_CREATE, useStreamNeedsCreate } from "../exec/streamVerbs";
+import { FROM_MARKS } from "../extensions/actions";
 import {
   CAPABILITY_PREFIXES,
   CURSOR_REST_MS,
@@ -282,6 +283,7 @@ function Loaded({
               actions={workbench.actions(
                 "resource/marked",
                 keys.lookup(wrapper),
+                FROM_MARKS,
               )}
             >
               <span className="px-2 tabular-nums">

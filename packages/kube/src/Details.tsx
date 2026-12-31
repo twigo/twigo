@@ -13,6 +13,7 @@ import { ActionRow, cn, IconButton, PropertyList } from "@twigo/ui";
 import { useChanges, useScopeKeys, useWorkbench } from "@twigo/workbench";
 import { columnRule, rowTone } from "./columns";
 import { useResources } from "./discovery";
+import { offeredKey, rowActions } from "./extensions/actions";
 import { decideRows } from "./list/alarm";
 import { CellView, type ShownColumn } from "./list/cells";
 import { noContainerRuns } from "./object/noContainerRuns";
@@ -184,6 +185,7 @@ function Panel({
       ? marks.listed(uri, snapshot.history?.revisions ?? []).length
       : 0;
   useScopeKeys(element, {
+    "resource.actions": offeredKey(header?.actions),
     "resource.noContainerRuns": idle,
     pageFocus: page,
     [OBJECT_URI]: page ? uri : undefined,
@@ -282,6 +284,9 @@ function Panel({
             snapshot={snapshot}
             values={values}
             reveal={reveal}
+            rowActions={(offered) =>
+              rowActions(workbench, lookup, gvr, offered)
+            }
             tree={(tree) => (
               <TreeTab
                 as="branches"

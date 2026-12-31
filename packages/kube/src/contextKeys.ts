@@ -50,6 +50,11 @@ export const KUBE_KEYS: readonly ContextKeyDescriptor[] = [
       "The list's resource, or the selected workload's, has a scale subresource.",
   },
   {
+    key: "resource.statusServed",
+    description:
+      "The list's resource, or the selected workload's, has a status subresource.",
+  },
+  {
     key: "resource.noContainerRuns",
     description: "None of the object's containers runs.",
   },
@@ -69,6 +74,10 @@ export const KUBE_KEYS: readonly ContextKeyDescriptor[] = [
     key: "object.filtered",
     description: "The object page's filter holds text.",
   },
+  internal(
+    "resource.actions",
+    "The actions of extensions that an object's page says hold now, as `;extension/name;`.",
+  ),
   internal(
     "resource.capability.*",
     "What the person may do with the list's resource, by verb and subresource: `resource.capability.patch/scale`.",

@@ -1,6 +1,7 @@
 import { Blocks } from "lucide-react";
 import { openPage, type Workbench } from "@twigo/workbench";
 import type { ListServices } from "../services";
+import { registerExtensionActions } from "./actions";
 import { ExtensionsPage } from "./ExtensionsPage";
 import { ExtensionPages } from "./page";
 
@@ -9,6 +10,7 @@ export function registerExtensions(
   workbench: Workbench,
   services: ListServices,
 ): void {
+  registerExtensionActions(workbench, services);
   const pages = new ExtensionPages(workbench);
   workbench.editors.onClose((uri) => {
     pages.close(uri);

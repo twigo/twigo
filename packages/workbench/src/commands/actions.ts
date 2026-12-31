@@ -1,4 +1,4 @@
-import type { ActionGroups } from "@twigo/ui";
+import type { Action, ActionGroups } from "@twigo/ui";
 import type { Lookup } from "../contextkey/when";
 import type { Keybindings } from "../keybindings/service";
 import { modeLock } from "../spaces/modes";
@@ -30,29 +30,44 @@ export function menuActions(
     .groups(menu, lookup)
     .map((group) =>
       group.flatMap((item) => {
-        const command = commands.get(item.command);
-        if (!command) return [];
-        const keys = keybindings.keysOf(item.command);
-        const enabled = commands.enabled(item.command, lookup);
-        const lock = enabled && command.sends ? modeLock(lookup) : undefined;
-        const reason = enabled ? lock : commands.reason(item.command, lookup);
-        return [
-          {
-            id: item.command,
-            label: command.title,
-            ...(command.icon && { icon: command.icon }),
-            ...(keys && { keys: keys.label, shortcut: keys.shortcut }),
-            ...(command.danger && { danger: true }),
-            ...(item.pinned && { pinned: true }),
-            disabled: !enabled,
-            ...(reason !== undefined && { reason }),
-            ...(lock !== undefined && { locked: true }),
-            run: () => {
-              void commands.execute(item.command, lookup, args);
-            },
-          },
-        ];
+        const action = commandAction(
+          { commands, keybindings },
+          item.command,
+          lookup,
+          args,
+        );
+        return action
+          ? [{ ...action, ...(item.pinned && { pinned: true }) }]
+          : [];
       }),
     )
     .filter((group) => group.length > 0);
+}
+
+/** One command as a `ui` action, run against `lookup`; none where no command has the id. */
+export function commandAction(
+  { commands, keybindings }: { commands: Commands; keybindings: Keybindings },
+  id: string,
+  lookup: Lookup,
+  args?: unknown,
+): Action | undefined {
+  const command = commands.get(id);
+  if (!command) return undefined;
+  const keys = keybindings.keysOf(id);
+  const enabled = commands.enabled(id, lookup);
+  const lock = enabled && command.sends ? modeLock(lookup) : undefined;
+  const reason = enabled ? lock : commands.reason(id, lookup);
+  return {
+    id,
+    label: command.title,
+    ...(command.icon && { icon: command.icon }),
+    ...(keys && { keys: keys.label, shortcut: keys.shortcut }),
+    ...(command.danger && { danger: true }),
+    disabled: !enabled,
+    ...(reason !== undefined && { reason }),
+    ...(lock !== undefined && { locked: true }),
+    run: () => {
+      void commands.execute(id, lookup, args);
+    },
+  };
 }

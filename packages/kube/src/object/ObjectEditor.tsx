@@ -37,6 +37,7 @@ import { STREAM_NEEDS_CREATE, useStreamNeedsCreate } from "../exec/streamVerbs";
 import { canForward } from "../forward/kinds";
 import { logsKind } from "../logs/entries";
 import { replicasOf, type Subject } from "../verbs";
+import { offeredKey, rowActions } from "../extensions/actions";
 import { rowState } from "../rowState";
 import { parseObjectUri } from "../uri";
 import { useVisible } from "../useVisible";
@@ -237,10 +238,13 @@ function ObjectPage({
           "resource.group": input.gvr.group,
           "resource.namespaced": known?.namespaced ?? false,
           "resource.scalable": known?.subresources.includes("scale") ?? false,
+          "resource.statusServed":
+            known?.subresources.includes("status") ?? false,
           "resource.kind": known?.kind ?? "",
           ...capabilities.values(uri, referenced),
           ...(known && rowState(known, header && printed)),
           "resource.noContainerRuns": noContainerRuns(snapshot.overview),
+          "resource.actions": offeredKey(header?.actions),
         }
       : {},
   );
@@ -355,6 +359,9 @@ function ObjectPage({
               snapshot={snapshot}
               values={values}
               reveal={reveal}
+              rowActions={(offered) =>
+                rowActions(workbench, lookup, input.gvr, offered)
+              }
               tree={(tree) => (
                 <TreeTab
                   as="canvas"

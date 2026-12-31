@@ -39,6 +39,7 @@ export function ObjectContent({
   snapshot,
   values,
   reveal,
+  rowActions,
   yaml,
   kept,
   history,
@@ -66,6 +67,7 @@ export function ObjectContent({
   snapshot: ObjectSnapshot;
   values: OverviewProps["values"];
   reveal?: OverviewProps["reveal"];
+  rowActions?: OverviewProps["rowActions"];
   /** The YAML tab of an editor that edits; without it the tab is read-only, as the details show it. */
   yaml?: (json: string) => ReactNode;
   /**
@@ -129,6 +131,7 @@ export function ObjectContent({
               onOpen={onOpen}
               values={values}
               reveal={reveal}
+              rowActions={rowActions}
               onLogs={onLogs}
               onEvents={onEvents}
               usage={snapshot.usage}
