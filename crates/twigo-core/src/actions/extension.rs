@@ -16,6 +16,9 @@ use std::sync::Arc;
 use futures::future::join_all;
 use http::Method;
 use jiff::Timestamp;
+use k8s_openapi::api::authentication::v1::SelfSubjectReview;
+use kube::Api;
+use kube::api::PostParams;
 use serde_json::{Value, json};
 use twigo_apply::apply::FIELD_MANAGER;
 use twigo_describe::Need;
@@ -307,28 +310,21 @@ fn question(title: &str, targets: &[Target], words: &str, made: &str) -> String 
 
 /// Who the API server says the person is.
 async fn person(clients: &Clients) -> Result<User, IpcError> {
-    let review = json!({ "apiVersion": "authentication.k8s.io/v1", "kind": "SelfSubjectReview" });
-    let path = "/apis/authentication.k8s.io/v1/selfsubjectreviews";
-    let answer: Value = clients
-        .api
-        .request(write(Method::POST, path, "application/json", &review))
+    let reviews = Api::<SelfSubjectReview>::all(clients.api.clone());
+    let answer = reviews
+        .create(&PostParams::default(), &SelfSubjectReview::default())
         .await
         .map_err(|error| twigo_kube::errors::request(&error))?;
-    let user = &answer["status"]["userInfo"];
-    let username = user["username"].as_str().ok_or_else(|| {
-        IpcError::new(
-            ErrorCode::AnswerUndecodable,
-            "the server's review of who you are names nobody",
-        )
-    })?;
+    let user = answer.status.and_then(|status| status.user_info);
+    let user = user.unwrap_or_default();
     Ok(User {
-        username: username.to_owned(),
-        groups: user["groups"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|group| group.as_str().map(str::to_owned))
-            .collect(),
+        username: user.username.ok_or_else(|| {
+            IpcError::new(
+                ErrorCode::AnswerUndecodable,
+                "the server's review of who you are names nobody",
+            )
+        })?,
+        groups: user.groups.unwrap_or_default(),
     })
 }
 
