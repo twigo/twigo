@@ -288,6 +288,11 @@ pub(crate) async fn present(clients: &Clients, targets: Vec<Target>) -> Result<P
     }
 }
 
+/// How a plan says that the objects of these names are not there any more.
+pub(crate) fn gone_already(gone: &[String]) -> Option<String> {
+    (!gone.is_empty()).then(|| format!("Gone already, so not in this: {}.", gone.join(", ")))
+}
+
 /// Waits after the try `attempt` of a write that lost to another, longer
 /// each time, so a busy object's status settles before the next; nothing
 /// after the last.

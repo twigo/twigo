@@ -33,10 +33,12 @@ use twigo_policy::Attributes;
 use twigo_policy::friction::Risk;
 use twigo_redact::holds_helm_release;
 
-use super::apply::{has_status, patch_line, served_as, served_kind, strict_refusal, strictly};
+use super::apply::{
+    has_status, not_served, patch_line, served_as, served_kind, strict_refusal, strictly,
+};
 use super::{
-    ATTEMPTS, MERGE_PATCH, Present, Target, counted, get, kind_words, lost, object_ref, piped,
-    place, present, send, sentence, shell_line, sides, uid, within, write,
+    ATTEMPTS, MERGE_PATCH, Present, Target, counted, get, gone_already, kind_words, lost,
+    object_ref, piped, place, present, send, sentence, shell_line, sides, uid, within, write,
 };
 use crate::bus::{self, Acts, OnContext, PlanCx, Planned};
 use crate::{Core, Pool, objects};
@@ -436,10 +438,8 @@ impl Goes {
             } => {
                 let served = crate::served::read(core, clients).await?;
                 let made = served_kind(&served, group, kind).ok_or_else(|| {
-                    IpcError::new(
-                        ErrorCode::ApplyKindNotServed,
-                        format!("the cluster serves no {kind} in {group}/{version}"),
-                    )
+                    let api_version = format!("{group}/{version}");
+                    not_served(kind, api_version.trim_start_matches('/'))
                 })?;
                 Goes::Create(Resource {
                     group: group.clone(),
@@ -721,12 +721,7 @@ pub(crate) async fn extension(
         String::new()
     };
     let mut consequences = notes(&each);
-    if !gone.is_empty() {
-        consequences.push(format!(
-            "Gone already, so not in this: {}.",
-            gone.join(", ")
-        ));
-    }
+    consequences.extend(gone_already(&gone));
     let left_out = [
         ("Left out: not offered for them now", unsuited),
         ("Left out: nothing in them would change", unchanged),

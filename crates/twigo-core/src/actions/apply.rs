@@ -443,12 +443,7 @@ fn manifest_target(
     let api_version = edited["apiVersion"].as_str().unwrap_or_default();
     let (group, version) = api_version.rsplit_once('/').unwrap_or(("", api_version));
     let kind = edited["kind"].as_str().unwrap_or_default();
-    let resource = served(resources, None, edited).ok_or_else(|| {
-        IpcError::new(
-            ErrorCode::ApplyKindNotServed,
-            format!("the cluster serves no {kind} in {api_version}"),
-        )
-    })?;
+    let resource = served(resources, None, edited).ok_or_else(|| not_served(kind, api_version))?;
     let name = edited["metadata"]["name"]
         .as_str()
         .filter(|name| !name.is_empty())
@@ -552,6 +547,13 @@ pub(super) fn served_kind<'a>(
     resources
         .iter()
         .find(|resource| resource.gvr.group == group && resource.kind == kind)
+}
+
+pub(super) fn not_served(kind: &str, api_version: &str) -> IpcError {
+    IpcError::new(
+        ErrorCode::ApplyKindNotServed,
+        format!("the cluster serves no {kind} in {api_version}"),
+    )
 }
 
 pub(super) fn has_status(resource: &Served) -> bool {

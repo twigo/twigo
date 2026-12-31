@@ -19,8 +19,8 @@ use twigo_policy::friction::Risk;
 
 use super::dependents::{Deleted, dependents};
 use super::{
-    Present, Target, counted, kind_words, left, object_ref, place, plural, present, sentence,
-    shell_line, uid,
+    Present, Target, counted, gone_already, kind_words, left, object_ref, place, plural, present,
+    sentence, shell_line, uid,
 };
 use crate::Core;
 use crate::bus::{self, Acts, Finished, OnContext, PlanCx, Planned, RunCx};
@@ -114,12 +114,7 @@ pub(crate) async fn delete(
         consequences.extend(wide_consequences(&resource, &objects, several));
     }
     consequences.extend(following.unknown);
-    if !gone.is_empty() {
-        consequences.push(format!(
-            "Gone already, so not in this delete: {}.",
-            gone.join(", ")
-        ));
-    }
+    consequences.extend(gone_already(&gone));
     let mut affected = Vec::new();
     if several {
         affected.push(Affected {

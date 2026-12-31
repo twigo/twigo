@@ -660,7 +660,7 @@ async fn a_delete_lists_what_goes_with_it_and_several_ask_for_the_context_s_name
     );
     assert!(
         plan.consequences
-            .contains(&"Gone already, so not in this delete: ghost.".to_owned()),
+            .contains(&"Gone already, so not in this: ghost.".to_owned()),
         "{:?}",
         plan.consequences
     );
