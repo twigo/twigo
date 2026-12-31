@@ -847,7 +847,7 @@ async fn several_are_written_each_for_itself_and_one_that_fails_leaves_the_other
     assert_eq!(
         plan.consequences,
         [
-            "What it does not hold goes.",
+            "Widgets extension: What it does not hold goes.",
             "Gone already, so not in this: gone."
         ]
     );
@@ -1523,4 +1523,25 @@ fn an_object_is_as_new_as_a_write_by_number_and_else_only_as_the_same_word() {
     assert!(!is_since("999", "1000"));
     assert!(is_since("a1", "a1"));
     assert!(!is_since("a2", "a1"));
+}
+
+#[tokio::test]
+async fn notes_that_differ_are_each_signed_with_their_object() {
+    let note = "${object.spec.size > 1 ? 'Of size ' + string(object.spec.size) + '.' : ''}";
+    let action = json!({ "many": true, "patch": { "spec": { "paused": true } }, "note": note });
+    let kit = Kit::acting(action).await;
+    for (name, size) in [("api", 2), ("late", 3)] {
+        kit.server.widget(name, json!({ "spec": { "size": size } }));
+    }
+    let said = async |names: &[&str]| kit.plan("act", names, json!({})).await.unwrap();
+    assert_eq!(
+        said(&["api", "web", "late"]).await.consequences,
+        [
+            "Widgets extension, api: Of size 2.",
+            "Widgets extension, late: Of size 3."
+        ]
+    );
+    let alone = said(&["api"]).await.consequences;
+    assert_eq!(alone, ["Widgets extension: Of size 2."]);
+    assert_eq!(said(&["web"]).await.consequences, Vec::<String>::new());
 }

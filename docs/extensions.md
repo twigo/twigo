@@ -309,7 +309,7 @@ That is the command for one object; an action with `many` has another for the ma
 | `many`        | Several objects marked in a list can be given it at once                                                          |
 | `when`        | It can be done with the object only where this is true                                                            |
 | `inputs`      | What the person is asked ([Inputs](#inputs))                                                                      |
-| `note`        | What the person should know before they confirm, and what the dry run does not show                               |
+| `note`        | What the person should know and the dry run does not show, signed with your extension's title                     |
 | `destructive` | It takes something away for good, so the person types the object's name; `true`, or an expression                 |
 | `patch`       | What changes in the object ([What it writes](#what-it-writes))                                                    |
 | `create`      | The new object ([What it writes](#what-it-writes))                                                                |
@@ -324,6 +324,7 @@ An action that writes to `rbac.authorization.k8s.io`, `admissionregistration.k8s
 
 With `many` the person fills in one form and confirms once, and your expressions are computed for each object.
 One whose `when` is false is left out and named, and one whose write fails leaves the others sent.
+A `note` that is not the same for all is said of each object by its name.
 
 Actions are for a person: an agent's answer has none of them.
 

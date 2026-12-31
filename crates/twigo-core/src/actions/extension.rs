@@ -727,7 +727,7 @@ pub(crate) async fn extension(
     } else {
         String::new()
     };
-    let mut consequences = notes(&each);
+    let mut consequences = notes(&act.kind.extension_title, &each);
     consequences.extend(gone_already(&gone));
     let left_out = [
         ("Left out: not offered for them now", unsuited),
@@ -813,17 +813,23 @@ fn audited(targets: &[Target], writes: &ActionWrites) -> String {
     }
 }
 
-/// What the author says of the writes: once where it is the same for all, else
-/// under each object's name.
-fn notes(each: &[Each]) -> Vec<String> {
-    let note = |each: &Each| each.write.note.clone();
-    let first = note(&each[0]);
-    if each.iter().all(|each| each.write.note == first) {
-        return first.into_iter().collect();
+/// What the author says of the writes, signed, since the rest of a plan's
+/// words are Twigo's: once where it is the same for all, else of each object
+/// that has a note, by name.
+fn notes(extension: &str, each: &[Each]) -> Vec<String> {
+    let alike = (each.iter()).all(|other| other.write.note == each[0].write.note);
+    let noted =
+        (each.iter()).filter_map(|each| Some((&each.target.name, each.write.note.as_deref()?)));
+    if alike {
+        noted
+            .take(1)
+            .map(|(_, note)| format!("{extension} extension: {note}"))
+            .collect()
+    } else {
+        noted
+            .map(|(name, note)| format!("{extension} extension, {name}: {note}"))
+            .collect()
     }
-    each.iter()
-        .filter_map(|each| Some(format!("{}: {}", each.target.name, note(each)?)))
-        .collect()
 }
 
 /// Dry-runs what the action writes for one object, as of the read it was
