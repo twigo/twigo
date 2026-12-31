@@ -15,7 +15,10 @@ Decided 2026-11-07 with the command bus (ARCHITECTURE 5.1, 6.4).
 - The kubectl command a dialog shows does what the action does: `crates/twigo-core/tests/live/bus/` runs each on kind.
 - A plan lists the exact objects it acts on and those that follow by reading them, and sends no write before the confirmation (decided 2026-11-08).
   An extension's action is the one whose plan dry-runs its write, a merge patch or a create, so that the dialog shows what the API server makes of it (decided 2026-12-31).
-- The run of an extension's action reads the object again and computes the write again, and sends the plan's own bytes only where the two are the same, with what the author says of them, and what stands at each path the patch writes is what stood there at the plan (decided 2026-12-31).
+- The run of an extension's action sends what the dialog showed, over the values it showed, or nothing (decided 2026-12-31).
+  It reads the object again and computes the write again, with the inputs, the lists, the person and the time of the plan.
+  It sends the plan's own bytes, as of that read, only where the object has the plan's uid, the action still holds, the two writes are the same, with the author's `note` and `destructive`, and what stands at each path the patch writes is what stood there at the plan.
+  Else it ends with `action.object-changed`; a status that moved on meanwhile costs another try.
 - Scale, cordon and suspend end with what reverts them: for 30 s the space's last action can be put back, from its toast or ⌘Z, refused once anyone else changed the object (decided 2026-11-08).
   So does a rollback to a revision: its undo rolls back to the revision the workload ran at the preview, by that revision's object, and is refused where that revision is gone (decided 2026-12-07).
   That undo runs as the rollback does, at once in `read-write`, only while it leaves a Deployment the annotations the rollback's preview read; where it brings back, removes or changes one it names the keys and asks as a lasting change does (decided 2026-12-07).
