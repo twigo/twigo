@@ -624,7 +624,7 @@
           "type": "object"
         },
         "title": {
-          "description": "What the person presses here; the action's title where it is left out.",
+          "description": "What the person presses here, in 60 characters at most where it is written out; the\naction's title where it is left out.",
           "type": ["string", "null"]
         },
         "when": {
@@ -871,7 +871,7 @@
       "type": "string"
     },
     "title": {
-      "description": "The product's name as it writes it.",
+      "description": "The product's name as it writes it, in 60 characters at most.",
       "type": "string"
     },
     "twigo": {

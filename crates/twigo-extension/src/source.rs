@@ -24,7 +24,7 @@ pub fn schema() -> Json {
 #[serde(deny_unknown_fields)]
 #[schemars(title = "Twigo extension")]
 pub(crate) struct File {
-    /// The product's name as it writes it.
+    /// The product's name as it writes it, in 60 characters at most.
     pub title: String,
     /// The extension's own version, by semver.
     pub version: String,
@@ -370,7 +370,8 @@ pub(crate) struct RowAction {
     pub when: Option<When>,
     /// The action's name.
     pub action: String,
-    /// What the person presses here; the action's title where it is left out.
+    /// What the person presses here, in 60 characters at most where it is written out; the
+    /// action's title where it is left out.
     pub title: Option<String>,
     /// What the row fills in of the action's inputs, by their names. The person may change it.
     #[serde(default)]

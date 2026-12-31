@@ -185,7 +185,7 @@ fn offered(body: &[u8]) -> Result<BTreeMap<String, Offer>, String> {
                 Some((offer.entry.name.clone(), offer))
             }
             Err(fault) => {
-                tracing::debug!(object = %entry.name, at = fault.at.as_deref(), "an extension of the store needs a newer Twigo");
+                tracing::debug!(object = %entry.name, at = fault.at.as_deref(), "this Twigo does not read an extension of the store");
                 None
             }
         }
