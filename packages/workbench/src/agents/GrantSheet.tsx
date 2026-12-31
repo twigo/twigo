@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { ShieldCheck } from "lucide-react";
 import { toIpcError, type Namespaces } from "@twigo/protocol";
-import { ConfirmDialog, SearchField, Segmented } from "@twigo/ui";
+import { Checkbox, ConfirmDialog, SearchField, Segmented } from "@twigo/ui";
 import { ContextBadge } from "../operations/ContextBadge";
 import { filtered } from "../quickaccess/providers";
 import { useChanges, useReturnFocus, useWorkbench } from "../react";
@@ -139,14 +139,7 @@ function Grant({ sheet }: { sheet: Sheet }) {
           />
         )}
         <label className="flex cursor-pointer items-center gap-2">
-          <input
-            type="checkbox"
-            className="accent-brand-fill"
-            checked={logs}
-            onChange={(event) => {
-              setLogs(event.target.checked);
-            }}
-          />
+          <Checkbox checked={logs} onChange={setLogs} />
           Read the pods&apos; logs
         </label>
       </div>
@@ -209,12 +202,10 @@ function NamespacePicker({
         {shown.map((name) => (
           <li key={name}>
             <label className="flex h-[22px] cursor-pointer items-center gap-2 px-2 hover:bg-row-hover">
-              <input
-                type="checkbox"
-                className="accent-brand-fill"
+              <Checkbox
                 checked={chosen.includes(name)}
-                onChange={(event) => {
-                  toggle(name, event.target.checked);
+                onChange={(on) => {
+                  toggle(name, on);
                 }}
               />
               {name}

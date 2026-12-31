@@ -3,6 +3,7 @@ import { ChevronDown } from "lucide-react";
 import type { FormField, FormInput, FormOption } from "@twigo/protocol";
 import {
   ActionDropdown,
+  Checkbox,
   cn,
   SearchField,
   Segmented,
@@ -17,7 +18,6 @@ const SEGMENT_LETTERS = 16;
 const FILTER_PAST = 8;
 
 const LABEL = "text-2xs font-semibold text-support";
-const BOX = "accent-brand-fill";
 
 /** Enter in the filter would confirm the action. */
 const KEEP_DIALOG = () => undefined;
@@ -130,16 +130,11 @@ function FlagField({
   return (
     <div className="grid gap-0.5">
       <label className="flex min-h-6 cursor-pointer items-center gap-2">
-        <input
-          type="checkbox"
-          className={BOX}
-          checked={value === true}
-          ref={(box) => {
-            if (box) box.indeterminate = value === null;
-          }}
-          aria-describedby={input.problem === null ? undefined : said}
-          onChange={(event) => {
-            onSet(input.name, event.target.checked);
+        <Checkbox
+          checked={value}
+          describedBy={input.problem === null ? undefined : said}
+          onChange={(on) => {
+            onSet(input.name, on);
           }}
         />
         <span>{input.title}</span>
@@ -317,12 +312,9 @@ function ChoiceList({
           {shown.map(({ id, option }) => (
             <li key={id}>
               <label className="flex h-[22px] cursor-pointer items-center gap-2 px-2 hover:bg-row-hover">
-                <input
-                  type="checkbox"
-                  className={BOX}
+                <Checkbox
                   checked={chosen.has(id)}
-                  onChange={(event) => {
-                    const on = event.target.checked;
+                  onChange={(on) => {
                     // In the options' order, and only what they hold.
                     onSet(
                       input.name,
