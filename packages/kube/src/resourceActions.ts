@@ -21,13 +21,7 @@ import {
   X,
   type LucideIcon,
 } from "lucide-react";
-import * as v from "valibot";
-import type {
-  Cell,
-  PlanRequest,
-  ResourceRef,
-  ShellKind,
-} from "@twigo/protocol";
+import type { PlanRequest, ShellKind } from "@twigo/protocol";
 import type {
   CommandDescriptor,
   Lookup,
@@ -37,17 +31,18 @@ import type {
 import { streamRequires } from "./exec/streamVerbs";
 import { singularTitle } from "./kinds";
 import type { ListServices } from "./services";
-import {
-  cellsOf,
-  LIST_URI,
-  objectOf,
-  objectOfRow,
-  type Selected,
-} from "./selection";
+import { LIST_URI, objectOf, type Selected } from "./selection";
 import { OBJECT_SUBJECT } from "./object/pageStates";
 import { viewOf } from "./object/tabs";
 import { pickRollback } from "./rollout/pick";
 import { objectUri, parseListUri } from "./uri";
+import {
+  markedIn,
+  reference,
+  registerVerb,
+  subjectOf,
+  type Subject,
+} from "./verbs";
 
 /** Where the actions on a pod, a node, a workload or a job apply, as when-expressions. */
 const POD = "resource.group == '' && resource.kind == Pod";
@@ -84,45 +79,6 @@ export const PATCH = (reason: string) => ({
 });
 
 /**
- * The replicas a row says its object wants: a ReplicaSet's Desired, or what
- * follows the slash of a Deployment's or StatefulSet's Ready.
- */
-export function replicasOf(
-  cell: (column: string) => Cell | undefined,
-): number | undefined {
-  const desired = cell("Desired");
-  if (typeof desired === "number") return desired;
-  if (typeof desired === "string" && /^\d+$/.test(desired))
-    return Number(desired);
-  const ready = cell("Ready");
-  const wanted =
-    typeof ready === "string" ? Number(ready.split("/")[1]) : Number.NaN;
-  return Number.isInteger(wanted) ? wanted : undefined;
-}
-
-/**
- * The object a command acts on, as an object's page names it: the commands of
- * `resource/details` take it from their argument where there is one, and from
- * the list's selected row where there is not.
- */
-const SUBJECT = v.object({
-  space: v.string(),
-  gvr: v.object({
-    group: v.string(),
-    version: v.string(),
-    resource: v.string(),
-  }),
-  kind: v.string(),
-  namespaced: v.boolean(),
-  namespace: v.optional(v.string()),
-  name: v.string(),
-  /** What a row says it wants, which Scale offers as its start. */
-  replicas: v.optional(v.number()),
-});
-
-export type Subject = v.InferOutput<typeof SUBJECT>;
-
-/**
  * Commands on a list's selected row and on its marked rows, and
  * the menus that place them (ARCHITECTURE 4.4, 5.1): the row's context
  * menu, the details' row of actions, whose first two pinned verbs the row
@@ -140,7 +96,7 @@ export function registerResourceActions(
   workbench: Workbench,
   { selection, statuses, states, tabs }: ListServices,
 ): void {
-  const { commands, menus, editors, keybindings } = workbench;
+  const { commands, editors, keybindings } = workbench;
   /**
    * The list editor a command was run from, as its lookup says, and none
    * where it says none: the active editor may be another list than the one
@@ -161,34 +117,6 @@ export function registerResourceActions(
   const copy = async (text: string) => {
     await navigator.clipboard.writeText(text);
   };
-  /** The object a command is asked about: its argument's, else the object editor's it is run from, else the selected row's. */
-  const subjectOf = (lookup: Lookup, args: unknown): Subject | undefined => {
-    const given = v.safeParse(SUBJECT, args);
-    if (given.success) return given.output;
-    const editor = lookup(OBJECT_SUBJECT);
-    if (typeof editor === "string") return v.parse(SUBJECT, JSON.parse(editor));
-    const found = target(lookup);
-    const space = found && parseListUri(found.uri)?.space;
-    if (!found || space === undefined) return undefined;
-    const { gvr, kind, namespaced } = found.selected;
-    const { namespace, name } = objectOf(found.selected);
-    const replicas = replicasOf(cellsOf(found.selected));
-    return {
-      space,
-      gvr,
-      kind,
-      namespaced,
-      ...(namespace !== undefined && { namespace }),
-      name,
-      ...(replicas !== undefined && { replicas }),
-    };
-  };
-  const reference = (subject: Subject): ResourceRef => ({
-    gvr: subject.gvr,
-    namespaced: subject.namespaced,
-    namespace: subject.namespace ?? null,
-    name: subject.name,
-  });
   /** Where a command that opens a session finds the subject: none for a cluster-scoped one. */
   const placeOf = (subject: Subject | undefined) =>
     subject?.namespace === undefined
@@ -276,7 +204,7 @@ export function registerResourceActions(
         ["resource/details", "navigation", `${POD} || ${RESTARTS}`],
       ],
       run: async (lookup, args) => {
-        const place = placeOf(subjectOf(lookup, args));
+        const place = placeOf(subjectOf(selection, lookup, args));
         if (place)
           await commands.execute(
             "k8s.logs.open",
@@ -304,7 +232,7 @@ export function registerResourceActions(
         ["resource/context", "navigation"],
         ["resource/details", "navigation", ALWAYS],
       ],
-      run: (lookup, args) => shell(subjectOf(lookup, args), "shell"),
+      run: (lookup, args) => shell(subjectOf(selection, lookup, args), "shell"),
     },
     {
       id: "k8s.resource.attach",
@@ -324,7 +252,8 @@ export function registerResourceActions(
         ["resource/context", "navigation"],
         ["resource/details", "navigation"],
       ],
-      run: (lookup, args) => shell(subjectOf(lookup, args), "attach"),
+      run: (lookup, args) =>
+        shell(subjectOf(selection, lookup, args), "attach"),
     },
     {
       id: "k8s.resource.debug",
@@ -352,7 +281,7 @@ export function registerResourceActions(
         ["resource/context", "navigation"],
         ["resource/details", "navigation"],
       ],
-      run: (lookup, args) => debug(subjectOf(lookup, args)),
+      run: (lookup, args) => debug(subjectOf(selection, lookup, args)),
     },
     {
       id: "k8s.resource.forward",
@@ -369,7 +298,7 @@ export function registerResourceActions(
         ["resource/context", "navigation"],
         ["resource/details", "navigation", `!(${RESTARTS})`],
       ],
-      run: (lookup, args) => forward(subjectOf(lookup, args)),
+      run: (lookup, args) => forward(subjectOf(selection, lookup, args)),
     },
     {
       id: "k8s.resource.yaml",
@@ -416,7 +345,7 @@ export function registerResourceActions(
       icon: Copy,
       menus: [["resource/context", "2_copy"]],
       run: async (lookup, args) => {
-        const subject = subjectOf(lookup, args);
+        const subject = subjectOf(selection, lookup, args);
         if (subject) await copy(subject.name);
       },
     },
@@ -426,7 +355,7 @@ export function registerResourceActions(
       when: "resource.namespaced",
       menus: [["resource/context", "2_copy"]],
       run: async (lookup, args) => {
-        const { namespace, name } = subjectOf(lookup, args) ?? {};
+        const { namespace, name } = subjectOf(selection, lookup, args) ?? {};
         if (namespace && name) await copy(`${namespace}/${name}`);
       },
     },
@@ -459,7 +388,7 @@ export function registerResourceActions(
       ],
       run: (lookup, args) =>
         act(
-          subjectOf(lookup, args),
+          subjectOf(selection, lookup, args),
           (subject) => ({
             action: "restart",
             space: subject.space,
@@ -479,7 +408,7 @@ export function registerResourceActions(
         ["resource/details", "5_actions"],
       ],
       run: async (lookup, args) => {
-        const subject = subjectOf(lookup, args);
+        const subject = subjectOf(selection, lookup, args);
         if (!subject) return;
         const { space, gvr, namespace, name, kind } = subject;
         await pickRollback(
@@ -507,7 +436,7 @@ export function registerResourceActions(
         ["resource/details", "5_actions", SCALES_PINNED],
       ],
       run: async (lookup, args) => {
-        const subject = subjectOf(lookup, args);
+        const subject = subjectOf(selection, lookup, args);
         if (!subject) return;
         const { name, replicas: now } = subject;
         const what = `${singularTitle(subject.kind)} ${name}`;
@@ -551,7 +480,7 @@ export function registerResourceActions(
       ],
       run: (lookup, args) =>
         act(
-          subjectOf(lookup, args),
+          subjectOf(selection, lookup, args),
           ({ space, name }) => ({
             action: "cordon",
             space,
@@ -575,7 +504,7 @@ export function registerResourceActions(
       ],
       run: (lookup, args) =>
         act(
-          subjectOf(lookup, args),
+          subjectOf(selection, lookup, args),
           ({ space, name }) => ({
             action: "cordon",
             space,
@@ -606,7 +535,7 @@ export function registerResourceActions(
       ],
       run: (lookup, args) =>
         act(
-          subjectOf(lookup, args),
+          subjectOf(selection, lookup, args),
           ({ space, name }) => ({ action: "drain", space, node: name }),
           { icon: ArrowDownToLine },
         ),
@@ -630,7 +559,7 @@ export function registerResourceActions(
       ],
       run: (lookup, args) =>
         act(
-          subjectOf(lookup, args),
+          subjectOf(selection, lookup, args),
           ({ space, namespace, name }) => ({
             action: "trigger",
             space,
@@ -654,7 +583,7 @@ export function registerResourceActions(
       ],
       run: (lookup, args) =>
         act(
-          subjectOf(lookup, args),
+          subjectOf(selection, lookup, args),
           (subject) => ({
             action: "suspend",
             space: subject.space,
@@ -678,7 +607,7 @@ export function registerResourceActions(
       ],
       run: (lookup, args) =>
         act(
-          subjectOf(lookup, args),
+          subjectOf(selection, lookup, args),
           (subject) => ({
             action: "suspend",
             space: subject.space,
@@ -706,7 +635,7 @@ export function registerResourceActions(
       ],
       run: (lookup, args) =>
         act(
-          subjectOf(lookup, args),
+          subjectOf(selection, lookup, args),
           (subject) => ({
             action: "delete",
             space: subject.space,
@@ -726,27 +655,15 @@ export function registerResourceActions(
       sends: "write",
       menus: [["resource/marked", "8_delete"]],
       run: async (lookup) => {
-        const uri = listIn(lookup);
-        const list = uri === undefined ? undefined : parseListUri(uri);
-        if (!uri || !list) return;
-        // The list's, which a selected workload's keys do not say.
-        const namespaced = statuses.get(uri)?.query?.namespaced === true;
-        const marked = [...selection.marks(uri)];
-        const targets = marked.map((id) => {
-          const { namespace, name } = objectOfRow(id, namespaced);
-          return {
-            gvr: list.gvr,
-            namespaced,
-            namespace: namespace ?? null,
-            name,
-          };
-        });
+        const marked = markedIn(selection, statuses, lookup);
+        if (!marked) return;
+        const { space, targets, unmark } = marked;
         const outcome = await workbench.operations.run(
-          { action: "delete", space: list.space, targets },
+          { action: "delete", space, targets },
           { icon: Trash2 },
         );
         if (outcome.state === "done" || outcome.state === "stopped") {
-          selection.mark(uri, marked, false);
+          unmark();
         }
       },
     },
@@ -762,66 +679,16 @@ export function registerResourceActions(
     },
   ];
   const keys: { key: string; command: string; when: string }[] = [];
-  actions.forEach(
-    (
-      {
-        id,
-        title,
-        icon,
+  actions.forEach(({ key, keyWhen, ...verb }, order) => {
+    registerVerb(workbench, { ...verb, order });
+    if (key) {
+      keys.push({
         key,
-        keyWhen,
-        when,
-        requires = [],
-        danger,
-        sends,
-        menus: placed,
-        run,
-      },
-      order,
-    ) => {
-      // The row's details and the marked rows' bar sit beside the grid, so a
-      // command needs a selected row or marks, not the grid's focus; its key
-      // works only in the grid.
-      const needs = placed.some(([menu]) => menu === "resource/marked")
-        ? "listMarked"
-        : "resource.selected";
-      commands.register({
-        id,
-        title,
-        category: "Resource",
-        ...(icon && { icon }),
-        enablement: when ? `${needs} && ${when}` : needs,
-        ...(requires.length > 0 && { requires }),
-        ...(danger && { danger }),
-        ...(sends && { sends }),
-        run: (args, lookup) => run(lookup, args),
+        command: verb.id,
+        when: keyWhen ? `(${FOCUSED}) && ${keyWhen}` : FOCUSED,
       });
-      if (key) {
-        keys.push({
-          key,
-          command: id,
-          when: keyWhen ? `(${FOCUSED}) && ${keyWhen}` : FOCUSED,
-        });
-      }
-      // The details keep a verb in its place while it cannot run, saying
-      // why; the other menus leave it out.
-      const runs = [when, ...requires.map((needed) => needed.when)]
-        .filter((part) => part !== undefined)
-        // A requirement may hold an `||`, which `&&` would bind tighter.
-        .map((part) => `(${part})`)
-        .join(" && ");
-      for (const [menu, group, pin] of placed) {
-        const shown = menu === "resource/details" ? when : runs;
-        menus.append(menu, {
-          command: id,
-          group,
-          order,
-          ...(shown && { when: shown }),
-          ...(pin && { pin }),
-        });
-      }
-    },
-  );
+    }
+  });
   keybindings.register("core", [
     ...keys,
     {

@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import type { Cell, Column, Resource } from "@twigo/protocol";
-import { replicasOf } from "./resourceActions";
+import { replicasOf } from "./verbs";
 import { rowState } from "./rowState";
 import { cellsOf, type Selected } from "./selection";
 
