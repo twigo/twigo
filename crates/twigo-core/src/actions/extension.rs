@@ -428,6 +428,7 @@ impl Goes {
                 group,
                 version,
                 kind,
+                ..
             } => {
                 let served = crate::served::read(core, clients).await?;
                 let made = served_kind(&served, group, kind).ok_or_else(|| {

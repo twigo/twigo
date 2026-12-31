@@ -365,20 +365,22 @@ fn created(
     // What is computed is held to the same once it is.
     let place = format!("{at}.metadata");
     let computed = |value: &Json| value.as_str().is_some_and(is_computed);
-    match object.get("metadata") {
-        Some(metadata) if computed(metadata) => {}
+    let elsewhere = match object.get("metadata") {
+        Some(metadata) if computed(metadata) => true,
         Some(Json::Object(metadata)) if is_named(metadata) => {
             for (key, value) in metadata {
                 creates_metadata(key, Some(value).filter(|value| !computed(value)))
                     .map_err(|why| Fault::new(format!("{place}.{key}"), why))?;
             }
+            metadata.contains_key("namespace")
         }
         _ => return Err(Fault::new(place, UNNAMED)),
-    }
+    };
     let writes = ActionWrites::Create {
         group: group.to_owned(),
         version: version.to_owned(),
         kind: kind.to_owned(),
+        elsewhere,
     };
     let object = Json::Object(object.into_iter().collect());
     Ok((writes, Template::value(&object, names, at)?))

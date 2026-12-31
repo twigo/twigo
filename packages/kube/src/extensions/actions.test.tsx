@@ -61,9 +61,14 @@ const STOP = action("stop", "Stop Sync", {
   icon: "stop",
   writes: { what: "status" },
 });
-const BACKUP = action("backup", "Back Up", {
-  writes: { what: "create", group: "batch", version: "v1", kind: "Job" },
-});
+const JOB = {
+  what: "create",
+  group: "batch",
+  version: "v1",
+  kind: "Job",
+  elsewhere: false,
+} as const;
+const BACKUP = action("backup", "Back Up", { writes: JOB });
 
 const DEPLOYMENTS: ExtensionKind = {
   ...spoken("apps", "Deployment", "deployments"),
@@ -74,6 +79,10 @@ const PODS: ExtensionKind = {
   actions: [action("sync", "Sync")],
 };
 const WIDGETS = used("widgets", [DEPLOYMENTS, PODS]);
+const everyAction = DEPLOYMENTS.actions.map(({ name }) => ({
+  extension: "widgets",
+  name,
+}));
 
 const DEPLOYMENT_GVR = {
   group: "apps",
@@ -170,6 +179,22 @@ async function open(fake: FakeBackend, uri: string) {
 }
 
 const rows = () => screen.getAllByRole("row").slice(1);
+
+/** The actions that are off on the object's page, each with its reason. */
+async function off(fake: FakeBackend) {
+  const workbench = await open(fake, OBJECT);
+  await settle(12);
+  const lookup = workbench.keys.lookup(
+    screen.getByRole("toolbar", { name: /actions$/ }),
+  );
+  return Object.fromEntries(
+    workbench
+      .actions("resource/details", lookup)
+      .flat()
+      .filter(({ id, disabled }) => id.startsWith("k8s.extension.") && disabled)
+      .map(({ label, reason }) => [label, reason]),
+  );
+}
 
 test("each action is a command of its own kind, under an id that tells two kinds apart", async () => {
   const workbench = await mountKube(cluster());
@@ -290,11 +315,7 @@ test.each([
     { "Back Up…": "You may not create Jobs here" },
   ],
 ])("a refused %s says so on the action it stops", async (_, refused, said) => {
-  const fake = cluster([
-    { extension: "widgets", name: "sync" },
-    { extension: "widgets", name: "stop" },
-    { extension: "widgets", name: "backup" },
-  ]);
+  const fake = cluster(everyAction);
   fake.reply("access_review", ({ checks }) =>
     checks.map(
       (check) =>
@@ -302,19 +323,20 @@ test.each([
         (check.subresource ?? undefined) !== refused.subresource,
     ),
   );
-  const workbench = await open(fake, OBJECT);
-  await settle(12);
-  const lookup = workbench.keys.lookup(
-    screen.getByRole("toolbar", { name: /actions$/ }),
+  expect(await off(fake)).toEqual(said);
+});
+
+test("what goes to another namespace is not held back by what the object's allows", async () => {
+  const elsewhere = { ...BACKUP, writes: { ...JOB, elsewhere: true } };
+  const actions = [SYNC, STOP, elsewhere];
+  const fake = installing(
+    [used("widgets", [{ ...DEPLOYMENTS, actions }])],
+    cluster(everyAction),
   );
-  const disabled = Object.fromEntries(
-    workbench
-      .actions("resource/details", lookup)
-      .flat()
-      .filter(({ id, disabled }) => id.startsWith("k8s.extension.") && disabled)
-      .map(({ label, reason }) => [label, reason]),
+  fake.reply("access_review", ({ checks }) =>
+    checks.map(({ verb }) => verb !== "create"),
   );
-  expect(disabled).toEqual(said);
+  expect(await off(fake)).toEqual({});
 });
 
 test("from the menu to the end by the keyboard alone, and the focus goes back where it was", async () => {

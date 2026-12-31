@@ -835,7 +835,13 @@ const COPIES: ExtensionKind = {
       pinned: false,
       many: false,
       asks: false,
-      writes: { what: "create", group: "batch", version: "v1", kind: "Job" },
+      writes: {
+        what: "create",
+        group: "batch",
+        version: "v1",
+        kind: "Job",
+        elsewhere: false,
+      },
     },
   ],
 };

@@ -86,7 +86,12 @@ name: string, };
 /**
  * The one thing an action writes, which is what RBAC has to allow.
  */
-export type ActionWrites = { "what": "object" } | { "what": "status" } | { "what": "create", group: string, version: string, kind: string, };
+export type ActionWrites = { "what": "object" } | { "what": "status" } | { "what": "create", group: string, version: string, kind: string, 
+/**
+ * It may go to another namespace than its object's, so what RBAC
+ * allows there says nothing of it.
+ */
+elsewhere: boolean, };
 
 /**
  * Objects that one thing happens to.

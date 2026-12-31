@@ -2929,6 +2929,7 @@ interface Command extends CommandDescriptor {
 - **An extension's action is a command too** (5.4), one for each action of the set in use, registered and taken back as the set changes and left alone while the action stays the same, so an open menu keeps its items.
   Its id is `k8s.extension.<extension>.<action>.<resource>[.<group>]`, its title the action's followed by `…`, and it stands in `resource/context`, `resource/details`, and with `many` in `resource/marked`, the actions of one extension in a group of their own.
   It requires what its write needs, `patch` of the kind or of its `status` subresource, or `create` of the kind it makes.
+  A new object that may go to another namespace than its object's requires nothing, since RBAC is asked about the object's: the dry run says whether it is allowed.
 - **Backend commands.**
   - All Kubernetes operations: apply, delete, scale, restart, rollback to a revision, drain, cordon, trigger, suspend, Helm, a shell or an attach in a pod (4.6), and a Reveal of secret-grade data (3.6).
   - A rollback, as an apply, plans from a preview the person has read: `rollback_preview` dry-runs kubectl's request and keeps what it prepared under a `PreviewId` for the page, and `PlanRequest::Rollback` takes it (6.5).

@@ -99,6 +99,7 @@ function requiresOf(
         },
       ];
     case "create": {
+      if (writes.elsewhere) return [];
       // A review names a resource by its plural, which only discovery says.
       const made = served(writes.group, writes.kind);
       if (!made) return [];

@@ -570,6 +570,7 @@ fn an_action_says_what_it_writes() {
                 group: "backups.example.com".to_owned(),
                 version: "v1".to_owned(),
                 kind: "WidgetBackup".to_owned(),
+                elsewhere: false,
             }
         ]
     );
@@ -583,6 +584,25 @@ fn an_action_says_what_it_writes() {
             "spec": {"widget": "web", "at": "2026-12-26T12:00:00Z"},
         }))
     );
+}
+
+#[test]
+fn a_new_object_says_that_it_may_go_to_another_namespace() {
+    for (metadata, may) in [
+        ("{ name: b }", false),
+        ("{ name: b, labels: { namespace: far } }", false),
+        ("{ name: b, namespace: far }", true),
+        ("{ name: b, namespace: \"${object.spec.to}\" }", true),
+        ("\"${object.spec.metadata}\"", true),
+    ] {
+        let kind = widget(&format!(
+            "actions: [{{ name: act, title: Act, create: {{ apiVersion: example.com/v1, kind: Backup, metadata: {metadata} }} }}]"
+        ));
+        let ActionWrites::Create { elsewhere, .. } = kind.actions[0].writes else {
+            panic!("{kind:?}");
+        };
+        assert_eq!(elsewhere, may, "{metadata}");
+    }
 }
 
 #[test]

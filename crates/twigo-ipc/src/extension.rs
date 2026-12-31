@@ -105,6 +105,9 @@ pub enum ActionWrites {
         group: String,
         version: String,
         kind: String,
+        /// It may go to another namespace than its object's, so what RBAC
+        /// allows there says nothing of it.
+        elsewhere: bool,
     },
 }
 
