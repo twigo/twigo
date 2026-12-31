@@ -1,5 +1,5 @@
 import type { Cell, Column, Gvr, Row, RowId } from "@twigo/protocol";
-import { Changes } from "@twigo/workbench";
+import { Changes, type Lookup } from "@twigo/workbench";
 
 export interface Selected {
   readonly gvr: Gvr;
@@ -21,6 +21,16 @@ export interface Selected {
 
 /** The context key a list editor sets to its URI, so a command finds the list it was run from. */
 export const LIST_URI = "list.uri";
+
+/**
+ * The list editor a command was run from, as its lookup says, and none where
+ * it says none: the active editor may be another list than the one a press
+ * that moves no focus was on.
+ */
+export function listIn(lookup: Lookup): string | undefined {
+  const uri = lookup(LIST_URI);
+  return typeof uri === "string" ? uri : undefined;
+}
 
 /** A selected row's cell in the column of that name, as the list's table has it; none for a workload. */
 export function cellsOf({

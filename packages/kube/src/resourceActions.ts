@@ -31,7 +31,7 @@ import type {
 import { streamRequires } from "./exec/streamVerbs";
 import { singularTitle } from "./kinds";
 import type { ListServices } from "./services";
-import { LIST_URI, objectOf, type Selected } from "./selection";
+import { LIST_URI, listIn, objectOf, type Selected } from "./selection";
 import { OBJECT_SUBJECT } from "./object/pageStates";
 import { viewOf } from "./object/tabs";
 import { pickRollback } from "./rollout/pick";
@@ -97,16 +97,7 @@ export function registerResourceActions(
   { selection, statuses, states, tabs }: ListServices,
 ): void {
   const { commands, editors, keybindings } = workbench;
-  /**
-   * The list editor a command was run from, as its lookup says, and none
-   * where it says none: the active editor may be another list than the one
-   * a press that moves no focus was on.
-   */
-  const listIn = (lookup: Lookup): string | undefined => {
-    const uri = lookup(LIST_URI);
-    return typeof uri === "string" ? uri : undefined;
-  };
-  /** That list editor and its selected row. */
+  /** The list editor a command was run from and its selected row. */
   const target = (
     lookup: Lookup,
   ): { uri: string; selected: Selected } | undefined => {

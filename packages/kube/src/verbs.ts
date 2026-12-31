@@ -11,7 +11,7 @@ import type { ListStatuses } from "./list/listStatus";
 import { OBJECT_SUBJECT } from "./object/pageStates";
 import {
   cellsOf,
-  LIST_URI,
+  listIn,
   objectOf,
   objectOfRow,
   type Selection,
@@ -67,9 +67,9 @@ export function subjectOf(
   if (given.success) return given.output;
   const editor = lookup(OBJECT_SUBJECT);
   if (typeof editor === "string") return v.parse(SUBJECT, JSON.parse(editor));
-  const uri = lookup(LIST_URI);
-  const selected = typeof uri === "string" ? selection.get(uri) : undefined;
-  const space = typeof uri === "string" ? parseListUri(uri)?.space : undefined;
+  const uri = listIn(lookup);
+  const selected = uri === undefined ? undefined : selection.get(uri);
+  const space = uri === undefined ? undefined : parseListUri(uri)?.space;
   if (!selected || space === undefined) return undefined;
   const { gvr, kind, namespaced } = selected;
   const { namespace, name } = objectOf(selected);
@@ -102,9 +102,9 @@ export async function onMarked(
   lookup: Lookup,
   what: (space: string, targets: ResourceRef[]) => Promise<Outcome>,
 ): Promise<void> {
-  const uri = lookup(LIST_URI);
-  const list = typeof uri === "string" ? parseListUri(uri) : undefined;
-  if (typeof uri !== "string" || !list) return;
+  const uri = listIn(lookup);
+  const list = uri === undefined ? undefined : parseListUri(uri);
+  if (uri === undefined || !list) return;
   // The list's, which a selected workload's keys do not say.
   const namespaced = statuses.get(uri)?.query?.namespaced === true;
   const marked = [...selection.marks(uri)];
