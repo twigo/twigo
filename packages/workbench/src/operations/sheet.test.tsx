@@ -276,22 +276,33 @@ test("while the values on screen have no plan yet the old lines stay dimmed and 
   expect(confirm()).toHaveProperty("disabled", false);
 });
 
-test("a plan that comes after a newer change is cancelled, and never shown", async () => {
-  const { fake, forms, plans } = await opened();
-  await forms.answer(0, form([PRUNE]));
-  fireEvent.click(screen.getByRole("checkbox", { name: "Prune" }));
-  await forms.answer(1, form([PRUNE]));
-  expect(plans.count).toBe(2);
+const OLDER: [number, Plan] = [0, planned(1, "prune: false")];
+const NEWER: [number, Plan] = [1, planned(2, "prune: true")];
 
-  await plans.answer(1, planned(2, "prune: true"));
-  await plans.answer(0, planned(1, "prune: false"));
-  expect(lines()).toEqual(["+ prune: true"]);
-  expect(cancelled(fake)).toEqual([1]);
+test.each([
+  { comes: "before", first: OLDER, last: NEWER, shown: [] },
+  { comes: "after", first: NEWER, last: OLDER, shown: ["+ prune: true"] },
+])(
+  "a plan of older values that comes $comes the newer one is cancelled, and neither shows nor enables",
+  async ({ first, last, shown }) => {
+    const { fake, forms, plans } = await opened();
+    await forms.answer(0, form([PRUNE]));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Prune" }));
+    await forms.answer(1, form([PRUNE]));
+    expect(plans.count).toBe(2);
 
-  fireEvent.click(confirm());
-  await settle();
-  expect(executed(fake)).toEqual([{ plan: 2, typed: null }]);
-});
+    await plans.answer(...first);
+    expect(lines()).toEqual(shown);
+    expect(confirm()).toHaveProperty("disabled", shown.length === 0);
+    await plans.answer(...last);
+    expect(lines()).toEqual(["+ prune: true"]);
+    expect(cancelled(fake)).toEqual([1]);
+
+    fireEvent.click(confirm());
+    await settle();
+    expect(executed(fake)).toEqual([{ plan: 2, typed: null }]);
+  },
+);
 
 test("a refusal that comes after a newer change leaves the newer plan on screen", async () => {
   const { forms, plans } = await opened();
@@ -303,17 +314,6 @@ test("a refusal that comes after a newer change leaves the newer plan on screen"
   expect(screen.queryByRole("alert")).toBeNull();
   expect(lines()).toEqual(["+ prune: true"]);
   expect(confirm()).toHaveProperty("disabled", false);
-});
-
-test("an earlier plan that answers first neither shows nor enables", async () => {
-  const { fake, forms, plans } = await opened();
-  await forms.answer(0, form([PRUNE]));
-  fireEvent.click(screen.getByRole("checkbox", { name: "Prune" }));
-  await forms.answer(1, form([PRUNE]));
-  await plans.answer(0, planned(1, "prune: false"));
-  expect(lines()).toEqual([]);
-  expect(confirm()).toHaveProperty("disabled", true);
-  expect(cancelled(fake)).toEqual([1]);
 });
 
 test("an input that another brings is asked with it, and only what the person touched is sent", async () => {
