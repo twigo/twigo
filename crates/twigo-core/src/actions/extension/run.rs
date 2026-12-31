@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use futures::future::join_all;
 use serde_json::Value;
 use twigo_cache::hub::Hub;
-use twigo_extension::{Fault, Progress as Going, UNSORTED, Unwritten};
+use twigo_extension::{Progress as Going, UNSORTED, Unwritten};
 use twigo_ipc::{ActionWrites, ErrorCode, IpcError};
 use twigo_kube::client::Clients;
 
@@ -343,14 +343,13 @@ impl Run {
             Ok(Going::Running(text)) => (State::Under(text), false),
             Ok(Going::Done) => (State::Finished, true),
             Ok(Going::Failed(text)) => (self.badly(ErrorCode::ActionEndedBadly, &text), true),
-            Err(faults) => (State::Untold(self.untold(&faults)), false),
+            Err(faults) => (
+                State::Untold(self.act.failed("how it goes", &faults)),
+                false,
+            ),
         };
         tell(state);
         ended
-    }
-
-    fn untold(&self, faults: &[Fault]) -> String {
-        self.act.failed("how it goes", faults)
     }
 
     /// The end of one that went wrong, said of the one object: of several, the

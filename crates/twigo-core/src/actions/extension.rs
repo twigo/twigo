@@ -118,8 +118,8 @@ impl Act {
         format!("{}: not offered for {what} now", self.title())
     }
 
-    fn failed(&self, what: &str, faults: &[Fault]) -> String {
-        let faults: Vec<String> = faults.iter().map(Fault::to_string).collect();
+    fn failed(&self, what: &str, faults: &[impl ToString]) -> String {
+        let faults: Vec<String> = faults.iter().map(ToString::to_string).collect();
         format!(
             "The {} extension failed on {what}: {}",
             self.kind.extension_title,
@@ -640,15 +640,7 @@ pub(crate) async fn extension(
     );
     let (seen, form) = read.await?.form().await;
     if !form.faults.is_empty() {
-        let faults: Vec<Fault> = form.faults.iter().map(|(_, fault)| fault.clone()).collect();
-        let said = match seen.targets.as_slice() {
-            [_] => seen.act.failed(&seen.what, &faults),
-            _ => format!(
-                "The {} extension failed: {}",
-                kind.extension_title,
-                seen.faults(&form.faults).join("; ")
-            ),
-        };
+        let said = seen.act.failed(&seen.what, &seen.faults(&form.faults));
         return Err(IpcError::new(ErrorCode::ExtensionsFailed, said));
     }
     if !form.offered.contains(&true) {
