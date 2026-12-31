@@ -272,6 +272,12 @@ function ChoiceList({
   const said = useId();
   const [filter, setFilter] = useState("");
   const chosen = new Set((value ?? []).map(keyOf));
+  const chose =
+    value === null
+      ? EACH
+      : options.length > 0
+        ? `${chosen.size.toLocaleString("en")} of ${options.length.toLocaleString("en")}`
+        : undefined;
   const shown = filtered(
     options.map((option) => ({
       id: keyOf(option.value),
@@ -289,10 +295,10 @@ function ChoiceList({
     >
       <span id={label} className={LABEL}>
         <Title input={input} empty={chosen.size === 0} />
-        {value === null && (
+        {chose !== undefined && (
           <>
             {" "}
-            <span className="font-normal text-quiet">{EACH}</span>
+            <span className="font-normal tabular-nums text-quiet">{chose}</span>
           </>
         )}
       </span>

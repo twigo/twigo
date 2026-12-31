@@ -333,6 +333,37 @@ test("an input that another brings is asked with it, and only what the person to
   });
 });
 
+test("a long list counts what is chosen past its filter, whose Enter confirms nothing and whose first Escape only empties it", async () => {
+  const options = Array.from({ length: 60 }, (_, at) => ({
+    value: at,
+    text: `part-${String(at)}`,
+    detail: null,
+  }));
+  const { forms, plans } = await opened();
+  const which = input("parts", "Parts", {
+    kind: "choices",
+    value: [7],
+    options,
+  });
+  await forms.answer(0, form([which]));
+  await plans.answer(0, planned(1, "parts: 7"));
+  const list = () => screen.getByRole("group", { name: /^Parts/ });
+  const filter = screen.getByLabelText("Filter Parts");
+  expect(list().textContent).toContain("Parts 1 of 60");
+
+  write("Filter Parts", "part-5");
+  fireEvent.click(within(list()).getByRole("checkbox", { name: "part-55" }));
+  expect(within(list()).queryByRole("checkbox", { name: "part-7" })).toBeNull();
+  expect(list().textContent).toContain("Parts 2 of 60");
+
+  expect(fireEvent.keyDown(filter, { key: "Enter" })).toBe(false);
+  fireEvent.keyDown(filter, { key: "Escape" });
+  expect(filter).toHaveProperty("value", "");
+  expect(screen.queryByRole("dialog")).not.toBeNull();
+  fireEvent.keyDown(filter, { key: "Escape" });
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
 test("a refusal stands where the lines would, the form stays, and a good plan follows", async () => {
   const { forms, plans } = await opened();
   await forms.answer(0, form([REVISION]));
@@ -457,8 +488,14 @@ test("several objects have their own titles, the values that differ are kept, an
   });
   await forms.answer(
     0,
-    form([input("revision", "Revision", { kind: "text", value: null })]),
+    form([
+      input("revision", "Revision", { kind: "text", value: null }),
+      input("parts", "Parts", { kind: "choices", value: null, options: [] }),
+    ]),
   );
+  expect(
+    screen.getByRole("group", { name: "Parts Each keeps its own" }),
+  ).toBeTruthy();
   expect(screen.getByLabelText("Revision")).toHaveProperty(
     "placeholder",
     "Each keeps its own",
