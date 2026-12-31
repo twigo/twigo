@@ -1,24 +1,27 @@
 //! A kind's `actions`, and what a table's row says of them.
 
 use std::collections::BTreeMap;
+use std::mem;
 use std::sync::Arc;
 
-use serde_json::Value as Json;
+use serde_json::{Map, Value as Json};
 use twigo_ipc::ActionWrites;
 use twigo_kinds::split_api_version;
 
 use super::{entries, held, is_readable, named, needs, optional, served};
 use crate::action::{
-    Action, Field, Follow, Input, InputOption, METADATA, Options, chosen, patches_metadata,
+    Action, Field, Follow, Input, InputOption, METADATA, Options, UNNAMED, chosen,
+    creates_metadata, is_named, patches_metadata,
 };
 use crate::eval::Variable;
-use crate::expression::{Names, Scope};
+use crate::expression::{Names, Scope, Used};
 use crate::fault::Fault;
-use crate::kind::Read;
+use crate::kind::{Needs, Read};
 use crate::overview::{Preset, RowAction};
 use crate::page;
 use crate::source;
 use crate::template::{self, Template};
+use crate::words;
 
 /// The kind's actions, each compiled with `names` of its own. What its `when` reads is added to
 /// `page`, which asks it too.
@@ -95,7 +98,12 @@ pub(super) fn actions<'a>(
         names.scope = sees(inputs.len(), matches!(writes, ActionWrites::Create { .. }));
         let follow = written
             .follow
-            .map(|written| follow(written, &mut names, &format!("{at}.follow")))
+            .map(|written| {
+                let at = format!("{at}.follow");
+                follow(written, &mut names, &at, |used| {
+                    needs(used, variables, reads)
+                })
+            })
             .transpose()?;
         actions.push(Action {
             name: written.name,
@@ -120,13 +128,25 @@ pub(super) fn actions<'a>(
 
 /// A title, which stands where no object is known.
 fn title(written: &str, at: &str) -> Result<(), Fault> {
-    if written.contains("${") {
+    let at = format!("{at}.title");
+    if is_computed(written) {
         return Err(Fault::new(
-            format!("{at}.title"),
+            at,
             "is the same for every object, so it holds no `${…}`",
         ));
     }
-    Ok(())
+    words::title(written).map_err(|message| Fault::new(at, message))
+}
+
+/// An option's or a row's title, which may be computed.
+fn titled(written: &str, names: &mut Names<'_>, at: &str) -> Result<Template, Fault> {
+    held(Template::text(written, names, at)?, at, |written| {
+        words::title(&page::text(written)?)
+    })
+}
+
+fn is_computed(written: &str) -> bool {
+    written.contains("${")
 }
 
 fn expression(
@@ -231,7 +251,7 @@ fn choices(
                         &value,
                         chosen,
                     )?,
-                    text: Template::text(&option.text, names, &format!("{at}.text"))?,
+                    text: titled(&option.text, names, &format!("{at}.text"))?,
                     detail: optional(option.detail, names, &format!("{at}.detail"))?,
                 })
             },
@@ -276,9 +296,7 @@ fn patched(
     }
     if let Some(metadata) = patch.get("metadata") {
         let place = format!("{at}.metadata");
-        let computed = metadata
-            .as_str()
-            .is_some_and(|written| written.contains("${"));
+        let computed = metadata.as_str().is_some_and(is_computed);
         match metadata.as_object() {
             Some(fields) => {
                 if let Some(key) = fields.keys().find(|key| !patches_metadata(key)) {
@@ -288,6 +306,9 @@ fn patched(
             None if computed => {}
             None => return Err(Fault::new(place, METADATA)),
         }
+    }
+    if changes_nothing(&patch) {
+        return Err(Fault::new(at, "changes nothing"));
     }
     let writes = if patch.contains_key("status") {
         if patch.len() > 1 {
@@ -304,6 +325,19 @@ fn patched(
     Ok((writes, Template::value(&patch, names, at)?))
 }
 
+/// Whether it is empty, or all it has is a `metadata` or a `status` that is: a server keeps no
+/// empty `labels` and `annotations`.
+fn changes_nothing(patch: &BTreeMap<String, Json>) -> bool {
+    let is_empty = |value: &Json| value.as_object().is_some_and(Map::is_empty);
+    patch.iter().all(|(key, value)| match key.as_str() {
+        "metadata" => value
+            .as_object()
+            .is_some_and(|fields| fields.values().all(is_empty)),
+        "status" => is_empty(value),
+        _ => false,
+    })
+}
+
 fn created(
     object: BTreeMap<String, Json>,
     names: &mut Names<'_>,
@@ -313,7 +347,7 @@ fn created(
         object
             .get(key)
             .and_then(Json::as_str)
-            .filter(|value| !value.contains("${"))
+            .filter(|value| !is_computed(value))
             .ok_or_else(|| {
                 Fault::new(
                     format!("{at}.{key}"),
@@ -328,19 +362,18 @@ fn created(
     if group.is_empty() && kind == "Secret" {
         return Err(Fault::new(at, "no extension writes a Secret"));
     }
-    let named = object
-        .get("metadata")
-        .and_then(Json::as_object)
-        .is_some_and(|metadata| {
-            ["name", "generateName"]
-                .iter()
-                .any(|key| metadata.contains_key(*key))
-        });
-    if !named {
-        return Err(Fault::new(
-            format!("{at}.metadata"),
-            "has a `name` or a `generateName`",
-        ));
+    // What is computed is held to the same once it is.
+    let place = format!("{at}.metadata");
+    let computed = |value: &Json| value.as_str().is_some_and(is_computed);
+    match object.get("metadata") {
+        Some(metadata) if computed(metadata) => {}
+        Some(Json::Object(metadata)) if is_named(metadata) => {
+            for (key, value) in metadata {
+                creates_metadata(key, Some(value).filter(|value| !computed(value)))
+                    .map_err(|why| Fault::new(format!("{place}.{key}"), why))?;
+            }
+        }
+        _ => return Err(Fault::new(place, UNNAMED)),
     }
     let writes = ActionWrites::Create {
         group: group.to_owned(),
@@ -351,12 +384,45 @@ fn created(
     Ok((writes, Template::value(&object, names, at)?))
 }
 
-fn follow(written: source::Follow, names: &mut Names<'_>, at: &str) -> Result<Follow, Fault> {
+fn follow(
+    written: source::Follow,
+    names: &mut Names<'_>,
+    at: &str,
+    needs: impl Fn(&Used) -> Needs,
+) -> Result<Follow, Fault> {
+    let place = |part| format!("{at}.{part}");
     Ok(Follow {
-        running: optional(written.running, names, &format!("{at}.running"))?,
-        done: template::expression(&written.done, names, &format!("{at}.done"))?,
-        failed: optional(written.failed, names, &format!("{at}.failed"))?,
+        running: moving(names, &place("running"), &needs, |names, at| {
+            optional(written.running, names, at)
+        })?,
+        done: moving(names, &place("done"), &needs, |names, at| {
+            template::expression(&written.done, names, at)
+        })?,
+        failed: moving(names, &place("failed"), &needs, |names, at| {
+            optional(written.failed, names, at)
+        })?,
     })
+}
+
+/// Compiles a part of a follow, which reads no list: one stays as the plan read it, so what waits
+/// for it to move never ends.
+fn moving<T>(
+    names: &mut Names<'_>,
+    at: &str,
+    needs: impl Fn(&Used) -> Needs,
+    compile: impl FnOnce(&mut Names<'_>, &str) -> Result<T, Fault>,
+) -> Result<T, Fault> {
+    let before = mem::take(&mut names.used);
+    let part = compile(names, at)?;
+    if let Some(list) = needs(&names.used).reads.first() {
+        let list = &list.name;
+        return Err(Fault::new(
+            at,
+            format!("reads `lists.{list}`, which stays as the plan read it"),
+        ));
+    }
+    names.used.add(&before);
+    Ok(part)
 }
 
 /// An action as a row offers it, held to the action it names.
@@ -376,7 +442,7 @@ pub(super) fn row(
             )
         })?;
     let title = written.title.as_ref().unwrap_or(&action.title);
-    let title = Template::text(title, names, &format!("{at}.title"))?;
+    let title = titled(title, names, &format!("{at}.title"))?;
     let inputs = written
         .inputs
         .into_iter()

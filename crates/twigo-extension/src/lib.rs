@@ -21,6 +21,7 @@ mod source;
 mod template;
 #[cfg(feature = "test-util")]
 pub mod testing;
+mod words;
 
 use std::sync::Arc;
 
@@ -32,6 +33,7 @@ pub use page::{
 };
 pub use read::Extension;
 pub use source::{Owned, Place, schema};
+pub use words::shown;
 
 /// The extensions in use, in their names' order. Cheap to clone, and equal where it holds the
 /// same extensions.

@@ -91,7 +91,7 @@ No extension sees or writes a Secret: one that names Secrets, as a kind, in `rea
 
 ## Expressions
 
-Every computed value is written `${…}`.
+Every computed value is written `${…}`; a map's keys are written out.
 A string that is one `${…}` takes the expression's own type; in any other string each `${…}` is replaced with its text.
 A text that holds `${` itself is written as an expression of its own: `${'${HOME}'}`.
 
@@ -107,7 +107,7 @@ An expression sees these names:
 | --------- | ------------------------- | ----------------------------------------------------------------------------------------------------- |
 | `cells`   | `health`                  | The row's cells as the server prints them, by the column's name                                       |
 | `object`  | the page and actions      | The object                                                                                            |
-| `lists`   | the page and actions      | What [`reads`](#reads) found, by name                                                                 |
+| `lists`   | the page and actions      | What [`reads`](#reads) found, by name; a [`follow`](#how-it-ends) sees none                           |
 | `vars`    | the page and actions      | The [variables](#variables)                                                                           |
 | `now`     | the page and actions      | The time, as a CEL timestamp; a page that uses it is computed again each minute, a plan keeps its own |
 | `item`    | beside an `each`          | The element                                                                                           |
@@ -313,6 +313,9 @@ A key can be bound to `k8s.extension.<extension>.<name>.<resource>.<group>`, wit
 
 Each has a `name`, a `title` and one of `patch` and `create`; the rest is optional.
 
+A title that you write out, of an action, an input, an option or a table's row, has 60 characters at most, all of which show, and is not `Cancel`, which the dialog's other button says.
+A character that does not show, such as one that turns the direction of the text, reads as its escape, `\u{202e}`, in the words you compute and in what the dialog says would change.
+
 With `many` the person fills in one form and confirms once, and your expressions are computed for each object.
 One whose `when` is false is left out and named, and one whose write fails leaves the others sent.
 
@@ -345,7 +348,7 @@ inputs:
 ```
 
 An option has a `value` of any type but `null`, a `text`, and optionally a `detail` beside it.
-`options` are a list, whose entries can carry `each` and `when`, or one expression that gives it.
+`options` are a list, whose entries can carry `each` and `when`, or one expression that gives it, and there are 5,000 at most.
 
 - One the person has not touched has its default, computed for each object.
 - One whose `when` is false is not asked and has its default.
@@ -359,9 +362,12 @@ Write `text: "yes"` with the quotes, since YAML reads a bare `yes`, `no`, `on`, 
 A `patch` is a [JSON merge patch](https://www.rfc-editor.org/rfc/rfc7386), as `kubectl patch --type=merge` sends it: a field is set, `null` removes one, a map is merged and a list is replaced whole.
 It never holds `apiVersion` or `kind`, and of `metadata` only `labels`, `annotations` and `finalizers`.
 `status` stands in a patch alone, and goes to the `/status` subresource where the cluster serves one for the kind.
+A patch that can change nothing, such as an empty one, is a fault.
 
-A `create` has its `apiVersion` and `kind` written out, so that a person who reads the file knows what the extension makes, and a `name` or a `generateName` in its `metadata`.
-It is in the object's own namespace where it names none.
+A `create` has its `apiVersion` and `kind` written out, so that a person who reads the file knows what the extension makes.
+Its `metadata` has a `name` or a `generateName`, and besides them only `namespace`, `labels`, `annotations`, `finalizers` and `ownerReferences`; one expression can give it whole.
+A name or a namespace that comes out empty is left out.
+Without a `namespace` it is in the object's own.
 
 The API server is asked to refuse a field it does not know, so a misspelt one fails in the dry run and is not dropped.
 A number stays a number, and a value that is one `${…}` takes the expression's type.
@@ -372,6 +378,7 @@ Without `follow` an action is done as the API server takes the write.
 With it Twigo follows the object, or the new one, until `done` is true or `failed` is not empty, and meanwhile says what `running` gives.
 It has no time limit, since only you know how long it takes; the person can stop following, which leaves what was sent.
 
+It sees no `lists`, which stay as they were when the dialog opened, so one that waited for a list to change would never end.
 The first look is at the object as the write left it, so `done` must be false until the controller has done its work: ask for a sign of this run, and not for a state that may be left from the one before.
 In the follow of a `create`, `created` is the new object and `object` stays as it was when the write went out.
 An object that is deleted meanwhile ends it as a failure.

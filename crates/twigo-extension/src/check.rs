@@ -365,11 +365,7 @@ fn action(
     example: &Written,
 ) -> Result<Option<SaidAction>, Vec<String>> {
     let given = example.actions.get(&action.name);
-    if let Some(name) = given
-        .into_iter()
-        .flat_map(Given::keys)
-        .find(|name| !action.inputs.iter().any(|input| input.name == **name))
-    {
+    if let Some(name) = given.and_then(|given| action.unknown(given)) {
         return Err(vec![format!("has no input `{name}`")]);
     }
     let form = kind.form(action, &[*sight], given.unwrap_or(&Given::new()));

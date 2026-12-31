@@ -26,6 +26,7 @@ cel.workspace = true
 indexmap.workspace = true
 jiff = { workspace = true, features = ["serde"] }
 nix = { workspace = true, features = ["time"] }
+regex.workspace = true
 schemars.workspace = true
 semver.workspace = true
 serde.workspace = true

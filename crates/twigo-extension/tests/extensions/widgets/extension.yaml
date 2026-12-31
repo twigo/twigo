@@ -135,8 +135,8 @@ kinds:
             repair:
               { zone: "${inputs.zone}", by: "${user.username}", at: "${now}" }
         follow:
-          running: "${vars.ready.size()} of ${object.spec.replicas} gadgets ready"
-          done: "${vars.missing == 0}"
+          running: "${object.?status.repair.message.orValue('Waiting for the controller')}"
+          done: "${object.?status.repair.finished.orValue('') == object.spec.repair.at}"
 
   - group: ""
     kind: Pod

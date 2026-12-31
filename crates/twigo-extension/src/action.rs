@@ -1,13 +1,14 @@
 //! What a person can do with an object of a kind: the form an action asks, the one write it
 //! computes from the answers, and how it says that it ended.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 use cel::Value as Computed;
 use serde::{Deserialize, Serialize};
-use serde_json::Value as Json;
+use serde_json::{Map, Value as Json};
 use twigo_ipc::{ActionIcon, ActionWrites, FormField, FormInput, FormOption};
+use twigo_kinds::is_segment;
 
 use crate::eval::Evaluation;
 use crate::expression::Expression;
@@ -15,7 +16,12 @@ use crate::fault::Fault;
 use crate::kind::{Kind, Needs};
 use crate::overview::optional;
 use crate::page;
+use crate::read::label;
 use crate::template::{Entry, Template};
+use crate::words;
+
+/// The most options of one input: a form is made again at each change of it.
+const OPTIONS: usize = 5_000;
 
 /// An action of a kind, compiled.
 #[derive(Debug)]
@@ -286,7 +292,8 @@ impl Kind {
                 action.note.as_ref(),
                 None,
                 &format!("{}.note", action.at),
-            );
+            )
+            .map(|note| words::shown(&note).into_owned());
             let destructive = action.destructive.as_ref().is_some_and(|destructive| {
                 let at = format!("{}.destructive", action.at);
                 evaluation
@@ -323,17 +330,13 @@ impl Kind {
             action.answered(evaluation, &write.answers);
             let failed = optional(evaluation, follow.failed.as_ref(), None, &at("failed"));
             if let Some(failed) = failed {
-                return Progress::Failed(failed);
+                return Progress::Failed(words::shown(&failed).into_owned());
             }
             if evaluation.holds(&follow.done, None, &at("done")) {
                 return Progress::Done;
             }
-            Progress::Running(optional(
-                evaluation,
-                follow.running.as_ref(),
-                None,
-                &at("running"),
-            ))
+            let running = optional(evaluation, follow.running.as_ref(), None, &at("running"));
+            Progress::Running(running.map(|running| words::line(&running).into_owned()))
         });
         // One that could not be told does not make it done.
         if faults.is_empty() {
@@ -348,6 +351,12 @@ impl Action {
     /// Whether it says how what it wrote goes on.
     pub fn follows(&self) -> bool {
         self.follow.is_some()
+    }
+
+    /// The first name among `given` that is none of its inputs.
+    pub fn unknown<'a>(&self, given: &'a Given) -> Option<&'a str> {
+        let known = |name: &str| self.inputs.iter().any(|input| input.name == name);
+        given.keys().map(String::as_str).find(|name| !known(name))
     }
 
     /// Whether it can be done with the object now.
@@ -366,14 +375,20 @@ impl Action {
     fn body(&self, evaluation: &mut Evaluation<'_>) -> Option<Written> {
         let create = matches!(self.writes, ActionWrites::Create { .. });
         let at = format!("{}.{}", self.at, if create { "create" } else { "patch" });
-        let body = evaluation.read(&self.body, None, &at, page::json)?;
-        if create {
-            return Some(Written::Create(body));
-        }
-        if let Some((key, why)) = unpatchable(&body) {
+        let mut body = evaluation.read(&self.body, None, &at, page::json)?;
+        let unwritable = if create {
+            uncreatable(&mut body)
+        } else {
+            unpatchable(&body)
+        };
+        if let Some((key, why)) = unwritable {
             return evaluation.said(Err(why), &format!("{at}.{key}"));
         }
-        Some(Written::Patch(body))
+        Some(if create {
+            Written::Create(body)
+        } else {
+            Written::Patch(body)
+        })
     }
 }
 
@@ -451,29 +466,38 @@ impl Field {
             return Some(Vec::new());
         };
         let at = format!("{at}.{}.options", self.word());
-        match options {
+        let options = match options {
             Options::Written(entries) => {
                 evaluation.every(entries, None, &at, |evaluation, option, item, at| {
                     let value =
                         evaluation.read(&option.value, item, &format!("{at}.value"), chosen);
                     let text =
-                        evaluation.read(&option.text, item, &format!("{at}.text"), page::text);
+                        evaluation.read(&option.text, item, &format!("{at}.text"), page::line);
                     let at = format!("{at}.detail");
                     let detail = optional(evaluation, option.detail.as_ref(), item, &at);
                     Some(FormOption {
                         value: value?,
                         text: text?,
-                        detail,
+                        detail: detail.map(|detail| words::line(&detail).into_owned()),
                     })
-                })
+                })?
             }
             Options::Computed(expression) => {
                 let options = evaluation.evaluate(expression, None, &at)?;
                 let options = evaluation.said(page::list(&options), &at)?;
-                let options: Result<_, _> = options.iter().map(option).collect();
-                evaluation.said(options, &at)
+                let options: Result<Vec<_>, _> =
+                    options.iter().take(OPTIONS + 1).map(option).collect();
+                evaluation.said(options, &at)?
             }
-        }
+        };
+        let held = if options.len() > OPTIONS {
+            Err(format!(
+                "are more than {OPTIONS}, the most that one input has"
+            ))
+        } else {
+            Ok(options)
+        };
+        evaluation.said(held, &at)
     }
 
     /// The value given, or the default, held to the options where they are known.
@@ -543,13 +567,13 @@ impl Field {
                 let Some(options) = options else {
                     return Ok(value);
                 };
-                let known = |chosen: &Json| options.iter().any(|option| option.value == *chosen);
-                if let Some(unknown) = chosen.iter().find(|chosen| !known(chosen)) {
+                let values = || options.iter().map(|option| &option.value);
+                let known: HashSet<&Json> = values().collect();
+                if let Some(unknown) = chosen.iter().find(|chosen| !known.contains(chosen)) {
                     return Err(is_none_of(unknown));
                 }
-                Ok(options
-                    .iter()
-                    .map(|option| &option.value)
+                let chosen: HashSet<&Json> = chosen.iter().collect();
+                Ok(values()
                     .filter(|value| chosen.contains(value))
                     .cloned()
                     .collect())
@@ -612,9 +636,9 @@ fn option(value: &Computed) -> Result<FormOption, String> {
     }
     Ok(FormOption {
         value: chosen(part("value").ok_or_else(shape)?)?,
-        text: page::text(part("text").ok_or_else(shape)?)?,
+        text: page::line(part("text").ok_or_else(shape)?)?,
         detail: detail
-            .map(page::text)
+            .map(page::line)
             .transpose()?
             .filter(|detail| !detail.is_empty()),
     })
@@ -703,4 +727,67 @@ pub(crate) const METADATA: &str =
 /// Whether a patch may hold this field of `metadata`.
 pub(crate) fn patches_metadata(key: &str) -> bool {
     matches!(key, "labels" | "annotations" | "finalizers")
+}
+
+/// [`unpatchable`], of a computed new object. A name and a namespace that came out empty are none
+/// of the object's.
+fn uncreatable(object: &mut Json) -> Option<(String, &'static str)> {
+    let Some(metadata) = object["metadata"].as_object_mut() else {
+        return Some(("metadata".to_owned(), UNNAMED));
+    };
+    for name in ["name", "generateName", "namespace"] {
+        let empty = |value: &Json| value.is_null() || value == "";
+        if metadata.get(name).is_some_and(empty) {
+            metadata.remove(name);
+        }
+    }
+    for (key, value) in &*metadata {
+        if let Err(why) = creates_metadata(key, Some(value)) {
+            return Some((format!("metadata.{key}"), why));
+        }
+    }
+    (!is_named(metadata)).then(|| ("metadata".to_owned(), UNNAMED))
+}
+
+pub(crate) const UNNAMED: &str = "has a `name` or a `generateName`";
+
+const NAME: &str = "is no name that an object can have";
+
+/// Whether the `metadata` of a new object names it, or has the server do so.
+pub(crate) fn is_named(metadata: &Map<String, Json>) -> bool {
+    metadata.contains_key("name") || metadata.contains_key("generateName")
+}
+
+/// Holds a field of a new object's `metadata` to what an author writes there, and its value,
+/// where it is known, to what a server takes of every kind
+/// ([create.go](https://github.com/kubernetes/apiserver/blob/v0.37.2/pkg/registry/rest/create.go#L156-L159),
+/// [path.go](https://github.com/kubernetes/apimachinery/blob/v0.37.2/pkg/api/validate/content/path.go#L24-L63)).
+/// The other fields are the server's to set, and what a dialog shows leaves some of them out.
+pub(crate) fn creates_metadata(key: &str, value: Option<&Json>) -> Result<(), &'static str> {
+    let held = |holds: &dyn Fn(&str) -> bool, why| match value {
+        Some(value) if !value.as_str().is_some_and(holds) => Err(why),
+        _ => Ok(()),
+    };
+    match key {
+        "name" => held(&is_segment, NAME),
+        // What the server adds to it makes `.` a name.
+        "generateName" => held(
+            &|start| !start.is_empty() && is_segment(&format!("{start}0")),
+            NAME,
+        ),
+        "namespace" => held(
+            &is_namespace,
+            "is no namespace's name, which has at most 63 letters in lower case, digits and `-`",
+        ),
+        "labels" | "annotations" | "finalizers" | "ownerReferences" => Ok(()),
+        _ => Err(
+            "is none of `name`, `generateName`, `namespace`, `labels`, `annotations`, `finalizers` and `ownerReferences`, which a new object's `metadata` holds",
+        ),
+    }
+}
+
+/// Whether a namespace can have this name, a label of RFC 1123
+/// ([generic.go](https://github.com/kubernetes/apimachinery/blob/v0.37.2/pkg/api/validation/generic.go#L66-L69)).
+fn is_namespace(name: &str) -> bool {
+    label(name) && name.len() <= 63 && !name.starts_with('-') && !name.ends_with('-')
 }

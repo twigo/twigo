@@ -6183,6 +6183,7 @@ dependencies = [
  "jiff 0.2.46",
  "jsonschema",
  "nix",
+ "regex",
  "schemars 1.2.3",
  "semver",
  "serde",

@@ -86,8 +86,11 @@ impl Template {
                 fields
                     .iter()
                     .map(|(key, value)| {
-                        let template = Template::value(value, names, &format!("{at}.{key}"))?;
-                        Ok((key.clone(), template))
+                        let at = format!("{at}.{key}");
+                        if key.contains("${") {
+                            return Err(Fault::new(at, "is a key, which holds no `${…}`"));
+                        }
+                        Ok((key.clone(), Template::value(value, names, &at)?))
                     })
                     .collect::<Result<_, Fault>>()?,
             ),

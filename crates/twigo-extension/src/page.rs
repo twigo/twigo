@@ -12,6 +12,7 @@ use twigo_ipc::{ActionIcon, RowHealth, Tone};
 use crate::action::Given;
 use crate::expression;
 use crate::fault::Fault;
+use crate::words;
 
 /// The words a file writes, each with what it means.
 pub(crate) const HEALTHS: [(&str, RowHealth); 4] = [
@@ -184,6 +185,11 @@ pub(crate) fn text(value: &Computed) -> Result<String, String> {
         time @ (Computed::Timestamp(_) | Computed::Duration(_)) => string(time.clone())?,
         other => return Err(format!("{} is not a text", what(other))),
     })
+}
+
+/// A text of one line, each character of which shows.
+pub(crate) fn line(value: &Computed) -> Result<String, String> {
+    text(value).map(|text| words::line(&text).into_owned())
 }
 
 pub(crate) fn boolean(value: &Computed) -> Result<bool, String> {

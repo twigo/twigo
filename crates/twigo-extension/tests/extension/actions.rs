@@ -413,6 +413,147 @@ fn a_computed_patch_is_held_to_the_metadata_it_may_change() {
 }
 
 #[test]
+fn computed_metadata_of_a_new_object_is_held_to_what_written_one_is() {
+    let kind = widget(
+        "actions:\n  - name: act\n    title: Act\n    create: { apiVersion: v1, kind: Pod, metadata: \"${object.next}\" }",
+    );
+    let written = |next: &Json| write(&kind, "act", &json!({ "next": next }), &Given::new());
+    let labels = json!({"a": "b"});
+    for (next, metadata) in [
+        (
+            json!({"name": "a", "namespace": "shop", "labels": labels}),
+            json!({"name": "a", "namespace": "shop", "labels": labels}),
+        ),
+        (
+            json!({"name": "", "generateName": "a-", "namespace": null}),
+            json!({"generateName": "a-"}),
+        ),
+    ] {
+        let Written::Create(made) = written(&next).unwrap().body else {
+            panic!("{next}");
+        };
+        assert_eq!(made["metadata"], metadata);
+    }
+    for (next, at) in [
+        (json!("a"), "metadata"),
+        (json!({"labels": labels}), "metadata"),
+        (json!({"name": "", "generateName": null}), "metadata"),
+        (json!({"name": "a/b"}), "metadata.name"),
+        (json!({"name": 7}), "metadata.name"),
+        (
+            json!({"name": "a", "namespace": "n".repeat(64)}),
+            "metadata.namespace",
+        ),
+        (json!({"name": "a", "generation": 7}), "metadata.generation"),
+    ] {
+        let (place, message) = failed(written(&next).expect_err(&next.to_string()));
+        assert_eq!(place, format!("actions[0].create.{at}"), "{message}");
+    }
+}
+
+#[test]
+fn what_a_character_hides_is_shown_in_the_words_an_action_computes() {
+    let kind = widget(
+        r#"
+actions:
+  - name: act
+    title: Act
+    note: "${object.words}"
+    inputs:
+      - name: a
+        title: A
+        choice:
+          options: "${[{'value': 1, 'text': object.words, 'detail': object.words}]}"
+          default: 1
+      - name: b
+        title: B
+        choice:
+          options: [{ value: 1, text: "${object.words}", detail: "${object.words}" }]
+          default: 1
+    patch: { a: "${object.words}" }
+    follow:
+      running: "${object.words}"
+      done: "${false}"
+      failed: "${object.phase == 'Failed' ? object.words : ''}"
+overview:
+  sections:
+    - title: History
+      table:
+        columns: [Revision]
+        rows: [{ cells: [1], actions: [{ action: act, title: "${object.words}" }] }]
+"#,
+    );
+    let object =
+        |phase: &str| json!({"phase": phase, "words": "one\n\ttwo\u{202e}\u{1b}й\u{200b}"});
+    let lines = "one\n\ttwo\\u{202e}\\u{1b}й\\u{200b}";
+    let line = "one\\n\\ttwo\\u{202e}\\u{1b}й\\u{200b}";
+
+    let going = object("Going");
+    let write = write(&kind, "act", &going, &Given::new()).unwrap();
+    assert_eq!(write.note.as_deref(), Some(lines));
+    assert_eq!(
+        write.body,
+        Written::Patch(json!({"a": going["words"]})),
+        "what is written stays as it is"
+    );
+    let form = form(&kind, "act", std::slice::from_ref(&going), &Given::new());
+    for name in ["a", "b"] {
+        let FormField::Choice { options, .. } = &input(&form, name).field else {
+            panic!("{form:?}");
+        };
+        assert_eq!(options[0].text, line, "{name}");
+        assert_eq!(options[0].detail.as_deref(), Some(line), "{name}");
+    }
+    let action = kind.action("act").unwrap();
+    let progress = |object: &Json| {
+        seeing(object, |sight| {
+            kind.progress(action, sight, &write, None).unwrap()
+        })
+    };
+    assert_eq!(progress(&going), Progress::Running(Some(line.to_owned())));
+    assert_eq!(
+        progress(&object("Failed")),
+        Progress::Failed(lines.to_owned())
+    );
+    let now = "2026-12-26T12:00:00Z".parse().unwrap();
+    let page = kind.page(&going, &HashMap::new(), now, Reader::Person);
+    let Body::Table(table) = &page.sections[0].body else {
+        panic!("{:?}", page.sections);
+    };
+    assert_eq!(table.rows[0].actions[0].title, line);
+}
+
+#[test]
+fn an_input_has_at_most_five_thousand_options() {
+    let count = |options: &str, object: &Json| {
+        let kind = widget(&format!(
+            "actions:\n  - name: act\n    title: Act\n    inputs: [{{ name: a, title: A, choice: {{ options: {options} }} }}]\n    patch: {{ a: 1 }}"
+        ));
+        let form = form(&kind, "act", std::slice::from_ref(object), &Given::new());
+        let Some((_, fault)) = form.faults.first() else {
+            return Ok(match &form.inputs[0].field {
+                FormField::Choice { options, .. } => options.len(),
+                other => panic!("{other:?}"),
+            });
+        };
+        assert!(form.inputs.is_empty() && !form.ready);
+        Err(fault.at.clone().unwrap())
+    };
+    let options = |count: usize| {
+        let each = (0..count).map(|option| json!({"value": option, "text": "one"}));
+        each.collect::<Json>()
+    };
+    let past = Err("actions[0].inputs[0].choice.options".to_owned());
+    let computed = "\"${object.options}\"";
+    assert_eq!(
+        count(computed, &json!({"options": options(5000)})),
+        Ok(5000)
+    );
+    assert_eq!(count(computed, &json!({"options": options(5001)})), past);
+    assert_eq!(count(&options(5001).to_string(), &json!({})), past);
+}
+
+#[test]
 fn an_action_says_what_it_writes() {
     let kind = widget(SYNCED);
     let writes: Vec<&ActionWrites> = kind.actions.iter().map(|action| &action.writes).collect();

@@ -350,7 +350,7 @@ fn served(version: &str, at: &str) -> Result<(), Fault> {
     Err(Fault::new(at, "is not a version"))
 }
 
-fn label(part: &str) -> bool {
+pub(crate) fn label(part: &str) -> bool {
     !part.is_empty()
         && part
             .bytes()

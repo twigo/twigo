@@ -92,7 +92,8 @@ pub(crate) struct Action {
     /// Its name in the kind, which a table's row and an example name it by, written as a
     /// variable's is.
     pub name: String,
-    /// What the person presses, such as `Sync` or `Back Up`, the same for every object.
+    /// What the person presses, such as `Sync` or `Back Up`, the same for every object, in 60
+    /// characters at most.
     pub title: String,
     /// Its icon; Twigo's own for an extension's action where it is left out.
     #[serde(default)]
@@ -107,7 +108,8 @@ pub(crate) struct Action {
     /// One `${…}` that gives a bool: it can be done with the object only where it is true. It
     /// sees what the page sees.
     pub when: Option<String>,
-    /// What the person should know before they confirm.
+    /// What the person should know before they confirm. It has to be the same as the write goes
+    /// out, so it quotes no status that changes often.
     pub note: Option<String>,
     /// What the person is asked, in this order. An untouched one has its default.
     #[serde(default)]
@@ -119,11 +121,13 @@ pub(crate) struct Action {
     pub destructive: Option<Json>,
     /// What changes in the object, as a merge patch: a field of it is set, `null` removes it, a
     /// map is merged and a list replaced whole. Of `metadata` it holds `labels`, `annotations`
-    /// and `finalizers` alone, and `status` stands in it alone or not at all.
+    /// and `finalizers` alone, and `status` stands in it alone or not at all. It changes
+    /// something.
     pub patch: Option<BTreeMap<String, Json>>,
-    /// The new object, with its `apiVersion` and `kind` written out and a `name` or a
-    /// `generateName` in its `metadata`. It is in the object's namespace where it names none. It
-    /// is never a Secret.
+    /// The new object, with its `apiVersion` and `kind` written out. Its `metadata` has a `name` or
+    /// a `generateName`, and else only `namespace`, `labels`, `annotations`, `finalizers` and
+    /// `ownerReferences`. It is in the object's namespace where it names none. It is never a
+    /// Secret.
     pub create: Option<BTreeMap<String, Json>>,
     /// How it ends. Without it the action is done as the API server takes the write.
     pub follow: Option<Follow>,
@@ -136,7 +140,7 @@ pub(crate) struct Action {
 pub(crate) struct Input {
     /// What the expressions after it read as `inputs.<name>`, written as a variable's name is.
     pub name: String,
-    /// What the person reads beside it, the same for every object.
+    /// What the person reads beside it, the same for every object, in 60 characters at most.
     pub title: String,
     /// One `${…}` that gives a bool: it is asked only where it is true, and has its default
     /// elsewhere.
@@ -159,7 +163,7 @@ pub(crate) struct Input {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Choice {
-    /// The options, or one `${…}` that gives them.
+    /// The options, or one `${…}` that gives them, 5,000 at most.
     pub options: Listed<InputOption>,
     /// The `value` of the option that is chosen until the person chooses, or a list of them for
     /// `choices`.
@@ -173,14 +177,15 @@ pub(crate) struct InputOption {
     pub when: Option<When>,
     /// What the input holds where it is chosen, of any type but `null`.
     pub value: Json,
-    /// What the person reads.
+    /// What the person reads, in 60 characters at most where it is written out.
     pub text: String,
     /// What stands beside it, quieter.
     pub detail: Option<String>,
 }
 
 /// How an action ends once its write is taken. Its expressions see the object as it is then, and
-/// of a `create` the new object as `created`, while `object` stays as it was.
+/// of a `create` the new object as `created`, while `object` stays as it was. They see no `lists`,
+/// which stay as the plan read them.
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Follow {

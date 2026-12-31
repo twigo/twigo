@@ -443,16 +443,178 @@ fn a_fault_of_an_action_says_where_it_is_and_what_is_wrong() {
         ),
     ];
     for (yaml, at, message) in cases {
-        let fault = read(&yaml).expect_err(&yaml);
-        let place = match at {
-            "" => "kinds[0].actions[0]".to_owned(),
-            at => format!("kinds[0].actions[0].{at}"),
-        };
-        assert_eq!(
-            (fault.at.as_deref(), fault.message.as_str()),
-            (Some(&*place), message),
-            "{yaml}"
+        faulty(&yaml, at, message);
+    }
+}
+
+/// Holds the fault of the kind's one action to its place in it and its message.
+fn faulty(yaml: &str, at: &str, message: &str) {
+    let fault = read(yaml).expect_err(yaml);
+    let place = match at {
+        "" => "kinds[0].actions[0]".to_owned(),
+        at => format!("kinds[0].actions[0].{at}"),
+    };
+    assert_eq!(
+        (fault.at.as_deref(), fault.message.as_str()),
+        (Some(&*place), message),
+        "{yaml}"
+    );
+}
+
+#[test]
+fn a_title_is_a_few_words_that_all_show_and_not_the_dialogs_own() {
+    let long = "a".repeat(61);
+    let says = |title: &str| {
+        let title = serde_json::to_string(title).unwrap();
+        let act = action("").replace("title: Act", &format!("title: {title}"));
+        let input = inputs(&format!("  - {{ name: a, title: {title}, flag: true }}"));
+        let option = inputs(&format!(
+            "  - {{ name: a, title: A, choice: {{ options: [{{ value: 1, text: {title} }}] }} }}"
+        ));
+        let row = widget_file(&format!(
+            "actions: [{{ name: act, title: Act, patch: {{ a: 1 }} }}]\noverview: {{ sections: [{{ title: A, table: {{ columns: [B], rows: [{{ cells: [1], actions: [{{ action: act, title: {title} }}] }}] }} }}] }}"
+        ));
+        [
+            (act, "actions[0].title"),
+            (input, "actions[0].inputs[0].title"),
+            (option, "actions[0].inputs[0].choice.options[0].text"),
+            (row, "overview.sections[0].table.rows[0].actions[0].title"),
+        ]
+    };
+    for (title, message) in [
+        ("", "is empty"),
+        (" ", "is empty"),
+        (
+            "Sync\u{202e}",
+            "holds `\\u{202e}`, a character that does not show",
+        ),
+        (
+            "Sy\u{200b}nc",
+            "holds `\\u{200b}`, a character that does not show",
+        ),
+        ("Sync\nnow", "holds `\\n`, a character that does not show"),
+        (&long, "is longer than 60 characters"),
+        ("Cancel", "is what the dialog's other button says"),
+        ("CANCEL ", "is what the dialog's other button says"),
+    ] {
+        for (yaml, at) in says(title) {
+            let fault = read(&yaml).expect_err(&yaml);
+            assert_eq!(
+                fault.to_string(),
+                format!("kinds[0].{at}: {message}"),
+                "{yaml}"
+            );
+        }
+    }
+    for title in ["Cancel the Rollout", "Zurücksetzen auf „main“", &long[1..]] {
+        for (yaml, _) in says(title) {
+            read(&yaml).unwrap_or_else(|fault| panic!("{fault}\n{yaml}"));
+        }
+    }
+}
+
+#[test]
+fn a_follow_waits_for_nothing_that_the_plan_read_once() {
+    let follow = |fields: &str| {
+        action(&format!("follow: {{ {fields} }}")).replace(
+            "variables:",
+            "reads: { gadgets: { group: example.com, version: v1, resource: gadgets } }\n    variables:\n      far: \"${lists.gadgets.size()}\"\n      near: \"${vars.far + 1}\"",
+        )
+    };
+    const NEVER: &str = "reads `lists.gadgets`, which stays as the plan read it";
+    for (fields, at) in [
+        ("done: \"${lists.gadgets.size() == 0}\"", "follow.done"),
+        ("done: \"${vars.near == 1}\"", "follow.done"),
+        (
+            "done: \"${true}\", running: \"${vars.far} of 3\"",
+            "follow.running",
+        ),
+        (
+            "done: \"${true}\", failed: \"${lists.size() > 1 ? 'x' : ''}\"",
+            "follow.failed",
+        ),
+    ] {
+        faulty(&follow(fields), at, NEVER);
+    }
+    read(&follow("done: \"${vars.v == 1}\"")).unwrap();
+}
+
+#[test]
+fn a_patch_that_can_change_nothing_is_a_fault() {
+    for patch in [
+        "{}",
+        "{ metadata: {} }",
+        "{ metadata: { labels: {}, annotations: {} } }",
+        "{ status: {} }",
+    ] {
+        faulty(
+            &action(&format!("patch: {patch}")),
+            "patch",
+            "changes nothing",
         );
+    }
+    for patch in [
+        "{ spec: { auto: {} } }",
+        "{ metadata: { finalizers: [] } }",
+        "{ metadata: { labels: { a: null } } }",
+        "{ metadata: \"${object.next}\" }",
+    ] {
+        let yaml = action(&format!("patch: {patch}"));
+        read(&yaml).unwrap_or_else(|fault| panic!("{fault}\n{yaml}"));
+    }
+}
+
+#[test]
+fn a_key_is_written_out() {
+    for (fields, at) in [
+        ("patch: { \"${object.a}\": 1 }", "patch.${object.a}"),
+        (
+            "patch: { spec: { \"a-${object.a}\": 1 } }",
+            "patch.spec.a-${object.a}",
+        ),
+    ] {
+        faulty(&action(fields), at, "is a key, which holds no `${…}`");
+    }
+}
+
+#[test]
+fn a_new_object_has_a_name_and_only_the_metadata_that_is_an_authors() {
+    const FIELDS: &str = "is none of `name`, `generateName`, `namespace`, `labels`, `annotations`, `finalizers` and `ownerReferences`, which a new object's `metadata` holds";
+    const NAME: &str = "is no name that an object can have";
+    const NAMESPACE: &str =
+        "is no namespace's name, which has at most 63 letters in lower case, digits and `-`";
+    let create = |metadata: &str| {
+        action(&format!(
+            "create: {{ apiVersion: v1, kind: Pod, metadata: {metadata} }}"
+        ))
+    };
+    let long = format!("{{ name: a, namespace: {} }}", "n".repeat(64));
+    for (metadata, at, message) in [
+        ("{ name: \"\" }", "name", NAME),
+        ("{ name: null, generateName: a- }", "name", NAME),
+        ("{ name: a/b }", "name", NAME),
+        ("{ name: 7 }", "name", NAME),
+        ("{ generateName: a% }", "generateName", NAME),
+        ("{ name: a, namespace: null }", "namespace", NAMESPACE),
+        ("{ name: a, namespace: Shop }", "namespace", NAMESPACE),
+        (&long, "namespace", NAMESPACE),
+        ("{ name: a, uid: \"1\" }", "uid", FIELDS),
+        ("{ name: a, managedFields: [] }", "managedFields", FIELDS),
+    ] {
+        faulty(&create(metadata), &format!("create.metadata.{at}"), message);
+    }
+    faulty(
+        &create("a"),
+        "create.metadata",
+        "has a `name` or a `generateName`",
+    );
+    for metadata in [
+        "\"${object.next}\"",
+        "{ name: \"${object.a}\", namespace: \"${object.b}\" }",
+        "{ generateName: \"system:a.\", ownerReferences: [], labels: {} }",
+    ] {
+        let yaml = create(metadata);
+        read(&yaml).unwrap_or_else(|fault| panic!("{fault}\n{yaml}"));
     }
 }
 

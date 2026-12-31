@@ -6,7 +6,7 @@
       "properties": {
         "create": {
           "additionalProperties": true,
-          "description": "The new object, with its `apiVersion` and `kind` written out and a `name` or a\n`generateName` in its `metadata`. It is in the object's namespace where it names none. It\nis never a Secret.",
+          "description": "The new object, with its `apiVersion` and `kind` written out. Its `metadata` has a `name` or\na `generateName`, and else only `namespace`, `labels`, `annotations`, `finalizers` and\n`ownerReferences`. It is in the object's namespace where it names none. It is never a\nSecret.",
           "type": ["object", "null"]
         },
         "destructive": {
@@ -68,12 +68,12 @@
           "type": "string"
         },
         "note": {
-          "description": "What the person should know before they confirm.",
+          "description": "What the person should know before they confirm. It has to be the same as the write goes\nout, so it quotes no status that changes often.",
           "type": ["string", "null"]
         },
         "patch": {
           "additionalProperties": true,
-          "description": "What changes in the object, as a merge patch: a field of it is set, `null` removes it, a\nmap is merged and a list replaced whole. Of `metadata` it holds `labels`, `annotations`\nand `finalizers` alone, and `status` stands in it alone or not at all.",
+          "description": "What changes in the object, as a merge patch: a field of it is set, `null` removes it, a\nmap is merged and a list replaced whole. Of `metadata` it holds `labels`, `annotations`\nand `finalizers` alone, and `status` stands in it alone or not at all. It changes\nsomething.",
           "type": ["object", "null"]
         },
         "pinned": {
@@ -82,7 +82,7 @@
           "type": "boolean"
         },
         "title": {
-          "description": "What the person presses, such as `Sync` or `Back Up`, the same for every object.",
+          "description": "What the person presses, such as `Sync` or `Back Up`, the same for every object, in 60\ncharacters at most.",
           "type": "string"
         },
         "when": {
@@ -111,7 +111,7 @@
               "type": "string"
             }
           ],
-          "description": "The options, or one `${…}` that gives them."
+          "description": "The options, or one `${…}` that gives them, 5,000 at most."
         }
       },
       "required": ["options"],
@@ -237,7 +237,7 @@
     },
     "Follow": {
       "additionalProperties": false,
-      "description": "How an action ends once its write is taken. Its expressions see the object as it is then, and\nof a `create` the new object as `created`, while `object` stays as it was.",
+      "description": "How an action ends once its write is taken. Its expressions see the object as it is then, and\nof a `create` the new object as `created`, while `object` stays as it was. They see no `lists`,\nwhich stay as the plan read them.",
       "properties": {
         "done": {
           "description": "One `${…}` that gives a bool: it is done where it is true.",
@@ -308,7 +308,7 @@
           "type": ["string", "null"]
         },
         "title": {
-          "description": "What the person reads beside it, the same for every object.",
+          "description": "What the person reads beside it, the same for every object, in 60 characters at most.",
           "type": "string"
         },
         "when": {
@@ -337,7 +337,7 @@
           ]
         },
         "text": {
-          "description": "What the person reads.",
+          "description": "What the person reads, in 60 characters at most where it is written out.",
           "type": "string"
         },
         "value": {

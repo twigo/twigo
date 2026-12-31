@@ -3191,6 +3191,7 @@ It is a file of declarations, with a logo and examples beside it, and what it ha
 - **Bounds.**
   Expressions have 100 ms of their thread's time for a page together, as much each time an action's form, its write or how it goes is asked of one object, and 5 ms for a row, so a busy machine is not held against them, and 100,000 iterations each.
   The time is looked at between expressions and between a comprehension's steps, so one slow call runs to its end.
+  An input has 5,000 options at most: a form that computes them from as many objects takes 14 to 31 ms, by the input's kind and how they are written (medians of 15 runs, a release build, an Apple M4 Max, 2026-12-31).
   They bound the time, not the memory: expressions that keep doubling a string took 1 GB before a page's deadline stopped them ([decision](decisions/extensions.md)).
 
 ### 5.4 What an extension says, and where it goes

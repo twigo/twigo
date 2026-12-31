@@ -381,7 +381,7 @@ impl RowAction {
         item: Option<&dyn Val>,
         at: &str,
     ) -> Option<page::RowAction> {
-        let title = evaluation.read(&self.title, item, &format!("{at}.title"), page::text);
+        let title = evaluation.read(&self.title, item, &format!("{at}.title"), page::line);
         let inputs: Vec<_> = self
             .inputs
             .iter()
