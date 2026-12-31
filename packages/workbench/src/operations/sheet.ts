@@ -14,6 +14,13 @@ export const TYPING_PAUSE_MS = 300;
 
 export type ActionAsked = Omit<ActionRequest, "inputs">;
 
+/** What is known of an action before its form comes. */
+export interface SheetAction extends Look {
+  readonly title: string;
+  /** Whether it has a form. */
+  readonly asks: boolean;
+}
+
 export interface SheetHost {
   readonly backend: Pick<Backend, "invoke">;
   readonly changed: () => void;
@@ -50,11 +57,7 @@ export class ActionSheet {
 
   constructor(
     readonly asked: ActionAsked,
-    /** The action's own title, which stands until its form comes. */
-    readonly title: string,
-    /** Whether the action has a form. */
-    readonly asks: boolean,
-    readonly look: Look,
+    readonly action: SheetAction,
     inputs: Readonly<Record<string, unknown>>,
     private readonly host: SheetHost,
   ) {

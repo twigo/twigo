@@ -23,13 +23,13 @@ export function ActionDialog({
   useChanges(spaces.changes);
   useChanges(catalog.changes);
   useChanges(colors.changes);
-  const { plan, form } = sheet;
+  const { plan, form, action } = sheet;
   const context = spaces.get(sheet.asked.space)?.contexts[0];
   const access =
     context === undefined ? undefined : catalog.find(context)?.access;
   const inputs = form?.inputs ?? [];
   // Until the form comes its place is kept, so nothing moves as it does.
-  const fields = form ? inputs.length > 0 : sheet.asks;
+  const fields = form ? inputs.length > 0 : action.asks;
   return (
     <ConfirmDialog
       {...(context !== undefined &&
@@ -46,7 +46,7 @@ export function ActionDialog({
             accent: contextAccent(colors.of(context)),
           }),
         })}
-      question={plan?.question ?? form?.question ?? sheet.title}
+      question={plan?.question ?? form?.question ?? action.title}
       lead={
         <div
           className={cn(
@@ -72,12 +72,12 @@ export function ActionDialog({
       {...(plan?.commandLine != null && { command: plan.commandLine })}
       asked={plan?.id}
       {...(plan?.friction.kind === "typed" && { typed: plan.friction.text })}
-      {...(sheet.asks && { width: "form" as const })}
+      {...(action.asks && { width: "form" as const })}
       stale={sheet.pending && plan !== undefined}
       choices={[
         {
-          label: plan?.confirm ?? sheet.title,
-          icon: sheet.look.icon,
+          label: plan?.confirm ?? action.title,
+          icon: action.icon,
           ...(plan && { destructive: plan.destructive }),
           disabled: !sheet.confirmable,
           onSelect: (typed) => {

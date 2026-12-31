@@ -18,7 +18,7 @@ import type { Keys } from "../keybindings/service";
 import { notifyError } from "../notifyError";
 import { spaceMark } from "../parts/spaceMark";
 import type { Spaces } from "../spaces/store";
-import { ActionSheet, type ActionAsked } from "./sheet";
+import { ActionSheet, type ActionAsked, type SheetAction } from "./sheet";
 import { unlockAction } from "./unlock";
 
 /** The context key that holds while a countdown runs, which ⌘Z cancels. */
@@ -192,16 +192,12 @@ export class Operations {
    */
   act(
     asked: ActionAsked,
-    {
-      title,
-      asks,
-      ...look
-    }: Look & { readonly title: string; readonly asks: boolean },
+    action: SheetAction,
     inputs: Readonly<Record<string, unknown>> = {},
   ): Promise<Outcome> {
     this.#sheet?.cancel();
     return new Promise((resolve) => {
-      const sheet = new ActionSheet(asked, title, asks, look, inputs, {
+      const sheet = new ActionSheet(asked, action, inputs, {
         backend: this.backend,
         changed: () => {
           this.changes.emit();
@@ -220,7 +216,7 @@ export class Operations {
                   answer.typed,
                   asked.space,
                   this.#tile(asked.space, answer.plan.context?.name),
-                  look,
+                  action,
                   undefined,
                 )
               : { state: "cancelled" },
