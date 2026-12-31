@@ -6,10 +6,13 @@ use cel::Value as Computed;
 use cel::common::value::Val;
 use cel::objects::{Key, Map, OptionalValue};
 use serde::Serialize;
-use twigo_ipc::{RowHealth, Tone};
+use serde_json::{Map as Fields, Number, Value as Json};
+use twigo_ipc::{ActionIcon, RowHealth, Tone};
 
+use crate::action::Given;
 use crate::expression;
 use crate::fault::Fault;
+use crate::words;
 
 /// The words a file writes, each with what it means.
 pub(crate) const HEALTHS: [(&str, RowHealth); 4] = [
@@ -26,6 +29,20 @@ pub(crate) const TONES: [(&str, Tone); 4] = [
 ];
 pub(crate) const SEVERITIES: [(&str, Severity); 2] =
     [("warning", Severity::Warning), ("danger", Severity::Danger)];
+pub(crate) const ICONS: [(&str, ActionIcon); 12] = [
+    ("sync", ActionIcon::Sync),
+    ("restart", ActionIcon::Restart),
+    ("back", ActionIcon::Back),
+    ("stop", ActionIcon::Stop),
+    ("pause", ActionIcon::Pause),
+    ("resume", ActionIcon::Resume),
+    ("create", ActionIcon::Create),
+    ("edit", ActionIcon::Edit),
+    ("approve", ActionIcon::Approve),
+    ("upgrade", ActionIcon::Upgrade),
+    ("archive", ActionIcon::Archive),
+    ("key", ActionIcon::Key),
+];
 
 /// How wrong a finding is, or what a section holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -47,6 +64,9 @@ pub struct Page {
     pub findings: Vec<Finding>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub sections: Vec<Section>,
+    /// The names of the actions that hold on the object now.
+    #[serde(skip)]
+    pub actions: Vec<String>,
     #[serde(skip)]
     pub faults: Vec<Fault>,
 }
@@ -96,12 +116,30 @@ pub struct Field {
     pub value: Value,
 }
 
-/// Each row holds as many values as there are columns.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Table {
     pub columns: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub rows: Vec<Vec<Value>>,
+    pub rows: Vec<Row>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Row {
+    /// As many as there are columns.
+    pub cells: Vec<Value>,
+    /// What can be done from the row now.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub actions: Vec<RowAction>,
+}
+
+/// An action of the kind as a row offers it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct RowAction {
+    /// Its name.
+    pub action: String,
+    pub title: String,
+    /// What the row fills in of its inputs.
+    pub inputs: Given,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -149,6 +187,11 @@ pub(crate) fn text(value: &Computed) -> Result<String, String> {
     })
 }
 
+/// A text of one line, each character of which shows.
+pub(crate) fn line(value: &Computed) -> Result<String, String> {
+    text(value).map(|text| words::line(&text).into_owned())
+}
+
 pub(crate) fn boolean(value: &Computed) -> Result<bool, String> {
     match plain(value) {
         Computed::Bool(flag) => Ok(*flag),
@@ -182,6 +225,45 @@ pub(crate) fn value(value: &Computed, namespace: Option<&str>) -> Result<Value, 
         Computed::List(_) => Err("a list is not a value".to_owned()),
         other => text(other).map(Value::Text),
     }
+}
+
+pub(crate) fn icon(value: &Computed) -> Result<ActionIcon, String> {
+    word(value, &ICONS)
+}
+
+/// The value as a part of an object that is written to the cluster, a whole number as one. A time
+/// is its text, as Kubernetes writes one. An optional without a value is refused, since the null it
+/// reads as elsewhere removes the field.
+pub(crate) fn json(value: &Computed) -> Result<Json, String> {
+    Ok(match value {
+        Computed::Null => Json::Null,
+        Computed::Bool(flag) => Json::Bool(*flag),
+        Computed::Int(number) => Json::Number((*number).into()),
+        Computed::UInt(number) => Json::Number((*number).into()),
+        Computed::Float(number) => Number::from_f64(*number)
+            .map(Json::Number)
+            .ok_or_else(|| format!("{number} is not a number JSON has"))?,
+        Computed::List(items) => items.iter().map(json).collect::<Result<_, _>>()?,
+        Computed::Map(map) => {
+            let mut fields = map
+                .map
+                .iter()
+                .map(|(key, value)| match key {
+                    Key::String(key) => Ok((key.to_string(), json(value)?)),
+                    key => Err(format!("the key {key} is not a text")),
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            fields.sort_by(|(one, _), (other, _)| one.cmp(other));
+            Json::Object(Fields::from_iter(fields))
+        }
+        Computed::Opaque(opaque) => match opaque.downcast_ref::<OptionalValue>() {
+            Some(optional) => json(optional.value().ok_or(
+                "an optional without a value is nothing to write: `.orValue(…)` gives one, and null removes the field",
+            )?)?,
+            None => return Err(format!("{} is not a part of an object", what(value))),
+        },
+        other => Json::String(text(other)?),
+    })
 }
 
 /// What the value means, one of `words`.
@@ -261,7 +343,15 @@ fn link(target: &Computed, namespace: Option<&str>) -> Result<Link, String> {
     Ok(link)
 }
 
-fn field<'a>(map: &'a Map, key: &str) -> Option<&'a Computed> {
+/// The map the value is, if it is one.
+pub(crate) fn map(value: &Computed) -> Option<&Map> {
+    match plain(value) {
+        Computed::Map(map) => Some(map),
+        _ => None,
+    }
+}
+
+pub(crate) fn field<'a>(map: &'a Map, key: &str) -> Option<&'a Computed> {
     map.map.get(&Key::String(Arc::new(key.to_owned())))
 }
 

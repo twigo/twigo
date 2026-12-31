@@ -62,7 +62,8 @@ pub(crate) async fn trigger(
         )],
         affected: Vec::new(),
         command_line: Some(kubectl),
-        command: "trigger",
+        command: "trigger".into(),
+        dry_run: None,
         target: named,
         acts: Acts::OnContext(Box::new(OnContext {
             writes: vec![create],

@@ -77,7 +77,8 @@ fn planned(risk: Risk, runs: &Runs) -> Planned {
                 })
             })),
         })),
-        command: "delete",
+        command: "delete".into(),
+        dry_run: None,
         target: "configmaps/m in a".to_owned(),
         question: "Delete config map m in a from kind-a?".to_owned(),
         confirm: "Delete config map".to_owned(),

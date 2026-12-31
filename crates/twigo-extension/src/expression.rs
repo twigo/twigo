@@ -11,6 +11,7 @@ use cel::common::value::{CowVal, Val};
 use cel::{Env, Program, RuntimeOptions, Value as Computed, extensions};
 use serde_json::Value as Json;
 
+use crate::action::Action;
 use crate::fault::one_line;
 
 /// The comprehension steps one evaluation may take.
@@ -63,15 +64,47 @@ const OPERATORS: [&str; 21] = [
 
 /// What an expression may read where it stands, and what the expressions compiled so far read.
 pub(crate) struct Names<'a> {
-    /// It stands in `health`, which sees only `cells`.
-    pub health: bool,
+    pub scope: Scope<'a>,
     /// It stands beside an `each`.
     pub item: bool,
-    /// The kind's variables and reads.
+    /// The kind's variables, reads and actions.
     pub variables: &'a [String],
     pub reads: &'a [String],
-    pub used: BTreeSet<usize>,
+    pub actions: &'a [Action],
+    pub used: Used,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum Scope<'a> {
+    /// `health`, which sees only `cells`.
+    Health,
+    /// The page, and an action's `when`, which the page asks.
+    Page,
+    /// The rest of an action.
+    Action {
+        /// The action's inputs, of which it sees the first `before`.
+        inputs: &'a [String],
+        before: usize,
+        created: bool,
+    },
+}
+
+/// What expressions read, each variable and read by its place in the kind's list.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Used {
+    pub variables: BTreeSet<usize>,
+    pub reads: BTreeSet<usize>,
     pub now: bool,
+    pub user: bool,
+}
+
+impl Used {
+    pub(crate) fn add(&mut self, other: &Used) {
+        self.variables.extend(&other.variables);
+        self.reads.extend(&other.reads);
+        self.now |= other.now;
+        self.user |= other.user;
+    }
 }
 
 #[derive(Debug)]
@@ -79,6 +112,8 @@ pub(crate) struct Expression {
     pub program: Program,
     /// The variables it names, by their place in the kind's list.
     pub variables: Vec<usize>,
+    /// The inputs it names, by their place in the action's list.
+    pub inputs: Vec<usize>,
 }
 
 impl Expression {
@@ -93,13 +128,17 @@ impl Expression {
             names,
             bound: Vec::new(),
             variables: BTreeSet::new(),
+            inputs: BTreeSet::new(),
         };
         walk.expression(program.expression())?;
-        let variables = walk.variables;
-        names.used.extend(&variables);
+        let Walk {
+            variables, inputs, ..
+        } = walk;
+        names.used.variables.extend(&variables);
         Ok(Expression {
             program,
             variables: variables.into_iter().collect(),
+            inputs: inputs.into_iter().collect(),
         })
     }
 }
@@ -110,6 +149,7 @@ struct Walk<'a, 'n, 'e> {
     /// What the comprehensions around the node bind.
     bound: Vec<&'e str>,
     variables: BTreeSet<usize>,
+    inputs: BTreeSet<usize>,
 }
 
 impl<'e> Walk<'_, '_, 'e> {
@@ -119,10 +159,11 @@ impl<'e> Walk<'_, '_, 'e> {
             Expr::Ident(name) => self.name(name),
             Expr::Select(select) => {
                 match self.free(&select.operand) {
-                    Some("vars") if !self.names.health && !select.test => {
+                    Some("vars") if self.sees_object() && !select.test => {
                         return self.variable(&select.field);
                     }
-                    Some("lists") if !self.names.health => return self.read(&select.field),
+                    Some("lists") if self.sees_object() => return self.read(&select.field),
+                    Some("inputs") if !select.test => return self.input(&select.field),
                     _ => {}
                 }
                 if !select.test
@@ -163,7 +204,7 @@ impl<'e> Walk<'_, '_, 'e> {
         // `lists['name']` and `lists.?name`.
         if let [operand, key] = call.args.as_slice()
             && let Expr::Literal(LiteralValue::String(key)) = &key.expr
-            && !self.names.health
+            && self.sees_object()
             && self.free(operand) == Some("lists")
             && [
                 operators::OPT_SELECT,
@@ -208,23 +249,39 @@ impl<'e> Walk<'_, '_, 'e> {
         if name.starts_with('@') || self.bound.contains(&name) {
             return Ok(());
         }
+        let in_action = matches!(self.names.scope, Scope::Action { .. });
         match name {
-            "cells" if self.names.health => Ok(()),
-            "object" | "lists" if !self.names.health => Ok(()),
-            "now" if !self.names.health => {
-                self.names.now = true;
+            "cells" if !self.sees_object() => Ok(()),
+            "object" if self.sees_object() => Ok(()),
+            "lists" if self.sees_object() => {
+                self.names.used.reads.extend(0..self.names.reads.len());
                 Ok(())
             }
+            "now" if self.sees_object() => {
+                self.names.used.now = true;
+                Ok(())
+            }
+            "user" if in_action => {
+                self.names.used.user = true;
+                Ok(())
+            }
+            "created" if matches!(self.names.scope, Scope::Action { created: true, .. }) => Ok(()),
             "item" if self.names.item => Ok(()),
-            "vars" if !self.names.health => {
+            "vars" if self.sees_object() => {
                 Err("a variable is read by its name, as `vars.<name>`".to_owned())
             }
-            "cells" | "object" | "lists" | "now" | "item" | "vars" => {
-                Err(format!("`{name}` is not seen here"))
+            "inputs" if in_action => {
+                Err("an input is read by its name, as `inputs.<name>`".to_owned())
             }
+            "cells" | "object" | "lists" | "now" | "item" | "vars" | "inputs" | "user"
+            | "created" => Err(format!("`{name}` is not seen here")),
             _ if ENV.types().find_type(name).is_some() => Ok(()),
             _ => Err(format!("there is no `{name}`")),
         }
+    }
+
+    fn sees_object(&self) -> bool {
+        !matches!(self.names.scope, Scope::Health)
     }
 
     fn variable(&mut self, name: &str) -> Result<(), String> {
@@ -238,12 +295,30 @@ impl<'e> Walk<'_, '_, 'e> {
         Ok(())
     }
 
-    fn read(&self, name: &str) -> Result<(), String> {
-        if self.names.reads.iter().any(|read| read == name) {
-            Ok(())
-        } else {
-            Err(format!("`reads` has no `{name}`"))
+    fn read(&mut self, name: &str) -> Result<(), String> {
+        let index = self
+            .names
+            .reads
+            .iter()
+            .position(|read| read == name)
+            .ok_or_else(|| format!("`reads` has no `{name}`"))?;
+        self.names.used.reads.insert(index);
+        Ok(())
+    }
+
+    fn input(&mut self, name: &str) -> Result<(), String> {
+        let Scope::Action { inputs, before, .. } = self.names.scope else {
+            return Err("`inputs` is not seen here".to_owned());
+        };
+        let index = inputs
+            .iter()
+            .position(|input| input == name)
+            .ok_or_else(|| format!("there is no input `{name}`"))?;
+        if index >= before {
+            return Err(format!("the input `{name}` comes later"));
         }
+        self.inputs.insert(index);
+        Ok(())
     }
 }
 

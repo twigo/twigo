@@ -6,9 +6,11 @@ import type {
   PreviewOf,
 } from "@twigo/protocol";
 import { useChanges, useEditorShown, useWorkbench } from "@twigo/workbench";
-import { isSectioned, kindKey, pluralTitle } from "../kinds";
+import { isSectioned, kindKey, likelyResource, pluralTitle } from "../kinds";
+import { refResource } from "../object/useObject";
 import type { ListServices } from "../services";
 import { listUri } from "../uri";
+import { addedBy, type Allowed } from "./allowed";
 import { mainKind, type Listed } from "./entries";
 import type { ExtensionPages } from "./page";
 
@@ -34,6 +36,23 @@ export function usePage(
     !discovery.slow(space.id);
   const find = (kind: ExtensionKind) =>
     served?.find(({ gvr }) => kindKey(gvr) === kindKey(kind));
+  /** What the side bar calls a kind, or will once its extension is installed. */
+  const title = (kind: ExtensionKind) =>
+    extensions.places.get(kindKey(kind))?.title ??
+    (isSectioned(kind) ? undefined : kind.place?.title) ??
+    pluralTitle(kind.kind, kind.resource);
+  /** What the objects an extension may write are called: as it or the cluster names them, else by their kind. */
+  const written = (
+    kinds: readonly ExtensionKind[],
+    { group, kind }: Allowed,
+  ) => {
+    const own = kinds.find(
+      (spoken) => spoken.group === group && spoken.kind === kind,
+    );
+    if (own) return title(own);
+    const found = served && refResource(served, { group, kind });
+    return pluralTitle(kind, found?.gvr.resource ?? likelyResource(kind));
+  };
   return {
     uri,
     pages,
@@ -62,11 +81,19 @@ export function usePage(
           }
         : null;
     },
-    /** What the side bar calls a kind, or will once its extension is installed. */
-    title: (kind: ExtensionKind) =>
-      extensions.places.get(kindKey(kind))?.title ??
-      (isSectioned(kind) ? undefined : kind.place?.title) ??
-      pluralTitle(kind.kind, kind.resource),
+    title,
+    written,
+    /** `0.2.0 is out`, with what that version may write that the installed one may not. */
+    update: ({ name, about, newer }: Listed) => {
+      const offered = extensions.offered(name)?.about.kinds ?? [];
+      const added = addedBy(about.kinds, offered).map(
+        (allowed) => `${allowed.verb} ${written(offered, allowed)}`,
+      );
+      const out = `${String(newer)} is out`;
+      return added.length > 0
+        ? `${out}, which can also ${added.join(", ")}`
+        : out;
+    },
     /** What opens a kind's list, where the active cluster serves it. */
     open: (kind: ExtensionKind) => {
       const found = find(kind);

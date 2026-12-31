@@ -127,6 +127,27 @@ kinds:
                   kind: "${object.spec.infrastructureRef.kind}"
                   name: "${object.spec.infrastructureRef.name}"
                 text: "${object.spec.infrastructureRef.kind} ${object.spec.infrastructureRef.name}"
+    actions:
+      - name: pause
+        title: Pause
+        icon: pause
+        many: true
+        when: "${!vars.paused}"
+        note: Until it is resumed, Cluster API makes, replaces and removes none of its machines.
+        patch: { spec: { paused: true } }
+        follow:
+          running: Waiting for the controllers to leave it alone
+          done: "${vars.conditions.exists(c, c.type == 'Paused' && c.status == 'True')}"
+      - name: resume
+        title: Resume
+        icon: resume
+        many: true
+        when: "${vars.paused}"
+        note: What changed in it since it was paused is reconciled at once.
+        patch: { spec: { paused: false } }
+        follow:
+          running: Waiting for the controllers to take it up again
+          done: "${vars.conditions.exists(c, c.type == 'Paused' && c.status == 'False')}"
 
   - group: cluster.x-k8s.io
     kind: MachineDeployment
@@ -142,6 +163,35 @@ kinds:
     conditions:
       states: [RollingOut, ScalingUp, ScalingDown, Paused, Deleting]
       badWhenTrue: [Remediating]
+    variables:
+      conditions: "${object.?status.conditions.orValue([])}"
+      rolling: "${vars.conditions.filter(c, c.type == 'RollingOut')}"
+      after: "${object.spec.?rollout.after}"
+    actions:
+      - name: rollout
+        title: Roll Out Machines
+        icon: restart
+        many: true
+        when: >-
+          ${!vars.conditions.exists(c, c.type in ['Paused', 'RollingOut'] && c.status == 'True')
+            && !object.spec.?paused.orValue(false) && object.spec.?replicas.orValue(0) > 0
+            && !vars.after.optMap(after, timestamp(after) > now).orValue(false)}
+        note: >-
+          ${object.spec.?rollout.strategy.type.orValue('RollingUpdate') == 'OnDelete'
+            ? 'Its strategy is OnDelete, so each machine is replaced once you delete it.'
+            : 'A new machine takes the place of each of its machines.'}
+        patch: { spec: { rollout: { after: "${now}" } } }
+        # The condition turns True only once a machine is known to be old, so one that is still
+        # False from before says nothing of this rollout, and `when` waits for the one before to
+        # end, so that a later False can only be this one's.
+        follow:
+          running: >-
+            ${vars.rolling.exists(c, c.status == 'True')
+              ? string(object.status.?upToDateReplicas.orValue(0)) + ' of ' + string(object.spec.replicas) + ' machines are new'
+              : 'Waiting for the rollout to start'}
+          done: >-
+            ${vars.rolling.exists(c, c.status == 'False'
+              && timestamp(c.lastTransitionTime) > timestamp(object.spec.rollout.after))}
 
   - group: controlplane.cluster.x-k8s.io
     kind: KubeadmControlPlane

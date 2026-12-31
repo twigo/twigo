@@ -55,7 +55,7 @@ test("the button names its action and waits for the name typed exactly", () => {
   expect(onConfirm).toHaveBeenCalledWith("payments");
 });
 
-test("focus starts on Cancel, so a stray Enter confirms nothing", () => {
+test("focus starts on Cancel, where Enter declines", () => {
   const { onConfirm, onCancel } = dialog();
   const cancel = screen.getByRole("button", { name: /Cancel/ });
   expect(document.activeElement).toBe(cancel);
@@ -175,6 +175,84 @@ test("a typed name holds every choice back, and the choice that is picked gets i
   expect(once).not.toHaveBeenCalled();
 });
 
+test("a name typed for one ask is gone with the next, and the focus stays in its field", () => {
+  const onSelect = vi.fn();
+  const asking = (asked: number) => (
+    <ConfirmDialog
+      question="Sync: widget web?"
+      consequences={[]}
+      asked={asked}
+      typed="web"
+      choices={[{ label: "Sync", onSelect }]}
+      onCancel={vi.fn()}
+    />
+  );
+  const { rerender } = render(asking(1));
+  const field = screen.getByLabelText("Type web to confirm");
+  fireEvent.change(field, { target: { value: "web" } });
+  rerender(asking(1));
+  expect(field).toHaveProperty("value", "web");
+
+  rerender(asking(2));
+  expect(field).toHaveProperty("value", "");
+  expect(document.activeElement).toBe(field);
+  fireEvent.submit(field);
+  expect(onSelect).not.toHaveBeenCalled();
+});
+
+test("a choice that is held back takes neither its press nor Enter", () => {
+  const onConfirm = vi.fn();
+  render(
+    <ConfirmDialog
+      question="Sync: widget web?"
+      consequences={[]}
+      choices={[{ label: "Sync", disabled: true, onSelect: onConfirm }]}
+      onCancel={vi.fn()}
+    />,
+  );
+  const button = screen.getByRole("button", { name: "Sync" });
+  expect(button).toHaveProperty("disabled", true);
+  fireEvent.click(button);
+  fireEvent.submit(button);
+  expect(onConfirm).not.toHaveBeenCalled();
+});
+
+test("Enter in a checkbox confirms nothing, and in a text field it does", () => {
+  several({
+    children: (
+      <>
+        <input type="checkbox" aria-label="Prune" />
+        <input aria-label="Revision" />
+      </>
+    ),
+  });
+  const enter = (label: string) =>
+    fireEvent.keyDown(screen.getByLabelText(label), { key: "Enter" });
+  expect(enter("Prune")).toBe(false);
+  expect(enter("Revision")).toBe(true);
+});
+
+test("words of values that are gone are dimmed, and what is filled in is not", () => {
+  several({
+    stale: true,
+    question: "Sync: widget web?",
+    lead: <p>The form.</p>,
+    consequences: ["It is replaced."],
+    lists: [
+      { title: "With it go", items: [{ key: "a", kind: "Gadget", name: "a" }] },
+    ],
+    command: "kubectl patch",
+  });
+  const dimmed = (text: string) =>
+    screen.getByText(text).closest(".opacity-50") !== null;
+  expect(
+    ["Sync: widget web?", "It is replaced.", "With it go", "kubectl"].map(
+      dimmed,
+    ),
+  ).toEqual([true, true, true, true]);
+  expect(dimmed("The form.")).toBe(false);
+});
+
 test("while an answer is on its way no button works, and a refusal is read aloud above them", () => {
   const { once, lasting, onCancel } = several({
     busy: true,
@@ -192,9 +270,28 @@ test("while an answer is on its way no button works, and a refusal is read aloud
 });
 
 test("what it is given to show comes after the question, and it widens when asked to", () => {
-  several({ wide: true, children: <p>Changes go here.</p> });
+  several({ width: "wide", children: <p>Changes go here.</p> });
   expect(screen.getByText("Changes go here.")).toBeTruthy();
   expect(screen.getByRole("dialog").className).toContain("max-w-[880px]");
+});
+
+test("what leads stands between the question and the consequences", () => {
+  render(
+    <ConfirmDialog
+      question="Sync: widget web?"
+      width="form"
+      lead={<p>The form.</p>}
+      consequences={["It is replaced."]}
+      choices={[{ label: "Sync", onSelect: vi.fn() }]}
+      onCancel={vi.fn()}
+    />,
+  );
+  const text = screen.getByRole("dialog").textContent;
+  expect(text.indexOf("The form.")).toBeGreaterThan(text.indexOf("widget web"));
+  expect(text.indexOf("The form.")).toBeLessThan(
+    text.indexOf("It is replaced."),
+  );
+  expect(screen.getByRole("dialog").className).toContain("max-w-[760px]");
 });
 
 async function clickOutside() {

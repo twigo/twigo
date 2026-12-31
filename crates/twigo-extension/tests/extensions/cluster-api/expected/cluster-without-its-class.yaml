@@ -21,3 +21,12 @@ page:
               namespace: fleet
               name: retired-class
             text: retired-class
+actions:
+  pause:
+    note: >-
+      Until it is resumed, Cluster API makes, replaces and removes none of its
+      machines.
+    destructive: false
+    patch:
+      spec:
+        paused: true

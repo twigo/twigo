@@ -1,15 +1,18 @@
 import type { ReactNode } from "react";
 import {
   ArrowLeft,
+  CirclePlus,
   FolderOpen,
   Globe,
   LayoutList,
+  PencilLine,
   ShieldCheck,
   type LucideIcon,
 } from "lucide-react";
 import { Button, cn, LinkButton } from "@twigo/ui";
 import { Held } from "@twigo/workbench";
 import { kindKey } from "../kinds";
+import { allowedBy } from "./allowed";
 import { mainKind, type Listed } from "./entries";
 import { Glow, Logo } from "./Logo";
 import { MainButton, PAGE_TITLE, UpdateButton } from "./parts";
@@ -57,7 +60,9 @@ export function ExtensionDetails({
               <span className="text-support">{about.version}</span>
             </div>
             <p className="text-prose text-content">{about.summary}</p>
-            {newer !== null && <p className="text-support">{newer} is out</p>}
+            {newer !== null && (
+              <p className="text-support">{page.update(entry)}</p>
+            )}
           </div>
           <div className="flex items-center gap-2">
             {newer !== null ? (
@@ -128,6 +133,15 @@ function Facts({ entry, page }: { entry: Listed; page: Page }) {
           })}
         </span>
       </Fact>
+      {allowedBy(kinds).map((allowed) => (
+        <Fact
+          key={allowed.key}
+          icon={allowed.verb === "create" ? CirclePlus : PencilLine}
+          title={`Can ${allowed.verb} ${page.written(kinds, allowed)}`}
+        >
+          <span className="text-support">{allowed.actions.join(", ")}</span>
+        </Fact>
+      ))}
       <Fact icon={ShieldCheck} title="Runs no code">
         <span className="text-support">It can do only what is listed here</span>
         {installed !== "own" && (

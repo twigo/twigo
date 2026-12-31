@@ -249,8 +249,7 @@ test("a workload with no revisions says so", async () => {
 test("marks are by the revision's name, so a rollback that renumbers keeps them, and two marked revisions offer their comparison, older on the left", async () => {
   const { workbench, push } = await open(DEPLOYMENT);
   await showHistory();
-  const bar = () =>
-    screen.queryByText("marked")?.closest('[role="toolbar"]') ?? null;
+  const bar = () => screen.queryByRole("toolbar", { name: "Marked rows" });
   expect(bar()).toBeNull();
   fireEvent.click(
     within(rowOf("4")).getByRole("checkbox", { name: "Mark row" }),
@@ -280,7 +279,7 @@ test("marks are by the revision's name, so a rollback that renumbers keeps them,
     .spyOn(workbench.editors, "open")
     .mockImplementation(() => undefined);
   fireEvent.click(
-    within(bar() as HTMLElement).getByRole("button", { name: /^Compare/ }),
+    within(bar() ?? document.body).getByRole("button", { name: /^Compare/ }),
   );
   await settle(2);
   expect(opened).toHaveBeenLastCalledWith(
@@ -310,9 +309,9 @@ test("Clear Marks and Escape clear the marks, and a mark of a revision the workl
   });
   await settle(3);
   expect(marked()).toEqual(["2"]);
-  expect(
-    screen.queryByText("marked")?.closest('[role="toolbar"]')?.textContent,
-  ).toBe("1 markedClear Marks⎋");
+  expect(screen.getByRole("toolbar", { name: "Marked rows" }).textContent).toBe(
+    "1 markedClear Marks⎋",
+  );
 
   fireEvent.keyDown(screen.getByRole("grid", { name: "Revisions" }), {
     key: "Escape",
@@ -320,7 +319,7 @@ test("Clear Marks and Escape clear the marks, and a mark of a revision the workl
   });
   await settle(2);
   expect(marked()).toEqual([]);
-  expect(screen.queryByText("marked")).toBeNull();
+  expect(screen.queryByRole("toolbar", { name: "Marked rows" })).toBeNull();
 });
 
 test("a revision's menu rolls back to it, compares it with the one before, and opens its object; the current one has no roll back, and the oldest listed has no previous", async () => {
@@ -450,14 +449,18 @@ test("Escape in the inspector's History clears its marks and leaves the inspecto
   if (!first) throw new Error("no revision rows");
   fireEvent.click(within(first).getByRole("checkbox", { name: "Mark row" }));
   await settle(2);
-  expect(inspector().getByText("marked")).toBeDefined();
+  expect(
+    inspector().getByRole("toolbar", { name: "Marked rows" }),
+  ).toBeDefined();
 
   fireEvent.keyDown(inspector().getByRole("grid", { name: "Revisions" }), {
     key: "Escape",
     code: "Escape",
   });
   await settle(2);
-  expect(inspector().queryByText("marked")).toBeNull();
+  expect(
+    inspector().queryByRole("toolbar", { name: "Marked rows" }),
+  ).toBeNull();
   expect(
     screen.queryByRole("complementary", { name: "Deployment details" }),
   ).not.toBeNull();
@@ -482,12 +485,16 @@ test("Escape clears the marks from anywhere in the inspector while History shows
   if (!first) throw new Error("no revision rows");
   fireEvent.click(within(first).getByRole("checkbox", { name: "Mark row" }));
   await settle(2);
-  expect(inspector().getByText("marked")).toBeDefined();
+  expect(
+    inspector().getByRole("toolbar", { name: "Marked rows" }),
+  ).toBeDefined();
 
   const tab = () => inspector().getByRole("tab", { name: "History" });
   fireEvent.keyDown(tab(), { key: "Escape", code: "Escape" });
   await settle(2);
-  expect(inspector().queryByText("marked")).toBeNull();
+  expect(
+    inspector().queryByRole("toolbar", { name: "Marked rows" }),
+  ).toBeNull();
   expect(
     screen.queryByRole("complementary", { name: "Deployment details" }),
   ).not.toBeNull();

@@ -7,7 +7,8 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::{
-    Gvr, HealthUnread, History, IpcError, MetricsState, RowHealth, SubscriptionId, ViewState,
+    ActionRef, Gvr, HealthUnread, History, IpcError, MetricsState, RowAction, RowHealth,
+    SubscriptionId, ViewState,
 };
 
 /// Names one object of a space.
@@ -193,6 +194,11 @@ pub struct Header {
     /// The strip under the views, in order; empty for a kind without one.
     /// A pod's CPU and Memory are not among them: they come with its usage.
     pub vitals: Vec<Vital>,
+    /// The actions of extensions that can be done with the object now; none
+    /// for who can do nothing with it, as an agent and a preview.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<ActionRef>>")]
+    pub actions: Vec<ActionRef>,
 }
 
 /// A cell the server printed for an object, as text.
@@ -272,7 +278,7 @@ pub enum Block {
     /// Values under named columns, such as a pod's volumes.
     Table {
         columns: Vec<String>,
-        rows: Vec<Vec<Value>>,
+        rows: Vec<TableRow>,
     },
     /// A live resource list, such as a workload's pods.
     List(EmbeddedList),
@@ -284,6 +290,32 @@ pub enum Block {
         current: ObjectRef,
         previous: ObjectRef,
     },
+}
+
+impl Block {
+    /// A table whose rows do nothing.
+    pub fn table<const COLUMNS: usize>(columns: [&str; COLUMNS], rows: Vec<Vec<Value>>) -> Self {
+        Block::Table {
+            columns: columns.map(str::to_owned).to_vec(),
+            rows: rows
+                .into_iter()
+                .map(|cells| TableRow {
+                    cells,
+                    actions: Vec::new(),
+                })
+                .collect(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct TableRow {
+    /// One for each column.
+    pub cells: Vec<Value>,
+    /// What can be done from the row now, as an extension's table says it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<RowAction>>")]
+    pub actions: Vec<RowAction>,
 }
 
 /// What a Deployment wants and what its ReplicaSets run of it, which the page

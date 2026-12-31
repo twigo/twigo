@@ -1557,7 +1557,7 @@ async fn a_revision_that_only_changes_a_credential_for_one_as_long_is_the_curren
         .as_array()
         .unwrap()
         .iter()
-        .map(|row| (&row[0]["text"], &row[4]["text"]))
+        .map(|row| (&row["cells"][0]["text"], &row["cells"][4]["text"]))
         .collect();
     assert_eq!(
         current,
@@ -2002,7 +2002,7 @@ async fn a_planted_secret_reaches_no_answer_audit_line_or_log_line() {
             .find(|section| section["title"] == "Revisions")
             .unwrap_or_else(|| panic!("{kind}: {described}"));
         assert_eq!(
-            revisions["blocks"][0]["rows"][0][3],
+            revisions["blocks"][0]["rows"][0]["cells"][3],
             json!({ "type": "text", "text": "first" }),
             "{kind}"
         );

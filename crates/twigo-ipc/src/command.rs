@@ -8,22 +8,22 @@ use serde::de::DeserializeOwned;
 use ts_rs::TS;
 
 use crate::{
-    AccessQuery, Ack, AgentEvent, AnswerApproval, AnswerKubeconfigOffer, ApplyPreviewed,
-    ApplyRequest, ApprovalEvent, Attention, AttentionBatch, Catalog, ClusterVersion,
-    CompareRevisions, CompareWorkloadRevisions, ComparedRevisions, ComparedTemplates, ContextAuth,
-    CountKinds, DebugContainers, DiagnosticsEntry, Discovered, DownloadLogs, DraftId, DraftOpened,
-    ExecReview, Execute, ExtensionPreview, Extensions, FirstRows, Forward, ForwardEvent, ForwardId,
-    ForwardPorts, ForwardStarted, ForwardTarget, GetValues, History, IpcError, KeybindingsFile,
-    KeyboardLayout, KindCount, KubeconfigOffer, KubeconfigOfferEvent, ListBatch, ListQuery,
-    ListedRows, LogBatch, MakeMcpClient, McpClient, McpClientContext, McpClientMade, Message,
-    NewTerminal, NoChannel, ObjectBatch, OpenIssue, OpenLogs, OpenObject, OpenRelease, OpenShell,
-    OperationEvent, PageId, Plan, PlanId, PlanRequest, PreviewExtension, ReleaseBatch,
-    ReleaseListQuery, Report, ResumeForward, RollbackPreviewed, RollbackRequest, SaveReport,
-    SaveUserFile, SchemaQuery, SetLogLevel, SetLogSource, SetLogView, SetLogWindow, SetParts,
-    SetReleaseView, SetView, SetWindow, Settings, ShellAck, ShellContainers, ShellEnvironment,
-    ShellInput, ShellMessage, ShellPod, ShellResize, Space, SpaceScope, SpaceTrouble, StartForward,
-    StateEntry, StateSnapshot, SubscriptionId, TerminalSession, TroubleQuery, UserFile,
-    UserFileSaved, UserFileText, WorkloadRef,
+    AccessQuery, Ack, ActionForm, ActionRequest, AgentEvent, AnswerApproval, AnswerKubeconfigOffer,
+    ApplyPreviewed, ApplyRequest, ApprovalEvent, Attention, AttentionBatch, Catalog,
+    ClusterVersion, CompareRevisions, CompareWorkloadRevisions, ComparedRevisions,
+    ComparedTemplates, ContextAuth, CountKinds, DebugContainers, DiagnosticsEntry, Discovered,
+    DownloadLogs, DraftId, DraftOpened, ExecReview, Execute, ExtensionPreview, Extensions,
+    FirstRows, Forward, ForwardEvent, ForwardId, ForwardPorts, ForwardStarted, ForwardTarget,
+    GetValues, History, IpcError, KeybindingsFile, KeyboardLayout, KindCount, KubeconfigOffer,
+    KubeconfigOfferEvent, ListBatch, ListQuery, ListedRows, LogBatch, MakeMcpClient, McpClient,
+    McpClientContext, McpClientMade, Message, NewTerminal, NoChannel, ObjectBatch, OpenIssue,
+    OpenLogs, OpenObject, OpenRelease, OpenShell, OperationEvent, PageId, Plan, PlanId,
+    PlanRequest, PreviewExtension, ReleaseBatch, ReleaseListQuery, Report, ResumeForward,
+    RollbackPreviewed, RollbackRequest, SaveReport, SaveUserFile, SchemaQuery, SetLogLevel,
+    SetLogSource, SetLogView, SetLogWindow, SetParts, SetReleaseView, SetView, SetWindow, Settings,
+    ShellAck, ShellContainers, ShellEnvironment, ShellInput, ShellMessage, ShellPod, ShellResize,
+    Space, SpaceScope, SpaceTrouble, StartForward, StateEntry, StateSnapshot, SubscriptionId,
+    TerminalSession, TroubleQuery, UserFile, UserFileSaved, UserFileText, WorkloadRef,
 };
 
 /// A command of [`commands!`](crate::commands), which alone implements
@@ -143,6 +143,7 @@ macro_rules! commands {
             $crate::command::ExtensionInstall,
             $crate::command::ExtensionRemove,
             $crate::command::ExtensionPreviewGet,
+            $crate::command::ExtensionActionForm,
             $crate::command::ShellEnvironmentWatch,
             $crate::command::ShellEnvironmentRetry,
             $crate::command::ContextAuthWatch,
@@ -820,6 +821,17 @@ impl Command for ExtensionPreviewGet {
     const NAME: &'static str = "extension_preview";
     type Request = PreviewExtension;
     type Response = Option<ExtensionPreview>;
+    type Message = NoChannel;
+}
+
+/// What an extension's action asks before it is planned, for the values given
+/// so far; it writes nothing.
+pub struct ExtensionActionForm;
+
+impl Command for ExtensionActionForm {
+    const NAME: &'static str = "extension_action_form";
+    type Request = ActionRequest;
+    type Response = ActionForm;
     type Message = NoChannel;
 }
 

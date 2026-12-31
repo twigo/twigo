@@ -194,19 +194,17 @@ pub(crate) fn service(input: &Input<'_>) -> Described {
             "Ports",
             rows.len(),
             "port",
-            vec![Block::Table {
-                columns: [
+            vec![Block::table(
+                [
                     "Name",
                     "Port",
                     "Target",
                     "Node port",
                     "App protocol",
                     "Endpoints",
-                ]
-                .map(str::to_owned)
-                .to_vec(),
+                ],
                 rows,
-            }],
+            )],
         ));
     }
     if let Some(slices) = listed {
@@ -289,12 +287,10 @@ fn endpoint_table(slices: &[&Value], namespace: Option<&str>) -> Option<Section>
             "Endpoints",
             rows.len(),
             "endpoint",
-            vec![Block::Table {
-                columns: ["Address", "State", "Node", "Pod"]
-                    .map(str::to_owned)
-                    .to_vec(),
-                rows: rows.into_iter().map(|(_, row)| row).collect(),
-            }],
+            vec![Block::table(
+                ["Address", "State", "Node", "Pod"],
+                rows.into_iter().map(|(_, row)| row).collect(),
+            )],
         )
     })
 }
@@ -396,12 +392,10 @@ pub(crate) fn ingress(input: &Input<'_>) -> Described {
             "Rules",
             rows.len(),
             "rule",
-            vec![Block::Table {
-                columns: ["Host", "Path", "Type", "Backend", "Endpoints"]
-                    .map(str::to_owned)
-                    .to_vec(),
+            vec![Block::table(
+                ["Host", "Path", "Type", "Backend", "Endpoints"],
                 rows,
-            }],
+            )],
         ));
     }
     let tls: Vec<Vec<Shown>> = spec["tls"]
@@ -424,10 +418,7 @@ pub(crate) fn ingress(input: &Input<'_>) -> Described {
             "TLS",
             tls.len(),
             "certificate",
-            vec![Block::Table {
-                columns: ["Hosts", "Secret"].map(str::to_owned).to_vec(),
-                rows: tls,
-            }],
+            vec![Block::table(["Hosts", "Secret"], tls)],
         ));
     }
     about(&mut sections, "core.ingress", &default.findings());

@@ -2,9 +2,9 @@ use std::sync::Arc;
 
 use serde_json::{Value, json};
 use twigo_extension::testing::extension;
-use twigo_extension::{Extension, Extensions};
+use twigo_extension::{Extension, Extensions, Reader};
 use twigo_ipc::{
-    Block, Condition, EventList, Finding, Fold, ObjectRef, Overview, Section, Span, Tone,
+    Block, Condition, EventList, Finding, Fold, ObjectRef, Overview, Section, Span, TableRow, Tone,
     Value as Shown, Vital,
 };
 
@@ -98,7 +98,7 @@ fn page(object: &Value, facts: &[Fact], set: &Extensions) -> Overview {
         pods_unread: None,
         extensions: set,
         now: "2026-12-26T12:00:00Z".parse().unwrap(),
-        agent: false,
+        reader: Reader::Person,
     })
 }
 
@@ -219,22 +219,25 @@ fn a_kind_without_a_describer_takes_the_extensions_page_first() {
         table.blocks,
         [Block::Table {
             columns: vec!["Name".to_owned(), "State".to_owned()],
-            rows: vec![vec![
-                Shown::Link {
-                    target: ObjectRef {
-                        group: "example.com".to_owned(),
-                        version: String::new(),
-                        kind: "Gadget".to_owned(),
-                        namespace: Some("a".to_owned()),
-                        name: "g1".to_owned(),
+            rows: vec![TableRow {
+                actions: Vec::new(),
+                cells: vec![
+                    Shown::Link {
+                        target: ObjectRef {
+                            group: "example.com".to_owned(),
+                            version: String::new(),
+                            kind: "Gadget".to_owned(),
+                            namespace: Some("a".to_owned()),
+                            name: "g1".to_owned(),
+                        },
+                        text: "g1".to_owned(),
                     },
-                    text: "g1".to_owned(),
-                },
-                Shown::Toned {
-                    text: "ok".to_owned(),
-                    tone: Tone::Success,
-                },
-            ]],
+                    Shown::Toned {
+                        text: "ok".to_owned(),
+                        tone: Tone::Success,
+                    },
+                ]
+            }],
         }]
     );
     let more = of(&overview, "extension.widgets.more");
@@ -415,7 +418,7 @@ fn gateway(version: &str) -> Arc<Extension> {
         "gateway",
         "Gateway",
         &format!(
-            "- group: networking.k8s.io\n  kind: Ingress\n  resource: ingresses\n  versions: [{version}]\n  reads:\n    services: {{ group: \"\", version: v1, resource: services }}\n    classes: {{ group: networking.k8s.io, version: v1, resource: ingressclasses, namespaced: false }}\n  overview:\n    sentence: \"${{lists.services.size()}} services\""
+            "- group: networking.k8s.io\n  kind: Ingress\n  resource: ingresses\n  versions: [{version}]\n  reads:\n    services: {{ group: \"\", version: v1, resource: services }}\n    classes: {{ group: networking.k8s.io, version: v1, resource: ingressclasses, namespaced: false }}\n  overview:\n    sentence: \"${{lists.services.size()}} services, ${{lists.classes.size()}} classes\""
         ),
     )
 }

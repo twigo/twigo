@@ -98,7 +98,8 @@ pub(crate) async fn scale(
         consequences,
         affected,
         command_line: Some(kubectl),
-        command: "scale",
+        command: "scale".into(),
+        dry_run: None,
         target: named,
         acts: Acts::OnContext(Box::new(OnContext {
             writes: vec![attributes],

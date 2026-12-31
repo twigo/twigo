@@ -86,8 +86,11 @@ impl Template {
                 fields
                     .iter()
                     .map(|(key, value)| {
-                        let template = Template::value(value, names, &format!("{at}.{key}"))?;
-                        Ok((key.clone(), template))
+                        let at = format!("{at}.{key}");
+                        if key.contains("${") {
+                            return Err(Fault::new(at, "is a key, which holds no `${…}`"));
+                        }
+                        Ok((key.clone(), Template::value(value, names, &at)?))
                     })
                     .collect::<Result<_, Fault>>()?,
             ),
@@ -115,7 +118,7 @@ impl Template {
         })
     }
 
-    /// What it is without evaluating anything, where it holds no `${…}` and no list.
+    /// What it is without evaluating anything, where it holds no `${…}`.
     pub(crate) fn constant(&self) -> Option<Computed> {
         match self {
             Template::Constant(value) => Some(value.clone()),
@@ -125,7 +128,19 @@ impl Template {
                 .collect::<Option<std::collections::HashMap<_, _>>>()
                 .map(Into::into)
                 .map(Computed::Map),
-            Template::Expression(_) | Template::Text(_) | Template::List(_) => None,
+            Template::List(entries) => entries
+                .iter()
+                .map(|entry| match entry {
+                    Entry {
+                        each: None,
+                        when: None,
+                        body,
+                    } => body.constant(),
+                    _ => None,
+                })
+                .collect::<Option<Vec<_>>>()
+                .map(|items| Computed::List(Arc::new(items))),
+            Template::Expression(_) | Template::Text(_) => None,
         }
     }
 }

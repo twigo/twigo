@@ -60,6 +60,10 @@ export class UserExtensions {
     return this.#unreachable;
   }
 
+  offered(name: string): OfferedExtension | undefined {
+    return this.#current?.offered?.find((one) => one.name === name);
+  }
+
   installing(name: string): boolean {
     return this.#installing.has(name);
   }

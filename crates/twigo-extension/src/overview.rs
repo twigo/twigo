@@ -1,7 +1,10 @@
 //! A kind's `overview`, compiled, and what it says of one object.
 
+use std::sync::Arc;
+
 use cel::common::value::Val;
 
+use crate::action::Field as Input;
 use crate::eval::Evaluation;
 use crate::expression::Expression;
 use crate::page;
@@ -53,20 +56,44 @@ pub(crate) struct Field {
 
 #[derive(Debug)]
 pub(crate) enum Rows {
-    Written(Vec<Entry<Vec<Template>>>),
+    Written(Vec<Entry<Row>>),
     Computed(Box<Expression>),
 }
 
-/// The object's namespace, which a link without one takes.
-type Namespace<'a> = Option<&'a str>;
+#[derive(Debug)]
+pub(crate) struct Row {
+    pub cells: Vec<Template>,
+    pub actions: Vec<Entry<RowAction>>,
+}
+
+/// An action of the kind as a row offers it.
+#[derive(Debug)]
+pub(crate) struct RowAction {
+    pub action: String,
+    pub title: Template,
+    pub inputs: Vec<Preset>,
+}
+
+/// What a row fills in of an action's input.
+#[derive(Debug)]
+pub(crate) struct Preset {
+    pub name: String,
+    pub field: Arc<Input>,
+    pub value: Template,
+}
+
+/// What is known of the object beside its values.
+#[derive(Clone, Copy)]
+pub(crate) struct On<'a> {
+    /// Its namespace, which a link without one takes.
+    pub namespace: Option<&'a str>,
+    /// The names of the actions that hold on it now.
+    pub actions: &'a [String],
+}
 
 impl Overview {
     /// What it says, `faults` left to the caller.
-    pub(crate) fn page(
-        &self,
-        evaluation: &mut Evaluation<'_>,
-        namespace: Namespace<'_>,
-    ) -> page::Page {
+    pub(crate) fn page(&self, evaluation: &mut Evaluation<'_>, on: On<'_>) -> page::Page {
         let sentence = optional(
             evaluation,
             self.sentence.as_ref(),
@@ -77,7 +104,7 @@ impl Overview {
             &self.vitals,
             None,
             "overview.vitals",
-            |evaluation, vital, item, at| vital.read(evaluation, item, at, namespace),
+            |evaluation, vital, item, at| vital.read(evaluation, item, at, on),
         );
         let findings = evaluation.entries(
             &self.findings,
@@ -89,20 +116,21 @@ impl Overview {
             &self.sections,
             None,
             "overview.sections",
-            |evaluation, section, item, at| section.read(evaluation, item, at, namespace),
+            |evaluation, section, item, at| section.read(evaluation, item, at, on),
         );
         page::Page {
             sentence,
             vitals,
             findings,
             sections,
+            actions: Vec::new(),
             faults: Vec::new(),
         }
     }
 }
 
 /// A part that may be left out, as it is where it has nothing to say or fails.
-fn optional(
+pub(crate) fn optional(
     evaluation: &mut Evaluation<'_>,
     template: Option<&Template>,
     item: Option<&dyn Val>,
@@ -119,11 +147,11 @@ impl Vital {
         evaluation: &mut Evaluation<'_>,
         item: Option<&dyn Val>,
         at: &str,
-        namespace: Namespace<'_>,
+        on: On<'_>,
     ) -> Option<page::Vital> {
         let label = evaluation.read(&self.label, item, &format!("{at}.label"), page::text);
         let value = evaluation.read(&self.value, item, &format!("{at}.value"), |value| {
-            page::value(value, namespace)
+            page::value(value, on.namespace)
         });
         let note = optional(evaluation, self.note.as_ref(), item, &format!("{at}.note"));
         Some(page::Vital {
@@ -180,7 +208,7 @@ impl Section {
         evaluation: &mut Evaluation<'_>,
         item: Option<&dyn Val>,
         at: &str,
-        namespace: Namespace<'_>,
+        on: On<'_>,
     ) -> Option<page::Section> {
         let title = evaluation.read(&self.title, item, &format!("{at}.title"), page::text)?;
         let summary = optional(
@@ -207,7 +235,7 @@ impl Section {
                     fields,
                     item,
                     &format!("{at}.fields"),
-                    |evaluation, field, item, at| field.read(evaluation, item, at, namespace),
+                    |evaluation, field, item, at| field.read(evaluation, item, at, on),
                 );
                 if fields.is_empty() {
                     return None;
@@ -220,7 +248,7 @@ impl Section {
                 rows,
                 item,
                 &format!("{at}.table"),
-                namespace,
+                on,
             )?),
         };
         Some(page::Section {
@@ -238,11 +266,11 @@ impl Field {
         evaluation: &mut Evaluation<'_>,
         item: Option<&dyn Val>,
         at: &str,
-        namespace: Namespace<'_>,
+        on: On<'_>,
     ) -> Option<page::Field> {
         let label = evaluation.read(&self.label, item, &format!("{at}.label"), page::text);
         let value = evaluation.read(&self.value, item, &format!("{at}.value"), |value| {
-            page::value(value, namespace)
+            page::value(value, on.namespace)
         });
         Some(page::Field {
             label: label?,
@@ -259,7 +287,7 @@ fn table(
     rows: &Rows,
     item: Option<&dyn Val>,
     at: &str,
-    namespace: Namespace<'_>,
+    on: On<'_>,
 ) -> Option<page::Table> {
     let columns: Vec<_> = columns
         .iter()
@@ -273,23 +301,15 @@ fn table(
     let at = format!("{at}.rows");
     let rows = match rows {
         Rows::Written(entries) => {
-            evaluation.entries(entries, item, &at, |evaluation, cells, item, at| {
-                let cells: Vec<_> = cells
-                    .iter()
-                    .enumerate()
-                    .map(|(index, cell)| {
-                        let at = format!("{at}.cells[{index}]");
-                        evaluation.read(cell, item, &at, |value| page::value(value, namespace))
-                    })
-                    .collect();
-                cells.into_iter().collect()
+            evaluation.entries(entries, item, &at, |evaluation, row, item, at| {
+                row.read(evaluation, item, at, on)
             })
         }
         Rows::Computed(expression) => {
             let value = evaluation.evaluate(expression, item, &at)?;
             let rows = evaluation.said(page::list(&value), &at)?;
             rows.iter()
-                .filter_map(|row| evaluation.said(computed(row, columns.len(), namespace), &at))
+                .filter_map(|row| evaluation.said(computed(row, columns.len(), on.namespace), &at))
                 .collect()
         }
     };
@@ -300,8 +320,8 @@ fn table(
 fn computed(
     row: &cel::Value,
     columns: usize,
-    namespace: Namespace<'_>,
-) -> Result<Vec<page::Value>, String> {
+    namespace: Option<&str>,
+) -> Result<page::Row, String> {
     let cells = page::list(row)?;
     if cells.len() != columns {
         return Err(format!(
@@ -312,5 +332,70 @@ fn computed(
     cells
         .iter()
         .map(|cell| page::value(cell, namespace))
-        .collect()
+        .collect::<Result<_, _>>()
+        .map(|cells| page::Row {
+            cells,
+            actions: Vec::new(),
+        })
+}
+
+impl Row {
+    fn read(
+        &self,
+        evaluation: &mut Evaluation<'_>,
+        item: Option<&dyn Val>,
+        at: &str,
+        on: On<'_>,
+    ) -> Option<page::Row> {
+        let cells: Vec<_> = self
+            .cells
+            .iter()
+            .enumerate()
+            .map(|(index, cell)| {
+                let at = format!("{at}.cells[{index}]");
+                evaluation.read(cell, item, &at, |value| page::value(value, on.namespace))
+            })
+            .collect();
+        let cells = cells.into_iter().collect::<Option<_>>()?;
+        let actions = if on.actions.is_empty() {
+            Vec::new()
+        } else {
+            evaluation.entries(
+                &self.actions,
+                item,
+                &format!("{at}.actions"),
+                |evaluation, offered, item, at| {
+                    let holds = on.actions.contains(&offered.action);
+                    holds.then(|| offered.read(evaluation, item, at)).flatten()
+                },
+            )
+        };
+        Some(page::Row { cells, actions })
+    }
+}
+
+impl RowAction {
+    fn read(
+        &self,
+        evaluation: &mut Evaluation<'_>,
+        item: Option<&dyn Val>,
+        at: &str,
+    ) -> Option<page::RowAction> {
+        let title = evaluation.read(&self.title, item, &format!("{at}.title"), page::line);
+        let inputs: Vec<_> = self
+            .inputs
+            .iter()
+            .map(|preset| {
+                let at = format!("{at}.inputs.{}", preset.name);
+                let value = evaluation
+                    .read(&preset.value, item, &at, |value| preset.field.decode(value))?;
+                Some((preset.name.clone(), value))
+            })
+            .collect();
+        Some(page::RowAction {
+            action: self.action.clone(),
+            title: title?,
+            inputs: inputs.into_iter().collect::<Option<_>>()?,
+        })
+    }
 }

@@ -6,12 +6,11 @@ import {
   type Property,
 } from "@twigo/ui";
 import { ErrorMessage } from "../ErrorMessage";
-import { ContextBadge } from "../operations/ContextBadge";
+import { contextProps } from "../operations/confirmProps";
 import {
   environmentChoices,
   environmentLines,
 } from "../operations/environmentChoices";
-import { contextAccent } from "../spaces/colors";
 import { useChanges, useReturnFocus, useWorkbench } from "../react";
 import { ASK_GUARD_MS, describeAsk } from "./service";
 
@@ -64,7 +63,12 @@ function AskDialog({
   const { details, failure, answering } = approvals;
 
   const access = catalog.find(ask.context)?.access;
-  const environment = access?.environment ?? null;
+  const { badge, ...accent } = contextProps(colors, {
+    context: ask.context,
+    environment: access?.environment ?? null,
+    mode: access?.mode ?? "read-write",
+    unmarked: ask.unmarked,
+  });
   const answer = (given: ApprovalAnswer) => (typed: string | undefined) => {
     void approvals.answer(ask.id, given, typed);
   };
@@ -115,12 +119,7 @@ function AskDialog({
     <ConfirmDialog
       badge={
         <>
-          <ContextBadge
-            context={ask.context}
-            environment={environment}
-            mode={access?.mode ?? "read-write"}
-            unmarked={ask.unmarked}
-          />
+          {badge}
           {waiting > 1 && (
             <span className="ml-auto text-support tabular-nums">
               1 of {waiting}
@@ -128,9 +127,7 @@ function AskDialog({
           )}
         </>
       }
-      {...(environment === "production" && {
-        accent: contextAccent(colors.of(ask.context)),
-      })}
+      {...accent}
       question={
         ask.unmarked
           ? `What is ${ask.context}?`
@@ -148,7 +145,7 @@ function AskDialog({
       {...(failure !== undefined && {
         error: <ErrorMessage error={failure} />,
       })}
-      wide={details?.wide(ask.detail) ?? false}
+      {...(details?.wide(ask.detail) && { width: "wide" as const })}
       busy={answering}
       guardMs={ASK_GUARD_MS}
       outsideCancels={false}

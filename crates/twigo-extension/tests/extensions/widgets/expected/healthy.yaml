@@ -47,20 +47,21 @@ page:
           - Image
           - Settings
         rows:
-          - - link:
-                group: example.com
-                kind: Gadget
-                namespace: demo
-                name: cog-1
-              text: cog-1
-            - "true"
-            - code: registry.example.com/gadget:1.1
-            - link:
-                group: ""
-                kind: ConfigMap
-                namespace: demo
-                name: gadget-settings
-              text: gadget-settings
+          - cells:
+              - link:
+                  group: example.com
+                  kind: Gadget
+                  namespace: demo
+                  name: cog-1
+                text: cog-1
+              - "true"
+              - code: registry.example.com/gadget:1.1
+              - link:
+                  group: ""
+                  kind: ConfigMap
+                  namespace: demo
+                  name: gadget-settings
+                text: gadget-settings
     - title: Zone b
       fields:
         - label: Gadgets

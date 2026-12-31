@@ -251,7 +251,8 @@ pub(crate) async fn undo(
         risk == Risk::Lasting && !matches!(revert.asks, Asks::Resume | Asks::Rollback(_));
     Ok(Planned {
         target: attributes.target(),
-        command: "undo",
+        command: "undo".into(),
+        dry_run: None,
         question: revert.question.clone(),
         confirm: "Undo".to_owned(),
         destructive,

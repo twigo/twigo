@@ -1,5 +1,122 @@
 {
   "$defs": {
+    "Action": {
+      "additionalProperties": false,
+      "description": "One write, of the object itself or of a new one: it has a `patch` or a `create`, not both.\nWhat it holds sees `inputs`, by name, and `user`, whose `username` and `groups` are the\nperson's own as the API server knows them.",
+      "properties": {
+        "create": {
+          "additionalProperties": true,
+          "description": "The new object, with its `apiVersion` and `kind` written out. Its `metadata` has a `name` or\na `generateName`, and else only `namespace`, `labels`, `annotations`, `finalizers` and\n`ownerReferences`. It is in the object's namespace where it names none. It is never a\nSecret.",
+          "type": ["object", "null"]
+        },
+        "destructive": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "pattern": "\\$\\{",
+              "type": "string"
+            }
+          ],
+          "default": null,
+          "description": "Whether it takes something away for good, for which the person types a name. A bool, or\none `${…}` that gives one."
+        },
+        "follow": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Follow"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How it ends. Without it the action is done as the API server takes the write."
+        },
+        "icon": {
+          "default": null,
+          "description": "Its icon; Twigo's own for an extension's action where it is left out.",
+          "enum": [
+            "sync",
+            "restart",
+            "back",
+            "stop",
+            "pause",
+            "resume",
+            "create",
+            "edit",
+            "approve",
+            "upgrade",
+            "archive",
+            "key"
+          ]
+        },
+        "inputs": {
+          "description": "What the person is asked, in this order. An untouched one has its default.",
+          "items": {
+            "$ref": "#/$defs/Input"
+          },
+          "type": "array"
+        },
+        "many": {
+          "default": false,
+          "description": "Whether several objects of a list can be given it at once, a write for each.",
+          "type": "boolean"
+        },
+        "name": {
+          "description": "Its name in the kind, which a table's row and an example name it by, written as a\nvariable's is.",
+          "type": "string"
+        },
+        "note": {
+          "description": "What the person should know before they confirm. It has to be the same as the write goes\nout, so it quotes no status that changes often.",
+          "type": ["string", "null"]
+        },
+        "patch": {
+          "additionalProperties": true,
+          "description": "What changes in the object, as a merge patch: a field of it is set, `null` removes it, a\nmap is merged and a list replaced whole. Of `metadata` it holds `labels` and `annotations`\nalone, and `status` stands in it alone or not at all. It changes something.",
+          "type": ["object", "null"]
+        },
+        "pinned": {
+          "default": false,
+          "description": "Whether the object's page has it as a button of its own rather than in its menu. The bar over\nmarked rows, as it narrows, folds it into its menu last.",
+          "type": "boolean"
+        },
+        "title": {
+          "description": "What the person presses, such as `Sync` or `Back Up`, the same for every object, in 60\ncharacters at most.",
+          "type": "string"
+        },
+        "when": {
+          "description": "One `${…}` that gives a bool: it can be done with the object only where it is true. It\nsees what the page sees.",
+          "type": ["string", "null"]
+        }
+      },
+      "required": ["name", "title"],
+      "type": "object"
+    },
+    "Choice": {
+      "additionalProperties": false,
+      "properties": {
+        "default": {
+          "description": "The `value` of the option that is chosen until the person chooses, or a list of them for\n`choices`."
+        },
+        "options": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/InputOption"
+              },
+              "type": "array"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "description": "The options, or one `${…}` that gives them, 5,000 at most."
+        }
+      },
+      "required": ["options"],
+      "type": "object"
+    },
     "Conditions": {
       "additionalProperties": false,
       "properties": {
@@ -118,9 +235,138 @@
       "required": ["tone", "title"],
       "type": "object"
     },
+    "Follow": {
+      "additionalProperties": false,
+      "description": "How an action ends once its write is taken. Its expressions see the object as it is then, and\nof a `create` the new object as `created`, while `object` stays as it was. They see no `lists`,\nwhich stay as the plan read them.",
+      "properties": {
+        "done": {
+          "description": "One `${…}` that gives a bool: it is done where it is true.",
+          "type": "string"
+        },
+        "failed": {
+          "description": "Why it failed; it goes on where this is empty.",
+          "type": ["string", "null"]
+        },
+        "running": {
+          "description": "What it says under way.",
+          "type": ["string", "null"]
+        }
+      },
+      "required": ["done"],
+      "type": "object"
+    },
+    "Input": {
+      "additionalProperties": false,
+      "description": "One thing the person is asked. Its kind is the one of `text`, `flag`, `choice` and `choices`\nthat it has.",
+      "properties": {
+        "choice": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Choice"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "One of several options. Without a default the person has to choose."
+        },
+        "choices": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Choice"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Any of several options, none of them where it has no default."
+        },
+        "flag": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "pattern": "\\$\\{",
+              "type": "string"
+            }
+          ],
+          "default": null,
+          "description": "Yes or no, by its default: a bool, or one `${…}` that gives one."
+        },
+        "name": {
+          "description": "What the expressions after it read as `inputs.<name>`, written as a variable's name is.",
+          "type": "string"
+        },
+        "required": {
+          "default": false,
+          "description": "Whether a `text` or `choices` left empty holds the action back.",
+          "type": "boolean"
+        },
+        "text": {
+          "description": "A text, by its default, which may be empty.",
+          "type": ["string", "null"]
+        },
+        "title": {
+          "description": "What the person reads beside it, the same for every object, in 60 characters at most.",
+          "type": "string"
+        },
+        "when": {
+          "description": "One `${…}` that gives a bool: it is asked only where it is true, and has its default\nelsewhere.",
+          "type": ["string", "null"]
+        }
+      },
+      "required": ["name", "title"],
+      "type": "object"
+    },
+    "InputOption": {
+      "additionalProperties": false,
+      "properties": {
+        "detail": {
+          "description": "What stands beside it, quieter.",
+          "type": ["string", "null"]
+        },
+        "each": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Each"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "text": {
+          "description": "What the person reads, in 60 characters at most where it is written out.",
+          "type": "string"
+        },
+        "value": {
+          "description": "What the input holds where it is chosen, of any type but `null`."
+        },
+        "when": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/When"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": ["value", "text"],
+      "type": "object"
+    },
     "Kind": {
       "additionalProperties": false,
       "properties": {
+        "actions": {
+          "description": "What a person can do with an object of the kind. Twigo asks before each, shows what the\nAPI server would make of it, and writes it once they confirm.",
+          "items": {
+            "$ref": "#/$defs/Action"
+          },
+          "type": "array"
+        },
         "conditions": {
           "$ref": "#/$defs/Conditions",
           "description": "Which of its conditions are no news, and which are bad news while True."
@@ -315,6 +561,13 @@
     "Row": {
       "additionalProperties": false,
       "properties": {
+        "actions": {
+          "description": "The kind's actions that can be done from the row, each there while it can be done with the\nobject at all.",
+          "items": {
+            "$ref": "#/$defs/RowAction"
+          },
+          "type": "array"
+        },
         "cells": {
           "description": "One value per column.",
           "items": {
@@ -344,6 +597,48 @@
         }
       },
       "required": ["cells"],
+      "type": "object"
+    },
+    "RowAction": {
+      "additionalProperties": false,
+      "description": "An action of the kind as a row offers it.",
+      "properties": {
+        "action": {
+          "description": "The action's name.",
+          "type": "string"
+        },
+        "each": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Each"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "inputs": {
+          "additionalProperties": true,
+          "default": {},
+          "description": "What the row fills in of the action's inputs, by their names. The person may change it.",
+          "type": "object"
+        },
+        "title": {
+          "description": "What the person presses here; the action's title where it is left out.",
+          "type": ["string", "null"]
+        },
+        "when": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/When"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": ["action"],
       "type": "object"
     },
     "Section": {

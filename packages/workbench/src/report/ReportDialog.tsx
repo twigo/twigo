@@ -9,6 +9,7 @@ import {
 import {
   Button,
   Callout,
+  Checkbox,
   Dialog,
   DialogContent,
   DialogDescription,
@@ -220,13 +221,10 @@ function Stated({
   if (!fact.optional) return <span className="block pl-6">{fact.value}</span>;
   return (
     <label className="relative block cursor-pointer pl-6">
-      <input
-        type="checkbox"
-        className="absolute top-px left-0 size-4 accent-brand-fill"
+      <Checkbox
+        className="absolute top-0.5 left-0"
         checked={on}
-        onChange={(event) => {
-          onChange(event.target.checked);
-        }}
+        onChange={onChange}
       />
       {fact.value}
     </label>

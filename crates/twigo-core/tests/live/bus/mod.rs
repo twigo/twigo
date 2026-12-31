@@ -8,6 +8,7 @@ mod actions;
 pub(crate) mod apply;
 mod debug;
 mod deletes;
+mod extension;
 mod helm;
 mod rollback;
 mod shell;

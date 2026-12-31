@@ -4,6 +4,7 @@
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::fmt;
+use std::marker::PhantomData;
 
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::Deserialize;
@@ -76,6 +77,124 @@ pub(crate) struct Kind {
     pub variables: BTreeMap<String, Json>,
     /// What the object's page says.
     pub overview: Option<Overview>,
+    /// What a person can do with an object of the kind. Twigo asks before each, shows what the
+    /// API server would make of it, and writes it once they confirm.
+    #[serde(default)]
+    pub actions: Vec<Action>,
+}
+
+/// One write, of the object itself or of a new one: it has a `patch` or a `create`, not both.
+/// What it holds sees `inputs`, by name, and `user`, whose `username` and `groups` are the
+/// person's own as the API server knows them.
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Action {
+    /// Its name in the kind, which a table's row and an example name it by, written as a
+    /// variable's is.
+    pub name: String,
+    /// What the person presses, such as `Sync` or `Back Up`, the same for every object, in 60
+    /// characters at most.
+    pub title: String,
+    /// Its icon; Twigo's own for an extension's action where it is left out.
+    #[serde(default)]
+    #[schemars(schema_with = "icon")]
+    pub icon: Option<String>,
+    /// Whether the object's page has it as a button of its own rather than in its menu. The bar over
+    /// marked rows, as it narrows, folds it into its menu last.
+    #[serde(default)]
+    pub pinned: bool,
+    /// Whether several objects of a list can be given it at once, a write for each.
+    #[serde(default)]
+    pub many: bool,
+    /// One `${…}` that gives a bool: it can be done with the object only where it is true. It
+    /// sees what the page sees.
+    pub when: Option<String>,
+    /// What the person should know before they confirm. It has to be the same as the write goes
+    /// out, so it quotes no status that changes often.
+    pub note: Option<String>,
+    /// What the person is asked, in this order. An untouched one has its default.
+    #[serde(default)]
+    pub inputs: Vec<Input>,
+    /// Whether it takes something away for good, for which the person types a name. A bool, or
+    /// one `${…}` that gives one.
+    #[serde(default)]
+    #[schemars(schema_with = "flag")]
+    pub destructive: Option<Json>,
+    /// What changes in the object, as a merge patch: a field of it is set, `null` removes it, a
+    /// map is merged and a list replaced whole. Of `metadata` it holds `labels` and `annotations`
+    /// alone, and `status` stands in it alone or not at all. It changes something.
+    pub patch: Option<BTreeMap<String, Json>>,
+    /// The new object, with its `apiVersion` and `kind` written out. Its `metadata` has a `name` or
+    /// a `generateName`, and else only `namespace`, `labels`, `annotations`, `finalizers` and
+    /// `ownerReferences`. It is in the object's namespace where it names none. It is never a
+    /// Secret.
+    pub create: Option<BTreeMap<String, Json>>,
+    /// How it ends. Without it the action is done as the API server takes the write.
+    pub follow: Option<Follow>,
+}
+
+/// One thing the person is asked. Its kind is the one of `text`, `flag`, `choice` and `choices`
+/// that it has.
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Input {
+    /// What the expressions after it read as `inputs.<name>`, written as a variable's name is.
+    pub name: String,
+    /// What the person reads beside it, the same for every object, in 60 characters at most.
+    pub title: String,
+    /// One `${…}` that gives a bool: it is asked only where it is true, and has its default
+    /// elsewhere.
+    pub when: Option<String>,
+    /// Whether a `text` or `choices` left empty holds the action back.
+    #[serde(default)]
+    pub required: bool,
+    /// A text, by its default, which may be empty.
+    pub text: Option<String>,
+    /// Yes or no, by its default: a bool, or one `${…}` that gives one.
+    #[serde(default)]
+    #[schemars(schema_with = "flag")]
+    pub flag: Option<Json>,
+    /// One of several options. Without a default the person has to choose.
+    pub choice: Option<Choice>,
+    /// Any of several options, none of them where it has no default.
+    pub choices: Option<Choice>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Choice {
+    /// The options, or one `${…}` that gives them, 5,000 at most.
+    pub options: Listed<InputOption>,
+    /// The `value` of the option that is chosen until the person chooses, or a list of them for
+    /// `choices`.
+    pub default: Option<Json>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct InputOption {
+    pub each: Option<Each>,
+    pub when: Option<When>,
+    /// What the input holds where it is chosen, of any type but `null`.
+    pub value: Json,
+    /// What the person reads, in 60 characters at most where it is written out.
+    pub text: String,
+    /// What stands beside it, quieter.
+    pub detail: Option<String>,
+}
+
+/// How an action ends once its write is taken. Its expressions see the object as it is then, and
+/// of a `create` the new object as `created`, while `object` stays as it was. They see no `lists`,
+/// which stay as the plan read them.
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Follow {
+    /// What it says under way.
+    pub running: Option<String>,
+    /// One `${…}` that gives a bool: it is done where it is true.
+    pub done: String,
+    /// Why it failed; it goes on where this is empty.
+    pub failed: Option<String>,
 }
 
 /// A kind by its names alone: the cluster says at what version and under what resource it
@@ -221,11 +340,12 @@ pub(crate) struct Table {
     pub columns: Vec<String>,
     /// The rows, each with its cells, or one `${…}` that gives a list of rows, each a list of
     /// values.
-    pub rows: Rows,
+    pub rows: Listed<Row>,
 }
 
-pub(crate) enum Rows {
-    Written(Vec<Row>),
+/// A list written entry by entry, or one `${…}` that gives it.
+pub(crate) enum Listed<T> {
+    Written(Vec<T>),
     Computed(String),
 }
 
@@ -236,6 +356,25 @@ pub(crate) struct Row {
     pub when: Option<When>,
     /// One value per column.
     pub cells: Vec<Value>,
+    /// The kind's actions that can be done from the row, each there while it can be done with the
+    /// object at all.
+    #[serde(default)]
+    pub actions: Vec<RowAction>,
+}
+
+/// An action of the kind as a row offers it.
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct RowAction {
+    pub each: Option<Each>,
+    pub when: Option<When>,
+    /// The action's name.
+    pub action: String,
+    /// What the person presses here; the action's title where it is left out.
+    pub title: Option<String>,
+    /// What the row fills in of the action's inputs, by their names. The person may change it.
+    #[serde(default)]
+    pub inputs: BTreeMap<String, Json>,
 }
 
 /// A text, a number or a bool, or one of the maps below. A text may hold `${…}`, and one that is
@@ -366,46 +505,46 @@ impl<'de> Visitor<'de> for ValueVisitor {
     }
 }
 
-impl<'de> Deserialize<'de> for Rows {
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for Listed<T> {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        deserializer.deserialize_any(RowsVisitor)
+        deserializer.deserialize_any(ListedVisitor(PhantomData))
     }
 }
 
-struct RowsVisitor;
+struct ListedVisitor<T>(PhantomData<T>);
 
-impl<'de> Visitor<'de> for RowsVisitor {
-    type Value = Rows;
+impl<'de, T: Deserialize<'de>> Visitor<'de> for ListedVisitor<T> {
+    type Value = Listed<T>;
 
     fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("a list of rows, or one `${…}` that gives a list of rows")
+        formatter.write_str("a list, or one `${…}` that gives a list")
     }
 
-    fn visit_str<E: de::Error>(self, expression: &str) -> Result<Rows, E> {
-        Ok(Rows::Computed(expression.to_owned()))
+    fn visit_str<E: de::Error>(self, expression: &str) -> Result<Listed<T>, E> {
+        Ok(Listed::Computed(expression.to_owned()))
     }
 
-    fn visit_seq<A: SeqAccess<'de>>(self, mut rows: A) -> Result<Rows, A::Error> {
+    fn visit_seq<A: SeqAccess<'de>>(self, mut entries: A) -> Result<Listed<T>, A::Error> {
         let mut written = Vec::new();
-        while let Some(row) = rows.next_element()? {
-            written.push(row);
+        while let Some(entry) = entries.next_element()? {
+            written.push(entry);
         }
-        Ok(Rows::Written(written))
+        Ok(Listed::Written(written))
     }
 }
 
-impl JsonSchema for Rows {
+impl<T: JsonSchema> JsonSchema for Listed<T> {
     fn inline_schema() -> bool {
         true
     }
 
     fn schema_name() -> Cow<'static, str> {
-        "Rows".into()
+        format!("Listed{}", T::schema_name()).into()
     }
 
     fn json_schema(generator: &mut SchemaGenerator) -> Schema {
         json_schema!({
-            "anyOf": [generator.subschema_for::<Vec<Row>>(), generator.subschema_for::<String>()]
+            "anyOf": [generator.subschema_for::<Vec<T>>(), generator.subschema_for::<String>()]
         })
     }
 }
@@ -428,4 +567,12 @@ fn tone(_: &mut SchemaGenerator) -> Schema {
 
 fn severity(_: &mut SchemaGenerator) -> Schema {
     word_or_template(&page::SEVERITIES)
+}
+
+fn icon(_: &mut SchemaGenerator) -> Schema {
+    json_schema!({ "enum": page::ICONS.map(|(word, _)| word) })
+}
+
+fn flag(_: &mut SchemaGenerator) -> Schema {
+    json_schema!({ "anyOf": [{ "type": "boolean" }, { "type": "string", "pattern": "\\$\\{" }] })
 }

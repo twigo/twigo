@@ -3,6 +3,7 @@ import { vi } from "vitest";
 import type {
   Extension,
   ExtensionAbout,
+  ExtensionAction,
   ExtensionKind,
   Extensions,
   OfferedExtension,
@@ -31,8 +32,34 @@ export function spoken(
   resource: string,
   place: ExtensionKind["place"] = null,
 ): ExtensionKind {
-  return { group, kind, resource, place };
+  return { group, kind, resource, place, actions: [] };
 }
+
+export function action(
+  name: string,
+  title: string,
+  rest: Partial<ExtensionAction> = {},
+): ExtensionAction {
+  return {
+    name,
+    title,
+    icon: null,
+    pinned: false,
+    many: false,
+    asks: false,
+    writes: { what: "object" },
+    ...rest,
+  };
+}
+
+/** What an action that makes a Job beside its object writes. */
+export const JOB = {
+  what: "create",
+  group: "batch",
+  version: "v1",
+  kind: "Job",
+  elsewhere: false,
+} as const;
 
 /** What an extension says of itself. */
 interface Said {

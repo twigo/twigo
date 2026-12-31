@@ -43,6 +43,8 @@ import { DWELL_MS } from "../Details";
 import { PODS } from "../kinds";
 import { parseListUri } from "../uri";
 
+vi.mock("../edit/YamlEditor", () => ({ default: () => <div /> }));
+
 withScreenSize(1280);
 
 beforeEach(() => {
@@ -992,10 +994,7 @@ test("the details show the document of the row the selection rests on", async ()
   expect(metadata()).not.toContain(nameOf(first));
 });
 
-const markBar = () =>
-  screen
-    .queryAllByRole("toolbar")
-    .find((bar) => bar.textContent.includes("marked")) ?? null;
+const markBar = () => screen.queryByRole("toolbar", { name: "Marked rows" });
 const isMarked = (row: HTMLElement | undefined) =>
   row?.querySelector("[role=checkbox]")?.getAttribute("aria-checked");
 

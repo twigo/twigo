@@ -244,7 +244,7 @@ fn held(blocks: &[Block], layout: Option<&Layout>) -> Option<Tone> {
                 .fold(None, |tone, field| worse(tone, shown(&field.value))),
             Block::Table { rows, .. } => rows
                 .iter()
-                .flatten()
+                .flat_map(|row| &row.cells)
                 .fold(None, |tone, cell| worse(tone, shown(cell))),
             Block::Conditions { conditions } => conditions
                 .iter()

@@ -1,5 +1,6 @@
 import { act } from "@testing-library/react";
 import { afterAll, afterEach, beforeAll } from "vitest";
+import { STAGE_COPIES } from "../src/lib/stage";
 
 const observers = new Set<Observer>();
 
@@ -88,9 +89,11 @@ export function withScreenSize(
     Object.defineProperty(HTMLElement.prototype, "clientWidth", {
       configurable: true,
       get(this: HTMLElement) {
-        return (
-          widths.get(this) ?? (typeof width === "number" ? width : width(this))
-        );
+        const said = widths.get(this);
+        if (said !== undefined) return said;
+        if (typeof width === "function") return width(this);
+        // The hidden copy of a part's stage, which any screen has room for.
+        return this.parentElement?.className === STAGE_COPIES ? 1 : width;
       },
     });
     globalThis.ResizeObserver = Observer;

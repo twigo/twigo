@@ -62,13 +62,13 @@ use twigo_cache::totals;
 use twigo_cache::view::Spec;
 use twigo_env::{Environment, ShellEnv, Status};
 use twigo_ipc::{
-    AccessQuery, AgentEvent, AnswerApproval, ApplyPreviewed, ApplyRequest, ApprovalEvent,
-    Attention, AttentionBatch, ClusterVersion, CompareRevisions, CompareWorkloadRevisions,
-    ComparedRevisions, ComparedTemplates, CountKinds, DebugContainers, ErrorCode, Execute,
-    FirstRows, Gvr, History, IpcError, KindCount, ListBatch, ListQuery, ListedRows, LogBatch,
-    ObjectBatch, OpenLogs, OpenObject, OpenRelease, OperationEvent, Plan, PlanId, PlanRequest,
-    ReleaseBatch, ReleaseListQuery, RollbackPreviewed, RollbackRequest, SchemaQuery,
-    ShellContainers, ShellPod, SpaceScope, SubscriptionId, ViewState, WorkloadRef,
+    AccessQuery, ActionForm, ActionRequest, AgentEvent, AnswerApproval, ApplyPreviewed,
+    ApplyRequest, ApprovalEvent, Attention, AttentionBatch, ClusterVersion, CompareRevisions,
+    CompareWorkloadRevisions, ComparedRevisions, ComparedTemplates, CountKinds, DebugContainers,
+    ErrorCode, Execute, FirstRows, Gvr, History, IpcError, KindCount, ListBatch, ListQuery,
+    ListedRows, LogBatch, ObjectBatch, OpenLogs, OpenObject, OpenRelease, OperationEvent, Plan,
+    PlanId, PlanRequest, ReleaseBatch, ReleaseListQuery, RollbackPreviewed, RollbackRequest,
+    SchemaQuery, ShellContainers, ShellPod, SpaceScope, SubscriptionId, ViewState, WorkloadRef,
 };
 use twigo_keyboard::LayoutWatch;
 use twigo_kinds::Resource;
@@ -629,6 +629,7 @@ impl Core {
             PlanRequest::Rollback { space, preview } => {
                 actions::rollback::plan(&mut cx, space, preview).await?
             }
+            PlanRequest::Extension(request) => actions::extension(self, &mut cx, request).await?,
             PlanRequest::Shell { target, kind } => {
                 actions::shell(self, &mut cx, target, kind).await?
             }
@@ -688,6 +689,15 @@ impl Core {
         request: RollbackRequest,
     ) -> Result<RollbackPreviewed, IpcError> {
         actions::rollback::preview(self, window, request).await
+    }
+
+    /// What an extension's action asks before it is planned, for the values
+    /// given so far.
+    pub async fn extension_action_form(
+        &self,
+        request: ActionRequest,
+    ) -> Result<ActionForm, IpcError> {
+        actions::form(self, request).await
     }
 
     /// A workload's revisions, read once, newest first.

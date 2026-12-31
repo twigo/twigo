@@ -38,6 +38,8 @@ export interface ConfirmChoice {
   readonly icon?: LucideIcon;
   /** Whether it destroys, which the button's colour says: the first choice's only. */
   readonly destructive?: boolean;
+  /** Holds it back while what it would do is not on screen. */
+  readonly disabled?: boolean;
   readonly onSelect: (typed: string | undefined) => void;
 }
 
@@ -48,6 +50,8 @@ export interface ConfirmDialogProps {
   readonly accent?: string;
   /** Names the cluster: `Delete pod web-1 from kind-a?` */
   readonly question: string;
+  /** What is filled in and what it would do, between the question and what follows from it. */
+  readonly lead?: ReactNode;
   /** What follows, a sentence each. */
   readonly consequences: readonly string[];
   /** The exact objects it acts on and those that follow, by what happens to them. */
@@ -58,14 +62,19 @@ export interface ConfirmDialogProps {
   readonly children?: ReactNode;
   /** What the person types before a button works. */
   readonly typed?: string;
+  /** Tells what is asked now from what the same dialog asked before: what was typed for that does not stand for this. */
+  readonly asked?: number | undefined;
   readonly error?: ReactNode;
-  readonly wide?: boolean;
+  /** `form` holds a form beside what it would do; `wide`, a diff. */
+  readonly width?: "form" | "wide";
   readonly busy?: boolean;
   /** How long after it shows, and after the window gains the focus, the choices ignore activation, and while the window has none, so a click meant for what was there before, or the one that brings the window forward, cannot go ahead; declining never waits. */
   readonly guardMs?: number;
   /** Whether a click on the overlay cancels; false for a dialog that comes unbidden, where that click was meant for what lies behind. */
   readonly outsideCancels?: boolean;
-  /** The ways to go ahead; the first is the primary one, which Enter in the typed field takes. */
+  /** What it says is of values that are gone, so it is dimmed until the new words come. */
+  readonly stale?: boolean;
+  /** The ways to go ahead; the first is the primary one, which Enter in a text field takes. */
   readonly choices: readonly ConfirmChoice[];
   readonly cancel?: string;
   readonly onCancel: () => void;
@@ -78,28 +87,33 @@ export interface ConfirmDialogProps {
  * question names the cluster, the dialog lists what follows and the
  * equivalent command, and a typed name holds the buttons back where the blast
  * radius or the mode asks for one. Focus starts on the button that declines,
- * or on the field, so a stray Enter confirms nothing.
+ * or on the name's field. Enter in a text field takes the first choice, and in
+ * a checkbox none.
  */
 export function ConfirmDialog({
   badge,
   accent,
   question,
+  lead,
   consequences,
   lists = [],
   command,
   children,
   typed,
+  asked,
   error,
-  wide = false,
+  width,
   busy = false,
   guardMs = 0,
   outsideCancels = true,
+  stale = false,
   choices,
   cancel: declines = "Cancel",
   onCancel,
   onCloseAutoFocus,
 }: ConfirmDialogProps) {
-  const [text, setText] = useState("");
+  const [answer, setAnswer] = useState({ asked, text: "" });
+  const text = answer.asked === asked ? answer.text : "";
   const content = useRef<HTMLDivElement>(null);
   const cancel = useRef<HTMLButtonElement>(null);
   const input = useRef<HTMLInputElement>(null);
@@ -146,8 +160,15 @@ export function ConfirmDialog({
       rest();
     }
   }, [rest]);
+  const dimmed = stale && "opacity-50";
   const choose = (choice: ConfirmChoice | undefined) => {
-    if (ready && !busy && !held && (guardMs === 0 || document.hasFocus()))
+    if (
+      choice?.disabled !== true &&
+      ready &&
+      !busy &&
+      !held &&
+      (guardMs === 0 || document.hasFocus())
+    )
       choice?.onSelect(typed === undefined ? undefined : text);
   };
   return (
@@ -160,8 +181,13 @@ export function ConfirmDialog({
       <DialogContent
         ref={content}
         className={cn(
-          "flex max-h-[calc(82%-24px)] flex-col overflow-hidden",
-          wide ? "max-w-[880px]" : "max-w-[480px]",
+          // Opaque, or the covers of its body's shades would show on it.
+          "flex max-h-[calc(82%-24px)] flex-col overflow-hidden bg-popover",
+          width === undefined
+            ? "max-w-[480px]"
+            : width === "form"
+              ? "max-w-[760px]"
+              : "max-w-[880px]",
         )}
         onEscapeKeyDown={(event) => {
           if (
@@ -193,15 +219,31 @@ export function ConfirmDialog({
             event.preventDefault();
             choose(choices[0]);
           }}
+          onKeyDown={(event) => {
+            // A browser submits a form on Enter in a checkbox too.
+            if (
+              event.key === "Enter" &&
+              event.target instanceof HTMLInputElement &&
+              event.target.type === "checkbox"
+            )
+              event.preventDefault();
+          }}
         >
-          <div className="grid min-h-0 grid-cols-[minmax(0,1fr)] gap-3 overflow-y-auto px-[18px] pt-4 pb-1">
+          {/* A pixel in from the dialog's edge, which its covers would hide. */}
+          <div className="mx-px mt-px grid min-h-0 grid-cols-[minmax(0,1fr)] gap-3 scroll-shade overflow-y-auto px-[17px] pt-[15px] pb-1">
             {badge && <div className="flex items-center gap-2">{badge}</div>}
-            <DialogTitle className="text-[15px] leading-[21px] font-semibold wrap-anywhere">
+            <DialogTitle
+              className={cn(
+                "text-[15px] leading-[21px] font-semibold wrap-anywhere",
+                dimmed,
+              )}
+            >
               {question}
             </DialogTitle>
+            {lead}
             {consequences.length > 0 ? (
               <DialogDescription asChild>
-                <ul className="grid gap-1 text-support">
+                <ul className={cn("grid gap-1 text-support", dimmed)}>
                   {consequences.map((consequence) => (
                     <li key={consequence}>{consequence}</li>
                   ))}
@@ -213,37 +255,37 @@ export function ConfirmDialog({
               </DialogDescription>
             )}
             {lists.map((list) => (
-              <Listed key={list.title} list={list} />
+              <Listed key={list.title} list={list} className={dimmed} />
             ))}
-            {command && <CommandLine command={command} />}
+            {command && <CommandLine command={command} className={dimmed} />}
             {children}
-            {typed !== undefined && (
-              <div className="grid gap-1.5">
-                <label htmlFor={field}>
-                  Type <span className="font-mono font-semibold">{typed}</span>{" "}
-                  to confirm
-                </label>
-                <input
-                  ref={input}
-                  id={field}
-                  value={text}
-                  autoComplete="off"
-                  autoCapitalize="off"
-                  autoCorrect="off"
-                  spellCheck={false}
-                  onChange={(event) => {
-                    setText(event.target.value);
-                  }}
-                  className="h-7 rounded-md bg-well px-2 font-mono text-xs outline-none focus:shadow-[inset_0_0_0_1px_var(--ring)]"
-                />
-              </div>
-            )}
             {error !== undefined && (
               <div role="alert">
                 <Callout tone="error" title={error} />
               </div>
             )}
           </div>
+          {typed !== undefined && (
+            <div className="grid flex-none gap-1.5 px-[18px] pt-3">
+              <label htmlFor={field}>
+                Type <span className="font-mono font-semibold">{typed}</span> to
+                confirm
+              </label>
+              <input
+                ref={input}
+                id={field}
+                value={text}
+                autoComplete="off"
+                autoCapitalize="off"
+                autoCorrect="off"
+                spellCheck={false}
+                onChange={(event) => {
+                  setAnswer({ asked, text: event.target.value });
+                }}
+                className="h-7 rounded-md bg-well px-2 font-mono text-xs outline-none focus:shadow-[inset_0_0_0_1px_var(--ring)]"
+              />
+            </div>
+          )}
           <div className="flex flex-none flex-wrap items-center justify-end gap-2 px-[18px] pt-3 pb-4">
             <Button
               ref={cancel}
@@ -259,31 +301,33 @@ export function ConfirmDialog({
                 esc
               </Kbd>
             </Button>
-            {choices.map(({ label, icon: Icon, destructive }, index) => (
-              <Button
-                key={label}
-                type={index === 0 ? "submit" : "button"}
-                size="sm"
-                variant={
-                  index > 0
-                    ? "outline"
-                    : destructive === true
-                      ? "destructive"
-                      : "default"
-                }
-                disabled={!ready || busy}
-                onClick={
-                  index === 0
-                    ? undefined
-                    : () => {
-                        choose(choices[index]);
-                      }
-                }
-              >
-                {Icon && <Icon aria-hidden />}
-                {label}
-              </Button>
-            ))}
+            {choices.map(
+              ({ label, icon: Icon, destructive, disabled }, index) => (
+                <Button
+                  key={label}
+                  type={index === 0 ? "submit" : "button"}
+                  size="sm"
+                  variant={
+                    index > 0
+                      ? "outline"
+                      : destructive === true
+                        ? "destructive"
+                        : "default"
+                  }
+                  disabled={!ready || busy || disabled}
+                  onClick={
+                    index === 0
+                      ? undefined
+                      : () => {
+                          choose(choices[index]);
+                        }
+                  }
+                >
+                  {Icon && <Icon aria-hidden />}
+                  {label}
+                </Button>
+              ),
+            )}
           </div>
         </form>
       </DialogContent>
@@ -292,10 +336,16 @@ export function ConfirmDialog({
 }
 
 /** A list of objects under its title and count, scrolling past a few rows. */
-function Listed({ list }: { list: ConfirmList }) {
+function Listed({
+  list,
+  className,
+}: {
+  list: ConfirmList;
+  className: string | false;
+}) {
   const heading = useId();
   return (
-    <section aria-labelledby={heading} className="grid gap-1">
+    <section aria-labelledby={heading} className={cn("grid gap-1", className)}>
       <h3
         id={heading}
         className="flex items-center gap-1.5 text-2xs font-semibold text-support"
@@ -324,10 +374,21 @@ function Listed({ list }: { list: ConfirmList }) {
 }
 
 /** A command line in code, with a button that copies it. */
-function CommandLine({ command }: { command: string }) {
+function CommandLine({
+  command,
+  className,
+}: {
+  command: string;
+  className: string | false;
+}) {
   const [copied, setCopied] = useState(false);
   return (
-    <div className="flex items-start gap-1 rounded-lg bg-row-active py-1.5 pr-1 pl-2 font-mono text-2xs leading-[18px] text-support">
+    <div
+      className={cn(
+        "flex items-start gap-1 rounded-lg bg-row-active py-1.5 pr-1 pl-2 font-mono text-2xs leading-[18px] text-support",
+        className,
+      )}
+    >
       <code className="min-w-0 flex-1 whitespace-pre-wrap select-text">
         {command.split(" ").map((word, at) => (
           <Fragment key={at}>

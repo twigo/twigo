@@ -361,12 +361,7 @@ fn resource_slices(slices: &[Value]) -> Option<Section> {
             "Resource slices",
             total_pools,
             "pool",
-            vec![Block::Table {
-                columns: ["Driver", "Pool", "Slices", "Devices"]
-                    .map(str::to_owned)
-                    .to_vec(),
-                rows,
-            }],
+            vec![Block::table(["Driver", "Pool", "Slices", "Devices"], rows)],
         )
     })
 }
@@ -471,12 +466,10 @@ fn resources(
             }],
         });
     }
-    blocks.push(Block::Table {
-        columns: ["Resource", "Capacity", "Allocatable", "Requests", "Limits"]
-            .map(str::to_owned)
-            .to_vec(),
+    blocks.push(Block::table(
+        ["Resource", "Capacity", "Allocatable", "Requests", "Limits"],
         rows,
-    });
+    ));
     section("core.resources", "Capacity", blocks)
 }
 
@@ -600,19 +593,17 @@ fn pod_resources(node: &Value, pods: &[&Value]) -> Option<Section> {
             "Pod resources",
             pod_count,
             "pod",
-            vec![Block::Table {
-                columns: [
+            vec![Block::table(
+                [
                     "Namespace",
                     "Pod",
                     "CPU requests",
                     "CPU limits",
                     "Memory requests",
                     "Memory limits",
-                ]
-                .map(str::to_owned)
-                .to_vec(),
+                ],
                 rows,
-            }],
+            )],
         )
     })
 }

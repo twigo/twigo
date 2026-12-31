@@ -217,17 +217,28 @@ async fn opened_by_the_webview(
     seen
 }
 
-fn has_metric_columns(batch: &ListBatch) -> bool {
-    batch.columns.as_ref().is_some_and(|columns| {
-        ["CPU", "Memory"]
-            .iter()
-            .all(|name| columns.iter().any(|column| column.name == *name))
-    })
+fn first_rows(batches: &[ListBatch]) -> (&ListBatch, &[Column]) {
+    let at = batches
+        .iter()
+        .position(|batch| !batch.upserts.is_empty())
+        .expect("a batch with rows");
+    let columns = batches[..=at]
+        .iter()
+        .rev()
+        .find_map(|batch| batch.columns.as_deref())
+        .expect("the columns come no later than the rows");
+    (&batches[at], columns)
+}
+
+fn has_metric_columns(columns: &[Column]) -> bool {
+    ["CPU", "Memory"]
+        .iter()
+        .all(|name| columns.iter().any(|column| column.name == *name))
 }
 
 #[tokio::test]
 #[ignore = "needs TWIGO_TEST_KUBECONFIG"]
-async fn a_list_opened_after_the_resources_came_has_its_columns_in_its_first_batch_even_after_nothing_follows_the_space()
+async fn a_list_opened_after_the_resources_came_has_its_columns_by_its_first_rows_even_after_nothing_follows_the_space()
  {
     let (path, context) = cluster().await;
     let dir = tempfile::tempdir().unwrap();
@@ -250,15 +261,8 @@ async fn a_list_opened_after_the_resources_came_has_its_columns_in_its_first_bat
             tokio::time::sleep(Duration::from_secs(1)).await;
         }
         let batches = opened_by_the_webview(&core, &window, &space, None).await;
-        let first = batches
-            .iter()
-            .find(|batch| !batch.upserts.is_empty())
-            .expect("a batch with rows");
-        assert!(
-            has_metric_columns(first),
-            "round {round}: {:?}",
-            first.columns
-        );
+        let (_, columns) = first_rows(&batches);
+        assert!(has_metric_columns(columns), "round {round}: {columns:?}");
         let changed = batches
             .iter()
             .skip_while(|batch| batch.upserts.is_empty())
@@ -335,11 +339,7 @@ async fn a_list_sorted_by_memory_opened_after_the_resources_came_has_its_order_i
     };
 
     let batches = opened_by_the_webview(&core, &window, &space, Some(sort)).await;
-    let first = batches
-        .iter()
-        .find(|batch| !batch.upserts.is_empty())
-        .expect("a batch with rows");
-    let columns = first.columns.as_ref().expect("the columns come first");
+    let (first, columns) = first_rows(&batches);
     let memory = columns.iter().position(|c| c.name == "Memory").unwrap();
     let order: Vec<_> = first.window.as_ref().expect("a window").rows().collect();
     let values: HashMap<_, _> = first

@@ -17,11 +17,18 @@ import type {
   ObjectEvent,
   ObjectRef,
   Overview as Document,
+  RowAction,
   Section,
   ShownUsage,
 } from "@twigo/protocol";
 import { toIpcError } from "@twigo/protocol";
-import { cn, LinkButton, Section as Folding, Table } from "@twigo/ui";
+import {
+  cn,
+  LinkButton,
+  Section as Folding,
+  Table,
+  type ActionGroups,
+} from "@twigo/ui";
 import { ErrorMessage, useChanges } from "@twigo/workbench";
 import { formatBytes } from "@twigo/utils";
 import { Containers } from "./Containers";
@@ -71,6 +78,9 @@ export interface OverviewProps {
   readonly values?: (keys: readonly string[]) => Promise<(string | null)[]>;
   /** Reveals a Secret's value, as its data's keys offer it. */
   readonly reveal?: Reveal | undefined;
+  /** The `…` menu of a table's row that an extension gives actions. */
+  readonly rowActions?:
+    ((offered: readonly RowAction[]) => ActionGroups) | undefined;
   /** Opens a container's logs from a finding about it. */
   readonly onLogs?: ((choice: FindingLogsChoice) => void) | undefined;
   /** Shows the object's Events view, which keeps every event where the section lists the newest. */
@@ -104,6 +114,7 @@ export function Overview({
   onOpen,
   values,
   reveal,
+  rowActions,
   onLogs,
   onEvents,
   usage,
@@ -212,6 +223,7 @@ export function Overview({
                 onOpen={onOpen}
                 values={values}
                 reveal={reveal}
+                rowActions={rowActions}
                 onLogs={onLogs}
                 onEvents={onEvents}
                 usage={usage}
@@ -289,6 +301,7 @@ function BlockView({
   onOpen,
   values,
   reveal,
+  rowActions,
   onLogs,
   onEvents,
   usage,
@@ -305,6 +318,7 @@ function BlockView({
   onOpen: (target: ObjectRef) => void;
   values: OverviewProps["values"];
   reveal: OverviewProps["reveal"];
+  rowActions: OverviewProps["rowActions"];
   onLogs: OverviewProps["onLogs"];
   onEvents: OverviewProps["onEvents"];
   usage: OverviewProps["usage"];
@@ -345,12 +359,18 @@ function BlockView({
         <Table
           label={section.title}
           columns={block.columns}
-          numeric={numericColumns(block.columns, block.rows)}
+          numeric={numericColumns(
+            block.columns,
+            block.rows.map((row) => row.cells),
+          )}
           rows={block.rows.map((row) =>
-            row.map((value, index) => (
+            row.cells.map((value, index) => (
               <ValueView key={index} value={value} onOpen={onOpen} compact />
             )),
           )}
+          {...(rowActions && {
+            menus: block.rows.map((row) => rowActions(row.actions ?? [])),
+          })}
         />
       );
     case "list":

@@ -1,7 +1,5 @@
 import {
   Fragment,
-  useCallback,
-  useEffect,
   useId,
   useRef,
   useState,
@@ -11,7 +9,7 @@ import {
 import { Check, ChevronDown, Lock, type LucideIcon } from "lucide-react";
 import { cn } from "../lib/cn";
 import { rovingMove } from "../lib/roving";
-import { useWidth } from "../lib/useWidth";
+import { STAGE_COPIES, useStage } from "../lib/stage";
 import {
   ContextMenu,
   ContextMenuContent,
@@ -463,41 +461,33 @@ function ButtonTooltip({
   );
 }
 
+const DIVIDER = <span aria-hidden className="mx-1 h-4 w-px bg-border" />;
+
 /**
- * Actions as labelled buttons with their keys: a selection's floating bar,
- * or `inline` in a toolbar or a banner, as the editors' edit actions and the
- * empty panel's are. `outlined` draws them as `Button`s of the outline
- * variant, as an empty state does.
+ * Actions as labelled buttons with their keys in a toolbar or a banner, as the
+ * editors' edit actions and the empty panel's are. `outlined` draws them as
+ * `Button`s of the outline variant, as an empty state does.
  */
 export function ActionBar({
   actions,
-  inline = false,
   outlined = false,
   className,
-  children,
 }: {
   actions: ActionGroups;
-  inline?: boolean;
   outlined?: boolean;
   className?: string;
-  /** What the bar is about, before the actions: `2 selected`. */
-  children?: ReactNode;
 }) {
   return (
     <div
       role="toolbar"
       className={cn(
-        "flex items-center text-xs whitespace-nowrap",
-        inline ? "gap-1" : "gap-0.5 rounded-lg bg-popover p-1 shadow-lg",
+        "flex items-center gap-1 text-xs whitespace-nowrap",
         className,
       )}
     >
-      {children}
       {actions.map((group, index) => (
         <Fragment key={group[0]?.id ?? index}>
-          {(index > 0 || children !== undefined) && (
-            <span aria-hidden className="mx-1 h-4 w-px bg-border" />
-          )}
+          {index > 0 && DIVIDER}
           {group.map((action) => {
             const props = {
               disabled: action.disabled,
@@ -535,58 +525,10 @@ export function ActionBar({
   );
 }
 
-/** Below this much spare width a row keeps a stage it narrowed to, so that a width on a boundary does not flicker. */
-const MARGIN = 16;
-
-/**
- * The stage a row takes at `width` from `current`, where `needs` holds the
- * width each stage takes, the least collapsed first: it collapses as soon
- * as the current stage no longer fits, and comes back only with `MARGIN` to
- * spare. Until the row and every stage are measured it keeps `current`.
- */
-function fitStage(
-  width: number,
-  needs: readonly number[],
-  current: number,
-): number {
-  if (width <= 0 || needs.some((need) => need <= 0)) return current;
-  const last = needs.length - 1;
-  let stage = Math.min(current, last);
-  while (stage < last && (needs[stage] ?? 0) > width) stage++;
-  while (stage > 0 && (needs[stage - 1] ?? 0) + MARGIN <= width) stage--;
-  return stage;
-}
-
 /** The form of the pinned action at `index` of `count` at `stage`: the keys go first, then the labels from the last one back. */
 function formAt(stage: number, index: number, count: number): Form {
   if (stage === 0) return "full";
   return index >= count - (stage - 1) ? "icon" : "label";
-}
-
-/** A copy of the row at one stage, out of sight, whose width says what that stage takes. */
-function Measured({
-  stage,
-  onMeasure,
-  children,
-}: {
-  stage: number;
-  onMeasure: (stage: number, width: number) => void;
-  children: ReactNode;
-}) {
-  const [element, setElement] = useState<HTMLDivElement | null>(null);
-  const width = useWidth(element);
-  useEffect(() => {
-    onMeasure(stage, width);
-  }, [onMeasure, stage, width]);
-  return (
-    <div
-      ref={setElement}
-      data-stage={stage}
-      className="flex w-max items-center gap-1"
-    >
-      {children}
-    </div>
-  );
 }
 
 const MORE = cn(BUTTON, "data-[state=open]:bg-row-hover");
@@ -686,25 +628,25 @@ export function ActionRow({
   const rest = actions
     .map((group) => group.filter((action) => action.pinned !== true))
     .filter((group) => group.length > 0);
-  const [element, setElement] = useState<HTMLDivElement | null>(null);
-  const width = useWidth(element);
-  const [needs, setNeeds] = useState<Readonly<Record<number, number>>>({});
-  const onMeasure = useCallback((stage: number, need: number) => {
-    setNeeds((was) => (was[stage] === need ? was : { ...was, [stage]: need }));
-  }, []);
-  const stages = Array.from({ length: pinned.length + 2 }, (_, stage) => stage);
-  const [stage, setStage] = useState(0);
-  const fitted = fitStage(
-    width,
-    stages.map((at) => needs[at] ?? 0),
-    stage,
-  );
-  if (fitted !== stage) setStage(fitted);
+  const stages: [number, ...number[]] = [
+    0,
+    1,
+    ...pinned.map((_, at) => at + 2),
+  ];
+  const [room, setRoom] = useState<HTMLElement | null>(null);
+  const [copies, setCopies] = useState<HTMLElement | null>(null);
+  const drawn = pinned.map(({ label, keys, locked, icon }) => [
+    label,
+    keys,
+    locked,
+    icon !== undefined,
+  ]);
+  const { stage } = useStage(stages, room, copies, JSON.stringify(drawn));
   const { roving, onKeyDown } = useRoving(pinned.length + 1);
 
   return (
     <div
-      ref={setElement}
+      ref={setRoom}
       role="toolbar"
       aria-label={label}
       onKeyDown={onKeyDown}
@@ -717,7 +659,7 @@ export function ActionRow({
         <RowButton
           key={action.id}
           action={action}
-          form={formAt(fitted, index, pinned.length)}
+          form={formAt(stage, index, pinned.length)}
           roving={roving(index)}
         />
       ))}
@@ -726,12 +668,9 @@ export function ActionRow({
           {MORE_FACE}
         </button>
       </ActionDropdown>
-      <div
-        aria-hidden
-        className="invisible absolute top-0 left-0 h-0 overflow-hidden"
-      >
+      <div aria-hidden ref={setCopies} className={STAGE_COPIES}>
         {stages.map((at) => (
-          <Measured key={at} stage={at} onMeasure={onMeasure}>
+          <div key={at} className="flex w-max items-center gap-1">
             {pinned.map((action, index) => {
               const form = formAt(at, index, pinned.length);
               return (
@@ -741,7 +680,129 @@ export function ActionRow({
               );
             })}
             <span className={MORE}>{MORE_FACE}</span>
-          </Measured>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** What the bar over marked rows shows at `stage`, and what is behind its More: the keys go first, then the actions one at a time from the last one back, the pinned ones after the others. */
+function markedAt(actions: ActionGroups, stage: number) {
+  const back = actions.flat().reverse();
+  const behind = new Set(
+    [
+      ...back.filter(({ pinned }) => pinned !== true),
+      ...back.filter(({ pinned }) => pinned === true),
+    ].slice(0, Math.max(0, stage - 1)),
+  );
+  const part = (more: boolean) =>
+    actions
+      .map((group) => group.filter((action) => behind.has(action) === more))
+      .filter((group) => group.length > 0);
+  const form: Form = stage === 0 ? "full" : "label";
+  return { shown: part(false), more: part(true), form };
+}
+
+const MARKED_BAR =
+  "flex w-max items-center gap-0.5 rounded-lg bg-popover p-1 text-xs whitespace-nowrap";
+
+/**
+ * What can be done to a list's marked rows, floating over its end: how many
+ * they are, then the actions with their labels and keys. As the list narrows
+ * the keys go first, then the actions into More. One tab stop, and the
+ * arrows, Home and End move along it.
+ */
+export function MarkedBar({
+  count,
+  actions,
+}: {
+  count: number;
+  actions: ActionGroups;
+}) {
+  const flat = actions.flat();
+  const stages: [number, ...number[]] = [0, 1, ...flat.map((_, at) => at + 2)];
+  const [room, setRoom] = useState<HTMLElement | null>(null);
+  const [copies, setCopies] = useState<HTMLElement | null>(null);
+  const drawn = [
+    count,
+    flat.map(({ label, keys, locked }) => [label, keys, locked]),
+  ];
+  const { stage } = useStage(stages, room, copies, JSON.stringify(drawn));
+  const { shown, more } = markedAt(actions, stage);
+  const buttons = shown.flat();
+  const { roving, onKeyDown } = useRoving(
+    buttons.length + (more.length > 0 ? 1 : 0),
+  );
+  const parts = (
+    at: number,
+    button: (action: Action, form: Form) => ReactNode,
+    trigger: ReactNode,
+  ) => {
+    const { shown, more, form } = markedAt(actions, at);
+    return (
+      <>
+        <span className="px-2 tabular-nums">
+          <span className="font-semibold">{count.toLocaleString("en")}</span>{" "}
+          marked
+        </span>
+        {shown.map((group, index) => (
+          <Fragment key={group[0]?.id ?? index}>
+            {DIVIDER}
+            {group.map((action) => (
+              <Fragment key={action.id}>{button(action, form)}</Fragment>
+            ))}
+          </Fragment>
+        ))}
+        {more.length > 0 && (
+          <>
+            {DIVIDER}
+            {trigger}
+          </>
+        )}
+      </>
+    );
+  };
+  return (
+    <div
+      ref={setRoom}
+      className="pointer-events-none absolute inset-x-1.5 bottom-3 z-[5] flex justify-center"
+    >
+      <div
+        role="toolbar"
+        aria-label="Marked rows"
+        onKeyDown={onKeyDown}
+        className={cn(MARKED_BAR, "pointer-events-auto shadow-lg")}
+      >
+        {parts(
+          stage,
+          (action, form) => (
+            <RowButton
+              action={action}
+              form={form}
+              roving={roving(buttons.indexOf(action))}
+            />
+          ),
+          <ActionDropdown actions={more} label="More">
+            <button type="button" {...roving(buttons.length)} className={MORE}>
+              {MORE_FACE}
+            </button>
+          </ActionDropdown>,
+        )}
+      </div>
+      <div aria-hidden ref={setCopies} className={STAGE_COPIES}>
+        {stages.map((at) => (
+          <div key={at} className={MARKED_BAR}>
+            {parts(
+              at,
+              (action, form) => (
+                <span className={BUTTON}>
+                  <ButtonFace action={action} form={form} />
+                </span>
+              ),
+              <span className={MORE}>{MORE_FACE}</span>,
+            )}
+          </div>
         ))}
       </div>
     </div>
@@ -779,9 +840,7 @@ export function FullActionRow({
             {apart ? (
               <span aria-hidden className="ml-auto" />
             ) : (
-              index > 0 && (
-                <span aria-hidden className="mx-1 h-4 w-px bg-border" />
-              )
+              index > 0 && DIVIDER
             )}
             {group.map((action) => (
               <RowButton

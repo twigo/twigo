@@ -30,7 +30,7 @@ export function RevisionActions({
   );
   return (
     <div ref={setElement}>
-      <ActionBar inline actions={actions} />
+      <ActionBar actions={actions} />
     </div>
   );
 }

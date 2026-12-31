@@ -41,8 +41,8 @@ pub use access::{
     ModeSource, RequestClass,
 };
 pub use action::{
-    Affected, Execute, Friction, OperationEvent, Plan, PlanContext, PlanId, PlanRequest,
-    ResourceRef,
+    Affected, ChangedLine, DryRun, Execute, Friction, LineMark, OperationEvent, Plan, PlanChange,
+    PlanContext, PlanId, PlanRequest, ResourceRef,
 };
 pub use apply::{
     ApplyConflict, ApplyPreviewed, ApplyRequest, ApplyStrategy, OpenedEdit, PreviewId,
@@ -61,8 +61,10 @@ pub use discovery::{ClusterVersion, Discovered, Resource};
 pub use environment::ShellEnvironment;
 pub use error::{ErrorCode, ErrorKind, IpcError, ServerCause, ServerStatus};
 pub use extension::{
-    Extension, ExtensionAbout, ExtensionFile, ExtensionKind, ExtensionPlace, ExtensionPreview,
-    Extensions, OfferedExtension, PreviewCounts, PreviewExtension, PreviewOf, PreviewRow,
+    ActionForm, ActionIcon, ActionRef, ActionRequest, ActionWrites, Extension, ExtensionAbout,
+    ExtensionAction, ExtensionFile, ExtensionKind, ExtensionPlace, ExtensionPreview, Extensions,
+    FormField, FormInput, FormOption, OfferedExtension, PreviewCounts, PreviewExtension, PreviewOf,
+    PreviewRow, RowAction,
 };
 pub use forward::{
     BusyWhy, Forward, ForwardEvent, ForwardId, ForwardPort, ForwardPorts, ForwardStarted,
@@ -94,8 +96,8 @@ pub use object::{
     Block, Condition, Container, ContainerRole, ContainerState, ContainerUsage, DataEntry,
     EmbeddedList, EventList, Field, Finding, FindingLogs, Fold, GetValues, Header, Label, Measure,
     ObjectBatch, ObjectEvent, ObjectParts, ObjectQuery, ObjectRef, OpenObject, Overview,
-    OwnedObject, OwnerRef, Printed, ReplicaSetPods, Replicas, Section, SetParts, Span, Tone, Tree,
-    TreeNode, TreeValue, UnreadHealth, UnreadKind, Usage, Value, Vital,
+    OwnedObject, OwnerRef, Printed, ReplicaSetPods, Replicas, Section, SetParts, Span, TableRow,
+    Tone, Tree, TreeNode, TreeValue, UnreadHealth, UnreadKind, Usage, Value, Vital,
 };
 pub use page::{PageId, SEND_HEADER};
 pub use report::{Fact, FactId, Hidden, OpenIssue, Report, SaveReport};

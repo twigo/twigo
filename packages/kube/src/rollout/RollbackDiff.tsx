@@ -190,9 +190,6 @@ function RollbackActions({ edits, uri }: { edits: EditServices; uri: string }) {
   useChanges(edits.rollbacks.changes);
   const lookup = rolloutLookup(workbench.keys, edits, uri);
   return (
-    <ActionBar
-      inline
-      actions={workbench.actions("rollout/diff", lookup, { uri })}
-    />
+    <ActionBar actions={workbench.actions("rollout/diff", lookup, { uri })} />
   );
 }

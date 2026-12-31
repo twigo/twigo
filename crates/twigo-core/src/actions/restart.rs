@@ -69,7 +69,8 @@ pub(crate) async fn restart(
         consequences,
         affected,
         command_line: Some(kubectl),
-        command: "restart",
+        command: "restart".into(),
+        dry_run: None,
         target: named,
         acts: Acts::OnContext(Box::new(OnContext {
             writes: vec![attributes],

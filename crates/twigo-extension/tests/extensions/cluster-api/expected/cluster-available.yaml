@@ -19,24 +19,26 @@ page:
           - Version
           - Available
         rows:
-          - - link:
-                group: controlplane.cluster.x-k8s.io
-                kind: KubeadmControlPlane
-                namespace: fleet
-                name: payments-p87pq
-              text: payments-p87pq
-            - Control plane
-            - v1.37.0
-            - 3 of 3
-          - - link:
-                group: cluster.x-k8s.io
-                kind: MachineDeployment
-                namespace: fleet
-                name: payments-md-0-clqgs
-              text: payments-md-0-clqgs
-            - Workers
-            - v1.37.0
-            - 3 of 3
+          - cells:
+              - link:
+                  group: controlplane.cluster.x-k8s.io
+                  kind: KubeadmControlPlane
+                  namespace: fleet
+                  name: payments-p87pq
+                text: payments-p87pq
+              - Control plane
+              - v1.37.0
+              - 3 of 3
+          - cells:
+              - link:
+                  group: cluster.x-k8s.io
+                  kind: MachineDeployment
+                  namespace: fleet
+                  name: payments-md-0-clqgs
+                text: payments-md-0-clqgs
+              - Workers
+              - v1.37.0
+              - 3 of 3
     - title: Cluster
       fields:
         - label: API server
@@ -58,3 +60,12 @@ page:
               namespace: fleet
               name: payments-l6fmv
             text: DevCluster payments-l6fmv
+actions:
+  pause:
+    note: >-
+      Until it is resumed, Cluster API makes, replaces and removes none of its
+      machines.
+    destructive: false
+    patch:
+      spec:
+        paused: true

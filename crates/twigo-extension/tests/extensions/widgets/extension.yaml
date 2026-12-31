@@ -100,6 +100,10 @@ kinds:
                   - "${item.?status.ready.orValue(false)}"
                   - { code: "${item.spec.image}" }
                   - link: { kind: ConfigMap, name: "${item.spec.config}" }
+                actions:
+                  - action: repair
+                    title: "Repair Zone ${item.spec.zone}"
+                    inputs: { zone: "${item.spec.zone}" }
         - when: "${has(object.metadata.labels)}"
           title: Labels
           table:
@@ -113,6 +117,26 @@ kinds:
           fields:
             - label: Gadgets
               value: "${vars.gadgets.filter(g, g.spec.zone == item).size()}"
+    actions:
+      - name: repair
+        title: Repair
+        icon: restart
+        pinned: true
+        when: "${!object.spec.?paused.orValue(false)}"
+        note: "The gadgets of zone ${inputs.zone} go one after the other."
+        inputs:
+          - name: zone
+            title: Zone
+            choice:
+              options: "${object.spec.zones.map(z, {'value': z, 'text': 'Zone ' + z})}"
+              default: "${object.spec.zones[0]}"
+        patch:
+          spec:
+            repair:
+              { zone: "${inputs.zone}", by: "${user.username}", at: "${now}" }
+        follow:
+          running: "${object.?status.repair.message.orValue('Waiting for the controller')}"
+          done: "${object.?status.repair.finished.orValue('') == object.spec.repair.at}"
 
   - group: ""
     kind: Pod

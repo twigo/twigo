@@ -1,7 +1,10 @@
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use ts_rs::TS;
 
-use crate::{Gvr, Overview, RowHealth};
+use crate::{Gvr, Overview, ResourceRef, RowHealth};
 
 /// The extensions installed and those the store offers (ARCHITECTURE 5.3),
 /// each by name.
@@ -66,6 +69,163 @@ pub struct ExtensionKind {
     pub kind: String,
     pub resource: String,
     pub place: Option<ExtensionPlace>,
+    pub actions: Vec<ExtensionAction>,
+}
+
+/// What an extension lets a person do with an object of a kind. Whether it
+/// can be done now is the object's to say ([`crate::Header::actions`],
+/// [`ActionForm::refused`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct ExtensionAction {
+    /// By which a plan names it.
+    pub name: String,
+    pub title: String,
+    /// None for Twigo's own.
+    pub icon: Option<ActionIcon>,
+    /// The object's page has it as a button of its own, not in the menu, and
+    /// the bar over marked rows folds it last.
+    pub pinned: bool,
+    /// Several objects can be given it at once.
+    pub many: bool,
+    /// It has a form to fill in.
+    pub asks: bool,
+    pub writes: ActionWrites,
+}
+
+/// The one thing an action writes, which is what RBAC has to allow.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "what", rename_all = "camelCase")]
+pub enum ActionWrites {
+    /// Patches its own object.
+    Object,
+    /// Patches its own object's status: the `status` subresource where the
+    /// cluster serves one for the kind, else the object.
+    Status,
+    /// Creates an object of another kind.
+    Create {
+        group: String,
+        version: String,
+        kind: String,
+        /// It may go to another namespace than its object's, so what RBAC
+        /// allows there says nothing of it.
+        elsewhere: bool,
+    },
+}
+
+/// An action's icon, one of the words an extension's file writes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum ActionIcon {
+    Sync,
+    Restart,
+    Back,
+    Stop,
+    Pause,
+    Resume,
+    Create,
+    Edit,
+    Approve,
+    Upgrade,
+    Archive,
+    Key,
+}
+
+/// An action of an extension on the kind of the object at hand.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct ActionRef {
+    /// The extension's name.
+    pub extension: String,
+    /// The action's name in the extension's kind.
+    pub name: String,
+}
+
+/// An action that a row of an extension's table offers, with what it fills
+/// in of the action's form.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct RowAction {
+    #[serde(flatten)]
+    pub of: ActionRef,
+    pub title: String,
+    #[ts(type = "Record<string, unknown>")]
+    pub inputs: BTreeMap<String, Value>,
+}
+
+/// An extension's action on objects of one kind, with what the person has
+/// filled in of its form so far.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct ActionRequest {
+    pub space: String,
+    #[serde(flatten)]
+    pub of: ActionRef,
+    pub targets: Vec<ResourceRef>,
+    /// The inputs the person touched, by their names; each of the others has
+    /// its default, computed for each object.
+    #[ts(type = "Record<string, unknown>")]
+    pub inputs: BTreeMap<String, Value>,
+}
+
+/// What an action asks before it is planned, for the values given so far.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct ActionForm {
+    /// What is asked, as `Sync: widget web in shop on dev`, until a plan says
+    /// it of the objects it is for.
+    pub question: String,
+    /// Why it cannot be done with any of the objects now, none where it can.
+    pub refused: Option<String>,
+    /// The inputs to show, in their order. One that several objects have
+    /// different options for is not among them, and keeps its default.
+    pub inputs: Vec<FormInput>,
+    /// What failed in the extension on these objects, a line each with its
+    /// place in the file.
+    pub faults: Vec<String>,
+    /// Whether it can be planned with these values.
+    pub ready: bool,
+}
+
+/// One input of an action's form.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct FormInput {
+    pub name: String,
+    pub title: String,
+    /// Whether it has to hold something before there is a plan.
+    pub required: bool,
+    pub field: FormField,
+    /// Why the value given, or its default, cannot be used; `field` then
+    /// holds none.
+    pub problem: Option<String>,
+}
+
+/// How an input is asked, with its value: none where nothing is chosen, and
+/// where several objects each keep a default of their own.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum FormField {
+    Text {
+        value: Option<String>,
+    },
+    Flag {
+        value: Option<bool>,
+    },
+    /// One of the options.
+    Choice {
+        #[ts(type = "unknown")]
+        value: Option<Value>,
+        options: Vec<FormOption>,
+    },
+    /// Any of the options.
+    Choices {
+        #[ts(type = "Array<unknown> | null")]
+        value: Option<Vec<Value>>,
+        options: Vec<FormOption>,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct FormOption {
+    #[ts(type = "unknown")]
+    pub value: Value,
+    pub text: String,
+    pub detail: Option<String>,
 }
 
 /// A kind's row in the side bar.

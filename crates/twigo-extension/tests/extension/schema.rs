@@ -58,10 +58,20 @@ fn the_schema_refuses_what_the_reader_would() {
         |value: Json| file(json!({"overview": {"vitals": [{"label": "A", "value": value}]}}));
     assert!(validator.is_valid(&file(json!({"health": "${cells.Name}"}))));
     assert!(validator.is_valid(&vital(json!({"link": {"kind": "Pod", "name": "p"}}))));
+    let action = |fields: Json| {
+        let mut action = json!({"name": "sync", "title": "Sync", "patch": {"a": 1}});
+        let fields = fields.as_object().unwrap().clone();
+        action.as_object_mut().unwrap().extend(fields);
+        file(json!({"actions": [action]}))
+    };
+    assert!(validator.is_valid(&action(json!({"icon": "sync", "destructive": "${true}"}))));
     for refused in [
         file(json!({"surprise": true})),
         file(json!({"health": "ok"})),
         vital(json!({"text": "a"})),
+        action(json!({"icon": "rocket"})),
+        action(json!({"destructive": "yes"})),
+        action(json!({"inputs": [{"name": "a"}]})),
         vital(json!({"text": "a", "tone": "loud"})),
         vital(json!({"link": {"kind": "Pod", "name": "p", "version": "v1"}})),
     ] {

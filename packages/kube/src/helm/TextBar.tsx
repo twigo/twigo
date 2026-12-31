@@ -33,7 +33,7 @@ export function TextBar({
   return (
     <div className="flex min-h-8 flex-none items-center gap-2 border-b border-border-subtle pr-2 pl-3 text-xs">
       <span className="min-w-0 flex-1 truncate text-support">{note}</span>
-      {groups.length > 0 && <ActionBar inline actions={groups} />}
+      {groups.length > 0 && <ActionBar actions={groups} />}
     </div>
   );
 }

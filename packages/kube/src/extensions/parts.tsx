@@ -1,4 +1,4 @@
-import { Check } from "lucide-react";
+import { Check, PencilLine } from "lucide-react";
 import { Button, cn } from "@twigo/ui";
 import { Held } from "@twigo/workbench";
 import { mainKind, type Listed } from "./entries";
@@ -62,6 +62,18 @@ export function UpdateButton({
         Update
       </Button>
     </Held>
+  );
+}
+
+/** Tells one that writes from one that shows, on the store's tiles. */
+export function WritesMark({ about }: { about: Listed["about"] }) {
+  return (
+    about.kinds.some(({ actions }) => actions.length > 0) && (
+      <p className="flex items-center gap-1 text-2xs text-support">
+        <PencilLine aria-hidden className="size-3" />
+        Can make changes
+      </p>
+    )
   );
 }
 

@@ -14,6 +14,11 @@ Decided 2026-11-07 with the command bus (ARCHITECTURE 5.1, 6.4).
   Only a `Window`, a page the shell opened, plans, runs or cancels one, so that D15's "the person applies" is a type: no page, no run (decided 2026-12-02, [decision](windows.md)).
 - The kubectl command a dialog shows does what the action does: `crates/twigo-core/tests/live/bus/` runs each on kind.
 - A plan lists the exact objects it acts on and those that follow by reading them, and sends no write before the confirmation (decided 2026-11-08).
+  An extension's action is the one whose plan dry-runs its write, a merge patch or a create, so that the dialog shows what the API server makes of it (decided 2026-12-31).
+- The run of an extension's action sends what the dialog showed, over the values it showed, or nothing (decided 2026-12-31).
+  It reads the object again and computes the write again, with the inputs, the lists, the person and the time of the plan.
+  It sends the plan's own bytes, as of that read, only where the object has the plan's uid, the action still holds, the two writes are the same, with the author's `note` and `destructive`, and what stands at each path the patch writes is what stood there at the plan.
+  Else it ends with `action.object-changed`; a status that moved on meanwhile costs another try.
 - Scale, cordon and suspend end with what reverts them: for 30 s the space's last action can be put back, from its toast or ⌘Z, refused once anyone else changed the object (decided 2026-11-08).
   So does a rollback to a revision: its undo rolls back to the revision the workload ran at the preview, by that revision's object, and is refused where that revision is gone (decided 2026-12-07).
   That undo runs as the rollback does, at once in `read-write`, only while it leaves a Deployment the annotations the rollback's preview read; where it brings back, removes or changes one it names the keys and asks as a lasting change does (decided 2026-12-07).
@@ -31,6 +36,16 @@ A kubectl line that only looks like the command teaches people the wrong thing; 
 
 The gate reads no body, so a server dry-run of a DELETE, an eviction or a scale is a write to it: sent before the confirmation it would be logged as one, and a fault in its body would change the cluster unconfirmed.
 Reading the objects and what the garbage collector takes with them shows the same list and sends nothing.
+
+What an extension's action writes is an author's, so a person can judge it only by what it comes to: the fields that change, with the server's defaults, its webhooks' changes and its refusal.
+That is the dry run's answer, and it stands in the dialog that asks, so it is part of the plan, and there is no preview with an id and a life of its own, which an apply and a rollback have because their diff stands in a tab.
+A dry run of a merge patch or a create is one in kube-apiserver, on `/status` too, whose dry run the gate takes for a write only because some subresources ignore `dryRun`, so the bus lets that one request through once the mode lets the write itself through.
+
+The object can change between the plan and the run, and most change every few seconds in a status their controller writes.
+Holding the write to the resourceVersion of the plan would refuse nearly every run, and sending the planned bytes to whatever the object holds by then could revert someone's change, since a merge patch replaces a list whole.
+Nor does a patch that comes out the same do the same: a literal list replaces whatever list it meets, `null` removes whatever stands there, and a map is merged into one that nobody saw in the dialog.
+So the run holds what the patch replaces as well, a parent that was not there told from one that was, and what it does not touch costs only another try.
+It holds the values and not the lines of the diff, which come from the whole object drawn as text, while the values are read off the patch's own paths.
 
 An undo cannot hold to the resourceVersion its own write left: status moves it within a second (a scale's went 873 to 888 on kind 1.37, 2026-11-08).
 The generation moves only when someone changes the spec, so the undo holds to that, or for a node, which has none, to the field it set, and its write carries the resourceVersion it checked.

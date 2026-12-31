@@ -29,6 +29,7 @@ export * from "./components/actions";
 export * from "./components/banner";
 export * from "./components/callout";
 export * from "./components/card";
+export * from "./components/checkbox";
 export * from "./components/chip";
 export * from "./components/copy-button";
 export * from "./components/count";

@@ -14,9 +14,11 @@ const NAMED = "capability.";
 /** The prefixes of the capability keys (ARCHITECTURE 5.1). */
 export const CAPABILITY_PREFIXES = [OWN, NAMED] as const;
 
-/** Whether the person may delete a list's marked rows, wherever they are. */
-export const MARKED_DELETE = "marked.capability.delete";
-const DELETE = `${OWN}delete`;
+/** Before a key, asks the same of every one of a list's marked rows: `marked.resource.capability.delete`. */
+const OF_MARKED = "marked.";
+export const MARKED_PREFIXES = CAPABILITY_PREFIXES.map(
+  (prefix) => `${OF_MARKED}${prefix}`,
+);
 /** Beside a list's own entry, the entry of its marked rows. */
 const MARKED = "#marked";
 /** A move of the cursor more than this long after the list's last ask is asked about at once; a quicker one waits this long with no other, so that a held key asks about its first row and the row it stops on. */
@@ -145,23 +147,24 @@ export class Capabilities {
   }
 
   /**
-   * Asks whether the person may delete a list's marked rows, each where it
-   * is and by its name, as `ask` asks for the selected one: the marks, not
-   * the selection, are what its Delete takes.
+   * Asks for the keys of a list's marked rows, each where it is and by its
+   * name, as `ask` asks for the selected one: the marks, not the selection,
+   * are what a command over them takes.
    */
   askMarked(
     uri: string,
     space: string,
     resource: Gvr,
     objects: readonly Asked[],
+    keys: readonly string[],
     basis: unknown,
   ): void {
-    this.#ask(`${uri}${MARKED}`, space, resource, objects, [DELETE], basis);
+    this.#ask(`${uri}${MARKED}`, space, resource, objects, keys, basis);
   }
 
-  /** `MARKED_DELETE` for a list. */
-  marked(uri: string): boolean {
-    return this.values(`${uri}${MARKED}`, [DELETE])[DELETE] ?? true;
+  /** The keys' values for a list's marked rows. */
+  marked(uri: string, keys: readonly string[]): Record<string, boolean> {
+    return this.values(`${uri}${MARKED}`, keys);
   }
 
   /**
@@ -197,10 +200,13 @@ export class Capabilities {
     }
     const queries = [...names].map(([namespace, named]) => ({
       namespace,
-      checks: [...named].flatMap((name) =>
+      checks: [...named].flatMap((name, at) =>
         keys.flatMap((key) => {
           const access = accessOf(key, resource, name);
-          return access ? [{ key, access }] : [];
+          // What names no object is one question for all of them.
+          return access && (at === 0 || access.name !== null)
+            ? [{ key, access }]
+            : [];
         }),
       ),
     }));
@@ -321,13 +327,16 @@ function objectKey(
  * What a key asks of RBAC: `resource.capability.<verb>[/<subresource>]`
  * of the list's resource, for the object `name` if one, or
  * `capability.<verb>.<plural>[.<group>][/<subresource>]` of a resource by
- * kubectl's name, as a whole.
+ * kubectl's name, as a whole; `marked.` before either asks the same.
  */
 export function accessOf(
-  key: string,
+  asked: string,
   own: Gvr,
   name: string | null = null,
 ): Access | undefined {
+  const key = asked.startsWith(OF_MARKED)
+    ? asked.slice(OF_MARKED.length)
+    : asked;
   if (key.startsWith(OWN)) {
     const [verb, subresource] = key.slice(OWN.length).split("/");
     if (!verb) return undefined;

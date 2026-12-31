@@ -54,6 +54,7 @@ use twigo_apply::apply::{
 };
 use twigo_apply::openapi::{Document, Node};
 use twigo_cache::once::{Here, Jobs};
+use twigo_extension::shown_json;
 use twigo_ipc::{
     Affected, ApplyConflict, ApplyPreviewed, ApplyRequest, ApplyStrategy, BlockReason, ErrorCode,
     IpcError, OpenedEdit, PreviewId, RequestClass, Resource as Served,
@@ -70,7 +71,7 @@ use twigo_redact::{
 
 use super::dependents::{Deleted, dependents};
 use super::{
-    ATTEMPTS, Found, Target, decoded, find, find_text, get, kind_words, lost, sentence, shell_line,
+    ATTEMPTS, Found, Target, decoded, find, find_text, get, kind_words, lost, piped, sentence, uid,
     write,
 };
 use crate::bus::{self, Acts, Finished, FromPreview, OnContext, PlanCx, Planned, Previewed, RunCx};
@@ -350,7 +351,7 @@ fn immutable(status: &Status) -> bool {
 /// rest of it quotes the whole object, which holds a Secret's values and any
 /// word of it would read as a field that cannot change (kind 1.37,
 /// 2026-11-08).
-fn strict_refusal(message: &str) -> Option<&str> {
+pub(super) fn strict_refusal(message: &str) -> Option<&str> {
     message
         .rfind("strict decoding error")
         .map(|at| &message[at..])
@@ -442,12 +443,7 @@ fn manifest_target(
     let api_version = edited["apiVersion"].as_str().unwrap_or_default();
     let (group, version) = api_version.rsplit_once('/').unwrap_or(("", api_version));
     let kind = edited["kind"].as_str().unwrap_or_default();
-    let resource = served(resources, None, edited).ok_or_else(|| {
-        IpcError::new(
-            ErrorCode::ApplyKindNotServed,
-            format!("the cluster serves no {kind} in {api_version}"),
-        )
-    })?;
+    let resource = served(resources, None, edited).ok_or_else(|| not_served(kind, api_version))?;
     let name = edited["metadata"]["name"]
         .as_str()
         .filter(|name| !name.is_empty())
@@ -522,22 +518,45 @@ fn served<'a>(
     edited: &Value,
 ) -> Option<&'a Served> {
     match opened {
-        Some(target) => resources.iter().find(|resource| {
-            resource.gvr.group == target.resource.group
-                && resource.gvr.resource == target.resource.resource
-        }),
+        Some(target) => served_as(resources, &target.resource),
         None => {
             let api_version = edited["apiVersion"].as_str().unwrap_or_default();
             let group = api_version.rsplit_once('/').map_or("", |(group, _)| group);
-            let kind = edited["kind"].as_str().unwrap_or_default();
-            resources
-                .iter()
-                .find(|resource| resource.gvr.group == group && resource.kind == kind)
+            served_kind(
+                resources,
+                group,
+                edited["kind"].as_str().unwrap_or_default(),
+            )
         }
     }
 }
 
-fn has_status(resource: &Served) -> bool {
+/// What `resources` serve of the group and plural of `named`.
+pub(super) fn served_as<'a>(resources: &'a [Served], named: &Resource) -> Option<&'a Served> {
+    resources.iter().find(|resource| {
+        resource.gvr.group == named.group && resource.gvr.resource == named.resource
+    })
+}
+
+/// What `resources` serve of a group's `kind`.
+pub(super) fn served_kind<'a>(
+    resources: &'a [Served],
+    group: &str,
+    kind: &str,
+) -> Option<&'a Served> {
+    resources
+        .iter()
+        .find(|resource| resource.gvr.group == group && resource.kind == kind)
+}
+
+pub(super) fn not_served(kind: &str, api_version: &str) -> IpcError {
+    IpcError::new(
+        ErrorCode::ApplyKindNotServed,
+        format!("the cluster serves no {kind} in {api_version}"),
+    )
+}
+
+pub(super) fn has_status(resource: &Served) -> bool {
     resource
         .subresources
         .iter()
@@ -589,12 +608,15 @@ fn merge_request(
 /// A create of `body` in `target`'s collection by Twigo's field manager,
 /// validated strictly, as a dry run where `dry_run` says.
 fn create_request(target: &Target, body: &Value, dry_run: bool) -> http::Request<Vec<u8>> {
-    let dry_run = if dry_run { "dryRun=All&" } else { "" };
-    let path = format!(
-        "{}?{dry_run}fieldManager={FIELD_MANAGER}&fieldValidation=Strict",
-        collection(target)
-    );
+    let path = strictly(collection(target), dry_run);
     write(Method::POST, &path, "application/json", body)
+}
+
+/// `path` for a write by Twigo's field manager, validated strictly, as a dry
+/// run where `dry_run` says.
+pub(super) fn strictly(path: &str, dry_run: bool) -> String {
+    let dry_run = if dry_run { "dryRun=All&" } else { "" };
+    format!("{path}?{dry_run}fieldManager={FIELD_MANAGER}&fieldValidation=Strict")
 }
 
 /// The one merge patch of an edit, validated as strictly as an apply is:
@@ -1681,15 +1703,7 @@ fn exists() -> IpcError {
 /// server refused, `live` as read.
 fn recreation(answering: &Answering, live: &Value, job: bool) -> Result<Prepared, IpcError> {
     let Answering { target, edited, .. } = answering;
-    let uid = live["metadata"]["uid"]
-        .as_str()
-        .ok_or_else(|| {
-            IpcError::new(
-                ErrorCode::AnswerUndecodable,
-                format!("{} has no uid", target.name),
-            )
-        })?
-        .to_owned();
+    let uid = uid(live, &target.name)?;
     let body = apply::for_create(edited, job);
     let writes = vec![
         target.attributes(Method::DELETE, None),
@@ -1697,11 +1711,11 @@ fn recreation(answering: &Answering, live: &Value, job: bool) -> Result<Prepared
     ];
     let kind_name = target.resource.name();
     let delete = target.kubectl(&["delete", &kind_name, &target.name])?;
-    let printf = shell_line(&["printf", "%s", &body.to_string()])?;
     let create = target.kubectl(&["create", "--field-manager", FIELD_MANAGER, "-f", "-"])?;
+    let create = piped(&body, &create)?;
     Ok(answering.prepared(
         writes,
-        format!("{delete} && {printf} | {create}"),
+        format!("{delete} && {create}"),
         Step::Recreate(Box::new(RecreateStep { uid, body })),
     ))
 }
@@ -1728,38 +1742,33 @@ fn apply_line(
         lines.push(if bodiless {
             line
         } else {
-            format!(
-                "{} | {line}",
-                shell_line(&["printf", "%s", &config.to_string()])?
-            )
+            piped(config, &line)?
         });
     }
     if let Some(patch) = patch {
-        lines.push(patch_line(
-            target,
-            patch,
-            kind_name,
-            FIELD_MANAGER,
-            bodiless,
-        )?);
+        let patch = (!bodiless).then_some(patch);
+        lines.push(patch_line(target, kind_name, None, FIELD_MANAGER, patch)?);
     }
     Ok(lines.join(" && "))
 }
 
-/// The `kubectl patch` line of a merge patch, as it is sent; a bodiless
-/// one names no body, where a value would be.
-fn patch_line(
+/// The `kubectl patch` line of a merge patch, as it is sent; one with no
+/// patch names no body, where a value would be.
+pub(super) fn patch_line(
     target: &Target,
-    patch: &Value,
     kind_name: &str,
+    subresource: Option<&str>,
     manager: &str,
-    bodiless: bool,
+    patch: Option<&Value>,
 ) -> Result<String, IpcError> {
+    let subresource = subresource.map(|name| format!("--subresource={name}"));
     let manager = format!("--field-manager={manager}");
-    let body = patch.to_string();
-    let mut words = vec!["patch", kind_name, &target.name, "--type=merge", &manager];
-    if !bodiless {
-        words.extend(["-p", &body]);
+    let body = patch.map(shown_json);
+    let mut words = vec!["patch", kind_name, &target.name, "--type=merge"];
+    words.extend(subresource.as_deref());
+    words.push(&manager);
+    if let Some(body) = &body {
+        words.extend(["-p", body]);
     }
     target.kubectl(&words)
 }
@@ -1805,12 +1814,13 @@ async fn answer_patch(
             let warnings: Vec<String> = told.iter().map(|text| scrub(text, &secrets)).collect();
             let (live, result) = sides(answering.live(), object, answering.release);
             let target = &answering.target;
+            let sent = locked(&patch, answering.lock.as_deref());
             let kubectl = patch_line(
                 target,
-                &locked(&patch, answering.lock.as_deref()),
                 &target.resource.name(),
+                None,
                 EDIT_FIELD_MANAGER,
-                answering.bodiless,
+                (!answering.bodiless).then_some(&sent),
             )?;
             let step = Step::Patch(Box::new(PatchStep {
                 patch,
@@ -1883,7 +1893,8 @@ pub(crate) async fn apply(
                 affected: Vec::new(),
                 command_line: Some(kubectl),
                 doing: format!("Applying {what}"),
-                command,
+                command: command.into(),
+                dry_run: None,
                 target: audit_target,
                 acts: Acts::OnContext(Box::new(OnContext {
                     writes,
@@ -1911,7 +1922,8 @@ pub(crate) async fn apply(
                 affected: Vec::new(),
                 command_line: Some(kubectl),
                 doing: format!("Applying {what}"),
-                command,
+                command: command.into(),
+                dry_run: None,
                 target: audit_target,
                 acts: Acts::OnContext(Box::new(OnContext {
                     writes,
@@ -1965,7 +1977,8 @@ pub(crate) async fn apply(
                 affected,
                 command_line: Some(kubectl),
                 doing: format!("Recreating {what}"),
-                command,
+                command: command.into(),
+                dry_run: None,
                 target: audit_target,
                 acts: Acts::OnContext(Box::new(OnContext {
                     writes,

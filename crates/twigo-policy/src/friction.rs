@@ -33,6 +33,10 @@ pub enum Risk {
     /// rollback's undo, whose diff is the rollback's read the other way,
     /// while it leaves the annotations that preview read.
     Reviewed,
+    /// What an extension says can be done with an object, whose dialog shows
+    /// the server's dry run of the write: a person confirms it on every
+    /// context, as the extension's words are not Twigo's.
+    Extension,
     /// A shell, an attach or a debug container, which a person opens often,
     /// so `guarded` asks in a dialog rather than for a typed name (6.4).
     Shell,
@@ -55,7 +59,7 @@ pub fn friction(risk: &Risk, context: &str, access: &ContextAccess) -> Friction 
         text: context.to_owned(),
     };
     match (risk, access.mode) {
-        (Risk::Unlock | Risk::Grant, _) => Friction::Confirm,
+        (Risk::Unlock | Risk::Grant | Risk::Extension, _) => Friction::Confirm,
         (Risk::Protection(_), _) if access.source == ModeSource::Unmarked => Friction::AtOnce,
         (Risk::Protection(views), _) if views.iter().all(|(from, to)| keeps(from, to)) => {
             Friction::AtOnce
@@ -198,6 +202,7 @@ mod tests {
         Wide { name: String },
         Reveal,
         Reviewed,
+        Extension,
         Shell,
         Unlock,
         Grant,
@@ -248,6 +253,7 @@ mod tests {
                 CaseRisk::Wide { name } => Risk::Wide { name: name.clone() },
                 CaseRisk::Reveal => Risk::Reveal,
                 CaseRisk::Reviewed => Risk::Reviewed,
+                CaseRisk::Extension => Risk::Extension,
                 CaseRisk::Shell => Risk::Shell,
                 CaseRisk::Unlock => Risk::Unlock,
                 CaseRisk::Grant => Risk::Grant,

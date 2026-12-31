@@ -50,7 +50,9 @@ rustls = { workspace = true, features = ["aws_lc_rs", "std"] }
 serde.workspace = true
 serde_json.workspace = true
 serde_json_path.workspace = true
+serde-saphyr.workspace = true
 shlex.workspace = true
+similar.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["fs", "io-util", "macros", "net", "rt", "sync", "time"] }
 tokio-rustls.workspace = true
@@ -86,7 +88,6 @@ twigo-kube = { workspace = true, features = ["test-util"] }
 twigo-log = { workspace = true, features = ["test-util"] }
 twigo-panic = { workspace = true, features = ["inject"] }
 twigo-policy = { workspace = true, features = ["test-util"] }
-serde-saphyr.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "process", "rt", "rt-multi-thread", "test-util", "time"] }
 tower.workspace = true

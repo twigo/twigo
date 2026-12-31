@@ -6,7 +6,10 @@ use std::sync::Arc;
 
 use serde_json::Value;
 use twigo_extension::{self as extension, Extensions, Kind, Read, Severity};
-use twigo_ipc::{Block, Field, Finding, ObjectRef, Section, Span, Tone, Value as Shown, Vital};
+use twigo_ipc::{
+    ActionRef, Block, Field, Finding, ObjectRef, RowAction, Section, Span, TableRow, Tone,
+    Value as Shown, Vital,
+};
 use twigo_kinds::group_version;
 
 use crate::show::{plain, section};
@@ -31,7 +34,7 @@ pub fn speaking<'a>(object: &'a Value, set: &'a Extensions) -> impl Iterator<Ite
 /// The lists that the pages of the extensions read, as needs of the object's page.
 pub(crate) fn needs<'a>(object: &'a Value, set: &'a Extensions) -> impl Iterator<Item = Need> + 'a {
     speaking(object, set)
-        .flat_map(|kind| &kind.reads)
+        .flat_map(|kind| &kind.page_needs.reads)
         .map(|read| read_need(read, object))
 }
 
@@ -79,10 +82,8 @@ pub(crate) fn spoken(input: &Input<'_>) -> Spoken {
         }
         spoken.states.extend_from_slice(&said.states);
         spoken.bad_when_true.extend_from_slice(&said.bad_when_true);
-        if said.tells_page() {
-            spoken.tells = true;
-            page(input, said, &mut spoken.described);
-        }
+        spoken.tells |= said.tells_page();
+        page(input, said, &mut spoken.described);
     }
     distinct(&mut spoken.described.sections);
     spoken
@@ -93,7 +94,7 @@ pub(crate) fn spoken(input: &Input<'_>) -> Spoken {
 fn page(input: &Input<'_>, kind: &Kind, described: &mut Described) {
     let mut lists = HashMap::new();
     let mut unavailable = Vec::new();
-    for read in &kind.reads {
+    for read in &kind.page_needs.reads {
         let need = read_need(read, input.object);
         let Some(fact) = input.facts.iter().find(|fact| fact.need == need) else {
             return;
@@ -108,7 +109,11 @@ fn page(input: &Input<'_>, kind: &Kind, described: &mut Described) {
             }
         }
     }
-    let page = kind.page(input.object, &lists, input.now, input.agent);
+    let of = |name: String| ActionRef {
+        extension: kind.extension.to_string(),
+        name,
+    };
+    let page = kind.page(input.object, &lists, input.now, input.reader);
     if described.sentence.is_empty()
         && let Some(sentence) = page.sentence
     {
@@ -121,6 +126,7 @@ fn page(input: &Input<'_>, kind: &Kind, described: &mut Described) {
             value: shown(vital.value),
             note: words(vital.note),
         }));
+    described.actions.extend(page.actions.into_iter().map(of));
     for finding in page.findings {
         described.explained.extend(finding.explains);
         described.findings.push(Finding {
@@ -157,7 +163,18 @@ fn page(input: &Input<'_>, kind: &Kind, described: &mut Described) {
                     rows: table
                         .rows
                         .into_iter()
-                        .map(|row| row.into_iter().map(shown).collect())
+                        .map(|row| TableRow {
+                            cells: row.cells.into_iter().map(shown).collect(),
+                            actions: row
+                                .actions
+                                .into_iter()
+                                .map(|offered| RowAction {
+                                    of: of(offered.action),
+                                    title: offered.title,
+                                    inputs: offered.inputs,
+                                })
+                                .collect(),
+                        })
                         .collect(),
                 },
             }];

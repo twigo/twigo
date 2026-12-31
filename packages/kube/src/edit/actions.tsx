@@ -13,5 +13,5 @@ export function EditActions({
   menus: readonly MenuId[];
 }) {
   const groups = useEditActions(edits, uri, menus);
-  return groups.length === 0 ? null : <ActionBar inline actions={groups} />;
+  return groups.length === 0 ? null : <ActionBar actions={groups} />;
 }

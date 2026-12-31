@@ -14,16 +14,29 @@ import {
   SquareTerminal,
   Trash2,
 } from "lucide-react";
-import { afterEach, expect, test, vi } from "vitest";
-import { resize } from "../../test/resize";
+import { afterEach, describe, expect, test, vi } from "vitest";
+import { withScreenSize } from "../../test/resize";
 import {
   ActionRow,
   FullActionRow,
+  MarkedBar,
   type Action,
   type ActionGroups,
 } from "./actions";
 
+const layout = withScreenSize(1000);
+
 afterEach(cleanup);
+
+/** Gives a part's copies the widths its stages need, and the part `width`. */
+function sized(part: Element | null, width: number, needs: readonly number[]) {
+  const copies = [...(part?.lastElementChild?.children ?? [])];
+  expect(copies).toHaveLength(needs.length);
+  copies.forEach((copy, stage) => {
+    layout.resize(copy, needs[stage] ?? 0);
+  });
+  if (part) layout.resize(part, width);
+}
 
 function action(label: string, more: Partial<Action> = {}): Action {
   return { id: label, label, run: () => undefined, ...more };
@@ -133,20 +146,9 @@ test("an action the context's mode will refuse says so and still runs, so that t
   );
 });
 
-function layOut(width: number, needs: readonly number[]) {
-  const sized = (element: Element, value: number) => {
-    Object.defineProperty(element, "clientWidth", {
-      configurable: true,
-      value,
-    });
-  };
-  sized(toolbar(), width);
-  for (const copy of document.querySelectorAll("[data-stage]"))
-    sized(copy, needs[Number(copy.getAttribute("data-stage"))] ?? 0);
-  act(() => {
-    resize();
-  });
-}
+const layOut = (width: number) => {
+  sized(toolbar(), width, [300, 250, 220, 190, 160]);
+};
 
 const forms = () =>
   buttons()
@@ -161,32 +163,31 @@ const forms = () =>
 
 test("as the row narrows the keys go first, then the labels from the last pinned back, and a stage comes back only with 16 px to spare", () => {
   render(<ActionRow label="Pod actions" actions={pod()} />);
-  const needs = [300, 250, 220, 190, 160];
-  layOut(320, needs);
+  layOut(301);
   expect(forms()).toEqual(["keys", "keys", "keys"]);
-  layOut(299, needs);
+  layOut(300);
   expect(forms()).toEqual(["label", "label", "label"]);
-  layOut(315, needs);
+  layOut(316);
   expect(forms()).toEqual(["label", "label", "label"]);
-  layOut(316, needs);
+  layOut(317);
   expect(forms()).toEqual(["keys", "keys", "keys"]);
-  layOut(249, needs);
+  layOut(250);
   expect(forms()).toEqual(["label", "label", "icon"]);
-  layOut(200, needs);
+  layOut(200);
   expect(forms()).toEqual(["label", "icon", "icon"]);
-  layOut(150, needs);
+  layOut(150);
   expect(forms()).toEqual(["icon", "icon", "icon"]);
-  layOut(205, needs);
+  layOut(206);
   expect(forms()).toEqual(["icon", "icon", "icon"]);
-  layOut(206, needs);
+  layOut(207);
   expect(forms()).toEqual(["label", "icon", "icon"]);
-  layOut(400, needs);
+  layOut(400);
   expect(forms()).toEqual(["keys", "keys", "keys"]);
 });
 
 test("an icon alone says its label and keys in its tooltip", () => {
   render(<ActionRow label="Pod actions" actions={pod()} />);
-  layOut(150, [300, 250, 220, 190, 160]);
+  layOut(150);
   const forward = within(toolbar()).getByRole("button", { name: "Forward" });
   act(() => {
     forward.focus();
@@ -201,8 +202,7 @@ test("a button is named by its label whatever it shows beside it: its keys are a
       actions={pod({ Logs: { shortcut: "Control+L" } })}
     />,
   );
-  const needs = [300, 250, 220, 190, 160];
-  layOut(320, needs);
+  layOut(320);
   expect(button(0)).toHaveAccessibleName("Logs");
   expect(button(0).hasAttribute("aria-label")).toBe(false);
   expect(button(0).querySelector("kbd")?.getAttribute("aria-hidden")).toBe(
@@ -210,7 +210,7 @@ test("a button is named by its label whatever it shows beside it: its keys are a
   );
   expect(button(0).getAttribute("aria-keyshortcuts")).toBe("Control+L");
 
-  layOut(150, needs);
+  layOut(150);
   expect(button(0)).toHaveAccessibleName("Logs");
   expect(button(0).hasAttribute("aria-label")).toBe(false);
   expect(button(0).textContent).toBe("");
@@ -346,4 +346,75 @@ test("a disabled action of the full row keeps its place, says why and does nothi
   );
   fireEvent.click(shell);
   expect(run).not.toHaveBeenCalled();
+});
+
+describe("the bar over marked rows", () => {
+  const run = vi.fn();
+  const bar = () => screen.getByRole("toolbar", { name: "Marked rows" });
+  const shown = () => bar().textContent;
+  const behindMore = () => {
+    fireEvent.pointerDown(within(bar()).getByRole("button", { name: "More" }), {
+      button: 0,
+      ctrlKey: false,
+    });
+    const items = screen.getAllByRole("menuitem");
+    return items.map(({ textContent }) => textContent);
+  };
+  const room = (width: number) => {
+    sized(bar().parentElement, width, [500, 400, 350, 300, 250, 200]);
+  };
+  const marked = () =>
+    render(
+      <MarkedBar
+        count={1200}
+        actions={[
+          [action("Copy", { keys: "C" })],
+          [action("Sync", { pinned: true }), action("Refresh", { run })],
+          [action("Delete", { keys: "D", danger: true, pinned: true })],
+        ]}
+      />,
+    );
+
+  test("the keys go first, then the actions go into More from the last one back, the pinned ones after the others, and each comes back in its place", () => {
+    marked();
+    room(501);
+    expect(shown()).toBe("1,200 markedCopyCSyncRefreshDeleteD");
+    room(500);
+    expect(shown()).toBe("1,200 markedCopySyncRefreshDelete");
+    room(400);
+    expect(shown()).toBe("1,200 markedCopySyncDeleteMore");
+    room(350);
+    expect(shown()).toBe("1,200 markedSyncDeleteMore");
+    room(300);
+    expect(shown()).toBe("1,200 markedSyncMore");
+    room(100);
+    expect(shown()).toBe("1,200 markedMore");
+    room(501);
+    expect(shown()).toBe("1,200 markedCopySyncRefreshDelete");
+    room(517);
+    expect(shown()).toBe("1,200 markedCopyCSyncRefreshDeleteD");
+  });
+
+  test("what is behind More keeps its groups and runs from there", async () => {
+    marked();
+    room(100);
+    expect(behindMore()).toEqual(["CopyC", "Sync", "Refresh", "DeleteD"]);
+    expect(screen.getAllByRole("separator")).toHaveLength(2);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Refresh" }));
+    await act(() => Promise.resolve());
+    expect(run).toHaveBeenCalledOnce();
+  });
+
+  test("it is one tab stop, and the arrows move along its buttons to More", () => {
+    marked();
+    room(350);
+    const buttons = within(bar()).getAllByRole("button");
+    expect(buttons.map(({ tabIndex }) => tabIndex)).toEqual([0, -1, -1]);
+    act(() => {
+      buttons[0]?.focus();
+    });
+    fireEvent.keyDown(buttons[0] ?? bar(), { key: "End" });
+    expect(document.activeElement).toBe(buttons[2]);
+    expect(buttons[2]).toHaveAccessibleName("More");
+  });
 });

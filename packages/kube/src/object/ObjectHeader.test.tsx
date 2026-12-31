@@ -379,6 +379,7 @@ test("a copy of the second line draws its age again only where the age's range c
 
 test("the hidden copies are drawn again only for another name or place, not for every render of the header", () => {
   const header = drawn();
+  header.title(TITLE, 150);
   const read = vi.spyOn(window, "getComputedStyle");
   header.draw();
   const inCopies = (target: Element) => target.closest("[inert]") !== null;

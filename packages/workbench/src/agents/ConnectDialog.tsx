@@ -59,7 +59,7 @@ function Naming({
   ) : undefined;
   return (
     <ConfirmDialog
-      wide
+      width="wide"
       question="Connect an agent to Twigo?"
       consequences={[
         "Twigo makes an id for it, which the agent's command carries. It reads nothing until you grant it a context.",
@@ -119,7 +119,7 @@ function Snippets({ made }: { made: Made }) {
   const snippet = made.snippets.find((each) => each.agent === shown) ?? first;
   return (
     <ConfirmDialog
-      wide
+      width="wide"
       question={`${made.label} is ready to connect`}
       consequences={[ID_WORDS]}
       choices={[]}

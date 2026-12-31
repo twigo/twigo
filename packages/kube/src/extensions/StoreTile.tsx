@@ -2,7 +2,7 @@ import { Button } from "@twigo/ui";
 import { Held } from "@twigo/workbench";
 import type { Listed } from "./entries";
 import { Glow, Logo } from "./Logo";
-import { InstalledMark, Opener } from "./parts";
+import { InstalledMark, Opener, WritesMark } from "./parts";
 import type { Page } from "./usePage";
 
 /** One that the store offers for another cluster: what it tells, and Install. The whole tile opens its page. */
@@ -47,6 +47,7 @@ export function StoreTile({ entry, page }: { entry: Listed; page: Page }) {
           </Opener>
         </h3>
         <p className="line-clamp-2 text-xs text-support">{about.summary}</p>
+        <WritesMark about={about} />
       </div>
     </article>
   );

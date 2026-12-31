@@ -3,6 +3,7 @@ import { ShieldAlert } from "lucide-react";
 import type { DeniedPlugin, ExecPlugin, ReviewedPlugin } from "@twigo/protocol";
 import {
   Button,
+  Checkbox,
   Dialog,
   DialogContent,
   DialogDescription,
@@ -122,9 +123,8 @@ export function ReviewDialog() {
           {review.map(({ plugin, contexts }: ReviewedPlugin) => (
             <li key={plugin.digest}>
               <label className="flex cursor-pointer items-start gap-2">
-                <input
-                  type="checkbox"
-                  className="mt-2.5 accent-brand-fill"
+                <Checkbox
+                  className="mt-2.5"
                   checked={chosen.has(plugin.digest)}
                   onChange={() => {
                     toggle(plugin.digest);

@@ -11,8 +11,9 @@ use cel::context::VariableResolver;
 use cel::objects::Map;
 use cel::{Context, ExecutionError, Interrupt, Value as Computed};
 use nix::time::{ClockId, clock_gettime};
+use serde_json::Value as Json;
 
-use crate::expression::{ENV, Expression};
+use crate::expression::{self, ENV, Expression, Used};
 use crate::fault::{Fault, one_line};
 use crate::page;
 use crate::template::{Entry, Part, Template};
@@ -21,8 +22,8 @@ use crate::template::{Entry, Part, Template};
 pub(crate) struct Variable {
     pub name: String,
     pub template: Template,
-    /// The variables its expressions read, by their place in the kind's list.
-    pub uses: Vec<usize>,
+    /// What its expressions read.
+    pub used: Used,
 }
 
 /// How deep a variable's value may nest. Each may build on another, and what reads a value
@@ -66,6 +67,8 @@ pub(crate) struct Evaluation<'a> {
     variables: &'a [Variable],
     /// What failed in each variable that has been evaluated, nothing where it came out.
     evaluated: Vec<Option<Vec<Fault>>>,
+    /// What failed in each input of the action, none where it came out.
+    inputs: Vec<Option<Vec<Fault>>>,
     /// The time ran out: nothing more is evaluated, and nothing more is said.
     spent: bool,
     /// An evaluation ran out of its time or of its steps.
@@ -93,6 +96,7 @@ impl<'a> Evaluation<'a> {
             allowance,
             variables,
             evaluated: vec![None; variables.len()],
+            inputs: Vec::new(),
             spent: false,
             over_budget: false,
             failures: 0,
@@ -102,6 +106,38 @@ impl<'a> Evaluation<'a> {
 
     pub(crate) fn bind(&mut self, name: &str, value: Box<dyn Val + 'a>) {
         self.context.add_variable_as_val(name, value);
+    }
+
+    /// Gives the expressions that follow the action's next input as `inputs.<name>`, or what
+    /// failed in it for those that read it to say, nothing where the input itself says it.
+    pub(crate) fn input(&mut self, name: &str, value: Result<&Json, Vec<Fault>>) {
+        let bound = value.and_then(|value| {
+            Computed::try_from(expression::bind(value).as_ref())
+                .and_then(Box::<dyn Val>::try_from)
+                .map_err(|error| vec![Fault::new(format!("inputs.{name}"), error.to_string())])
+        });
+        self.inputs.push(match bound {
+            Ok(value) => {
+                self.context
+                    .add_variable_as_val(format!("inputs.{name}"), value);
+                None
+            }
+            Err(faults) => Some(faults),
+        });
+    }
+
+    /// What `run` gives and what failed in it, which `faults` then does not say; but the time that
+    /// ran out is theirs to say.
+    pub(crate) fn apart<T>(&mut self, run: impl FnOnce(&mut Self) -> T) -> (T, Vec<Fault>) {
+        let (faults, failures) = (mem::take(&mut self.faults), self.failures);
+        let result = run(self);
+        let own = mem::replace(&mut self.faults, faults);
+        self.failures = failures;
+        if self.spent {
+            self.faults.extend(own);
+            return (result, Vec::new());
+        }
+        (result, own)
     }
 
     /// The template as `decode` takes it; none where either failed.
@@ -139,9 +175,8 @@ impl<'a> Evaluation<'a> {
                 Some(Computed::String(Arc::new(text)))
             }
             Template::List(entries) => {
-                let before = self.failures;
-                let items = self.entries(entries, item, at, Evaluation::render);
-                (self.failures == before).then(|| Computed::List(Arc::new(items)))
+                let items = self.every(entries, item, at, Evaluation::render)?;
+                Some(Computed::List(Arc::new(items)))
             }
             Template::Map(fields) => {
                 let mut map = HashMap::new();
@@ -152,6 +187,19 @@ impl<'a> Evaluation<'a> {
                 Some(Computed::Map(Map::from(map)))
             }
         }
+    }
+
+    /// [`Evaluation::entries`], none where one of them failed.
+    pub(crate) fn every<T, U>(
+        &mut self,
+        entries: &[Entry<T>],
+        item: Option<&dyn Val>,
+        at: &str,
+        take: impl FnMut(&mut Self, &T, Option<&dyn Val>, &str) -> Option<U>,
+    ) -> Option<Vec<U>> {
+        let before = self.failures;
+        let taken = self.entries(entries, item, at, take);
+        (self.failures == before).then_some(taken)
     }
 
     /// What `take` makes of each entry of the list at `at`: of each element of its `each`, where
@@ -167,7 +215,7 @@ impl<'a> Evaluation<'a> {
         for (index, entry) in entries.iter().enumerate() {
             let at = format!("{at}[{index}]");
             let Some(each) = &entry.each else {
-                if self.holds(entry, item, &at) {
+                if self.is_there(entry, item, &at) {
                     taken.extend(take(self, &entry.body, item, &at));
                 }
                 continue;
@@ -187,7 +235,7 @@ impl<'a> Evaluation<'a> {
                 let Some(element) = self.said(element, &place) else {
                     continue;
                 };
-                if self.holds(entry, Some(element.as_ref()), &at) {
+                if self.is_there(entry, Some(element.as_ref()), &at) {
                     taken.extend(take(self, &entry.body, Some(element.as_ref()), &at));
                 }
             }
@@ -195,14 +243,31 @@ impl<'a> Evaluation<'a> {
         taken
     }
 
-    fn holds<T>(&mut self, entry: &Entry<T>, item: Option<&dyn Val>, at: &str) -> bool {
-        let Some(when) = &entry.when else {
-            return true;
-        };
-        let at = format!("{at}.when");
-        self.evaluate(when, item, &at)
-            .and_then(|value| self.said(page::boolean(&value), &at))
-            .unwrap_or(false)
+    fn is_there<T>(&mut self, entry: &Entry<T>, item: Option<&dyn Val>, at: &str) -> bool {
+        entry
+            .when
+            .as_ref()
+            .is_none_or(|when| self.holds(when, item, &format!("{at}.when")))
+    }
+
+    /// Whether the expression gives true; one that fails does not.
+    pub(crate) fn holds(
+        &mut self,
+        expression: &Expression,
+        item: Option<&dyn Val>,
+        at: &str,
+    ) -> bool {
+        self.truth(expression, item, at).unwrap_or(false)
+    }
+
+    pub(crate) fn truth(
+        &mut self,
+        expression: &Expression,
+        item: Option<&dyn Val>,
+        at: &str,
+    ) -> Option<bool> {
+        let value = self.evaluate(expression, item, at)?;
+        self.said(page::boolean(&value), at)
     }
 
     pub(crate) fn evaluate(
@@ -245,24 +310,26 @@ impl<'a> Evaluation<'a> {
         expression.program.execute(&scope)
     }
 
-    /// The fault of an expression, or, where it read a variable that did not come out, that
-    /// variable's: a name was checked as the file was read, so only such a one is not there.
+    /// The fault of an expression, or, where it read a variable or an input that did not come out,
+    /// that one's: a name was checked as the file was read, so only such a one is not there.
     fn failed(&mut self, expression: &Expression, error: &ExecutionError, at: &str) {
-        let faults: Vec<_> = match error {
-            ExecutionError::UndeclaredReference(_) => expression
-                .variables
-                .iter()
-                .filter_map(|&variable| self.evaluated[variable].clone())
-                .flatten()
-                .collect(),
-            _ => Vec::new(),
-        };
-        if faults.is_empty() {
-            self.fail(at, &error.to_string());
-        } else {
-            self.failures += 1;
-            faults.into_iter().for_each(|fault| self.report(fault));
+        if matches!(error, ExecutionError::UndeclaredReference(_)) {
+            let variables = expression.variables.iter();
+            let variables = variables.filter_map(|&index| match self.evaluated[index].as_deref() {
+                Some([]) | None => None,
+                Some(faults) => Some(faults),
+            });
+            let inputs = expression.inputs.iter();
+            let inputs = inputs.filter_map(|&index| self.inputs[index].as_deref());
+            let unread: Vec<&[Fault]> = variables.chain(inputs).collect();
+            if !unread.is_empty() {
+                let faults = unread.concat();
+                self.failures += 1;
+                faults.into_iter().for_each(|fault| self.report(fault));
+                return;
+            }
         }
+        self.fail(at, &error.to_string());
     }
 
     /// Evaluates the variable, and first what it uses, the first time it is asked for. The
@@ -274,7 +341,7 @@ impl<'a> Evaluation<'a> {
         while let Some(&next) = pending.last() {
             if self.evaluated[next].is_none() {
                 let before = pending.len();
-                let uses = variables[next].uses.iter().copied();
+                let uses = variables[next].used.variables.iter().copied();
                 pending.extend(uses.filter(|&used| self.evaluated[used].is_none()));
                 if pending.len() > before {
                     continue;
@@ -289,18 +356,11 @@ impl<'a> Evaluation<'a> {
     /// not need it, as after `has(object.status) ?`.
     fn compute(&mut self, variable: &Variable, index: usize) {
         let at = format!("variables.{}", variable.name);
-        let (faults, failures) = (mem::take(&mut self.faults), self.failures);
-        let value = self
-            .render(&variable.template, None, &at)
-            .and_then(|value| self.said(shallow(value, DEPTH), &at))
-            .and_then(|value| self.said(Box::<dyn Val>::try_from(value), &at));
-        let own = mem::replace(&mut self.faults, faults);
-        self.failures = failures;
-        if self.spent {
-            self.faults.extend(own);
-            self.evaluated[index] = Some(Vec::new());
-            return;
-        }
+        let (value, own) = self.apart(|evaluation| {
+            let value = evaluation.render(&variable.template, None, &at)?;
+            let value = evaluation.said(shallow(value, DEPTH), &at)?;
+            evaluation.said(Box::<dyn Val>::try_from(value), &at)
+        });
         self.evaluated[index] = Some(own);
         if let Some(value) = value {
             self.context

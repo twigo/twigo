@@ -27,7 +27,8 @@ pub(crate) async fn protection(
         done,
     } = words(&context, &planned);
     Ok(Planned {
-        command: command(change),
+        command: command(change).into(),
+        dry_run: None,
         target: context.clone(),
         question,
         confirm,

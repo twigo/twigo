@@ -154,3 +154,24 @@
     mask: var(--glyph) center / contain no-repeat;
   }
 }
+
+/* Shades the edge of a scroller behind which there is more. The shades stay
+   while two covers scroll with what it holds, and lie over them where that
+   ends. The covers are of the surface under it, a popover's unless
+   --scroll-surface names another. */
+@utility scroll-shade {
+  --cover: var(--scroll-surface, var(--popover));
+  background-image:
+    linear-gradient(var(--cover) 30%, transparent),
+    linear-gradient(transparent, var(--cover) 70%),
+    linear-gradient(var(--scroll-shade), transparent),
+    linear-gradient(transparent, var(--scroll-shade));
+  background-position: top, bottom, top, bottom;
+  background-size:
+    100% 28px,
+    100% 28px,
+    100% 14px,
+    100% 14px;
+  background-repeat: no-repeat;
+  background-attachment: local, local, scroll, scroll;
+}

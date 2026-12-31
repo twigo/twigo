@@ -15,3 +15,12 @@ page:
               namespace: fleet
               name: in-memory
             text: in-memory
+actions:
+  pause:
+    note: >-
+      Until it is resumed, Cluster API makes, replaces and removes none of its
+      machines.
+    destructive: false
+    patch:
+      spec:
+        paused: true

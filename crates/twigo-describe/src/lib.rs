@@ -42,10 +42,10 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use twigo_extension::Extensions;
+use twigo_extension::{Extensions, Reader};
 pub use twigo_ipc::Printed;
 use twigo_ipc::{
-    Block, Condition, EventList, Field, Finding, Header, Overview, Section, Span, Tone,
+    ActionRef, Block, Condition, EventList, Field, Finding, Header, Overview, Section, Span, Tone,
     Value as Shown, Vital,
 };
 use twigo_kinds::{Resource, group_version};
@@ -82,8 +82,9 @@ pub struct Input<'a> {
     pub extensions: &'a Extensions,
     /// The time the extensions' expressions see as `now`.
     pub now: jiff::Timestamp,
-    /// Whether an MCP client reads the page, so that an expression sees what is masked for one.
-    pub agent: bool,
+    /// Whom the extensions say it to: an expression sees for an MCP client what is masked for one,
+    /// and only a person at the object's own page is offered what can be done with it.
+    pub reader: Reader,
 }
 
 /// The pods of one controller, by its uid: those that fail or wait, as the Status the pod list
@@ -164,6 +165,8 @@ pub(crate) struct Described {
     pub metadata: Vec<Field>,
     /// Its labels are in a section of the describer's, not in Metadata.
     pub labels_apart: bool,
+    /// What an extension says can be done with the object now.
+    pub actions: Vec<ActionRef>,
 }
 
 struct Describer {
@@ -334,6 +337,7 @@ pub fn describe(input: Input<'_>) -> Overview {
         node,
         mut metadata,
         labels_apart,
+        mut actions,
     } = described;
     let mut added = spoken.described;
     if !leads {
@@ -350,6 +354,7 @@ pub fn describe(input: Input<'_>) -> Overview {
     let own_found = findings.len();
     findings.append(&mut added.findings);
     vitals.append(&mut added.vitals);
+    actions.append(&mut added.actions);
     explained.append(&mut added.explained);
     metadata.append(&mut spoken.unwritten);
     let worst = layout::worst(&findings);
@@ -418,6 +423,7 @@ pub fn describe(input: Input<'_>) -> Overview {
             printed: input.printed.to_vec(),
             sentence,
             vitals,
+            actions,
         },
         sections,
     }

@@ -108,6 +108,7 @@ serde_json_path = "0.7.2"
 # kube 5's version, so the tree carries one YAML parser.
 serde-saphyr = "3.0.0"
 shlex = "2.0.1"
+similar = { version = "3.3.0", default-features = false, features = ["std"] }
 subtle = "2.6.1"
 tauri = "2.13.0"
 tauri-build = "2.8.0"

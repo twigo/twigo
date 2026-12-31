@@ -7,7 +7,7 @@ import {
 } from "react";
 import { CircleAlert } from "lucide-react";
 import { isHelmList, type Resource } from "@twigo/protocol";
-import { ActionBar, EmptyState, GridSkeleton, useWidth } from "@twigo/ui";
+import { EmptyState, GridSkeleton, MarkedBar, useWidth } from "@twigo/ui";
 import {
   useChanges,
   useClusterLine,
@@ -21,7 +21,7 @@ import { STREAM_NEEDS_CREATE, useStreamNeedsCreate } from "../exec/streamVerbs";
 import {
   CAPABILITY_PREFIXES,
   CURSOR_REST_MS,
-  MARKED_DELETE,
+  MARKED_PREFIXES,
   type Asked,
 } from "../capabilities";
 import { rowState } from "../rowState";
@@ -172,13 +172,31 @@ function Loaded({
     contexts,
   ]);
   const marks = selection.marks(uri);
+  const referencedMarked = MARKED_PREFIXES.flatMap((prefix) =>
+    commands.referenced(prefix),
+  );
+  const markedKeys = JSON.stringify(referencedMarked);
   const marked = JSON.stringify(
     [...marks].map((id) => objectOfRow(id, resource.namespaced)),
   );
   useEffect(() => {
-    const objects = JSON.parse(marked) as Asked[];
-    capabilities.askMarked(uri, input.space, resource.gvr, objects, contexts);
-  }, [capabilities, uri, input.space, resource.gvr, marked, contexts]);
+    capabilities.askMarked(
+      uri,
+      input.space,
+      resource.gvr,
+      JSON.parse(marked) as Asked[],
+      JSON.parse(markedKeys) as string[],
+      contexts,
+    );
+  }, [
+    capabilities,
+    uri,
+    input.space,
+    resource.gvr,
+    marked,
+    markedKeys,
+    contexts,
+  ]);
   const [open, setOpen] = useState(selected?.reveal === true);
   const [revealed, setRevealed] = useState(selected);
   if (selected !== revealed) {
@@ -233,7 +251,10 @@ function Loaded({
     ...kindKeys(subject),
     ...capabilities.values(uri, referenced),
     ...rowState(subject, selected && cellsOf(selected)),
-    [MARKED_DELETE]: capabilities.marked(uri),
+    "marked.group": resource.gvr.group,
+    "marked.kind": resource.kind,
+    "marked.statusServed": resource.subresources.includes("status"),
+    ...capabilities.marked(uri, referencedMarked),
   });
   useEffect(() => {
     if (!wrapper) return;
@@ -277,21 +298,10 @@ function Loaded({
           }}
         />
         {marks.size > 0 && (
-          <div className="absolute bottom-3 left-1/2 z-[5] -translate-x-1/2">
-            <ActionBar
-              actions={workbench.actions(
-                "resource/marked",
-                keys.lookup(wrapper),
-              )}
-            >
-              <span className="px-2 tabular-nums">
-                <span className="font-semibold">
-                  {marks.size.toLocaleString("en")}
-                </span>{" "}
-                marked
-              </span>
-            </ActionBar>
-          </div>
+          <MarkedBar
+            count={marks.size}
+            actions={workbench.actions("resource/marked", keys.lookup(wrapper))}
+          />
         )}
       </div>
       {open &&

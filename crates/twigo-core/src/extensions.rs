@@ -18,8 +18,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use tokio::sync::watch;
 use twigo_extension::{Extension, Extensions, Fault};
 use twigo_ipc::{
-    ErrorCode, ExtensionAbout, ExtensionFile, ExtensionKind, ExtensionPlace, IpcError,
-    OfferedExtension,
+    ErrorCode, ExtensionAbout, ExtensionAction, ExtensionFile, ExtensionKind, ExtensionPlace,
+    IpcError, OfferedExtension,
 };
 use twigo_kube::client::ProxyEnv;
 use twigo_kube::files::{Follow, Read, Settling, Watch};
@@ -419,6 +419,19 @@ fn about(extension: &Extension) -> ExtensionAbout {
             group: place.group.clone(),
             title: place.title.clone(),
         }),
+        actions: kind
+            .actions
+            .iter()
+            .map(|action| ExtensionAction {
+                name: action.name.clone(),
+                title: action.title.clone(),
+                icon: action.icon,
+                pinned: action.pinned,
+                many: action.many,
+                asks: action.asks(),
+                writes: action.writes.clone(),
+            })
+            .collect(),
     });
     ExtensionAbout {
         title: extension.title.clone(),

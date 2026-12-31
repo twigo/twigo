@@ -7,8 +7,8 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::{
-    DebugRights, DebugSession, Environment, Gvr, HelmPart, IpcError, Mode, Namespaces, ObjectRef,
-    PreviewId, ShellKind, ShellTarget, SubscriptionId,
+    ActionRequest, DebugRights, DebugSession, Environment, Gvr, HelmPart, IpcError, Mode,
+    Namespaces, ObjectRef, PreviewId, ShellKind, ShellTarget, SubscriptionId,
 };
 
 /// An object of a space, by its resource as discovery names it.
@@ -87,6 +87,9 @@ pub enum PlanRequest {
     /// Rolls a Deployment, a StatefulSet or a DaemonSet back to the revision
     /// a preview dry-ran, as `kubectl rollout undo --to-revision` does.
     Rollback { space: String, preview: PreviewId },
+    /// Does with objects of one kind what an extension says can be done with
+    /// them (ARCHITECTURE 5.3).
+    Extension(ActionRequest),
     /// Opens a shell in a container or attaches to its main process, as
     /// `kubectl exec -it` and `kubectl attach -it` do.
     Shell {
@@ -148,7 +151,8 @@ pub struct Plan {
     pub question: String,
     /// What the confirming button says: `Delete pod`.
     pub confirm: String,
-    /// Whether it takes something away for good, which its button shows.
+    /// Whether it takes something away for good, grants rights or registers a
+    /// server, which its button shows.
     pub destructive: bool,
     /// What follows, a sentence each.
     pub consequences: Vec<String>,
@@ -156,10 +160,54 @@ pub struct Plan {
     /// to them.
     pub affected: Vec<Affected>,
     /// The kubectl or helm command that does the same; none for what only
-    /// Twigo does, such as a change of a context's mode.
+    /// Twigo does, such as a change of a context's mode, and for an action of
+    /// an extension on more objects than a person would paste lines for.
     pub command_line: Option<String>,
     /// What a toast says while it counts down or runs: `Deleting pod web-1`.
     pub doing: String,
+    /// What the server's dry run of its writes answered; none for a command
+    /// whose plan makes none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub dry_run: Option<DryRun>,
+}
+
+/// What the API server says a plan's writes come to.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct DryRun {
+    /// One for each write.
+    pub changes: Vec<PlanChange>,
+    /// What the server warns of, each once.
+    pub warnings: Vec<String>,
+}
+
+/// What one write does to its object.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct PlanChange {
+    /// The object it changes or makes, by the name its `generateName` starts
+    /// where the server picks the rest.
+    pub object: ObjectRef,
+    /// It makes the object, and otherwise changes one.
+    pub creates: bool,
+    /// What changes in it as YAML, each field under those that hold it, and
+    /// nothing of what stays; a new object whole.
+    pub lines: Vec<ChangedLine>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct ChangedLine {
+    pub mark: LineMark,
+    /// With its indentation.
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum LineMark {
+    /// It holds what changes.
+    Kept,
+    Removed,
+    Added,
 }
 
 /// The context a plan acts on, with its type and mode as it was planned.

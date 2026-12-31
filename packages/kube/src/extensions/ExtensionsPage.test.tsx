@@ -9,6 +9,7 @@ import {
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type {
   Extension,
+  ExtensionKind,
   ExtensionPreview,
   PreviewRow,
   RowHealth,
@@ -21,8 +22,10 @@ import {
 import { notify } from "@twigo/ui";
 import type { Workbench } from "@twigo/workbench";
 import {
+  action,
   held,
   installing,
+  JOB,
   mountKube,
   offered,
   spoken,
@@ -806,4 +809,54 @@ test("with no space open the command says it needs one and offers to show the fo
   if (!action || !("run" in action)) throw new Error("no action");
   act(action.run);
   expect(fake.requests("extensions_reveal")).toEqual([null]);
+});
+
+const WRITES: ExtensionKind = {
+  ...MACHINE,
+  actions: [
+    action("pause", "Pause"),
+    action("approve", "Approve", { writes: { what: "status" } }),
+  ],
+};
+const COPIES: ExtensionKind = {
+  ...MACHINE,
+  actions: [...WRITES.actions, action("backup", "Back Up", { writes: JOB })],
+};
+
+const fact = (element: HTMLElement, title: string) =>
+  within(element).getByText(title).closest("li")?.textContent;
+
+test("an extension that writes says so before it is installed: what it changes and creates, each once, with its actions", async () => {
+  const fake = installing([], scripted(), [
+    offered("copies", [COPIES], { title: "Copies" }),
+    offered("stages", [STAGE], { title: "Stage reader" }),
+  ]);
+  const { element } = await page(fake);
+  expect(card(element, "Copies").textContent).toContain("Can make changes");
+  expect(card(element, "Stage reader").textContent).not.toContain(
+    "Can make changes",
+  );
+
+  await press(element, "Copies");
+  expect(fact(element, "Can change Machines")).toBe(
+    "Can change Machines Pause, Approve",
+  );
+  expect(fact(element, "Can create Jobs")).toBe("Can create Jobs Back Up");
+});
+
+test("an update that may write more than what is installed says what", async () => {
+  const fake = installing(
+    [used("copies", [WRITES], { title: "Copies" })],
+    scripted(),
+    [offered("copies", [COPIES], { title: "Copies", version: "0.2.0" })],
+  );
+  const { element } = await page(fake);
+  expect(card(element, /^Copies/).textContent).toContain(
+    "0.2.0 is out, which can also create Jobs",
+  );
+  await press(element, "Copies");
+  expect(element.textContent).toContain(
+    "0.2.0 is out, which can also create Jobs",
+  );
+  expect(within(element).queryByText("Can create Jobs")).toBeNull();
 });

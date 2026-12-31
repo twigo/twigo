@@ -324,7 +324,7 @@ fn cell(batch: &ObjectBatch, section: &str, row: usize, column: &str) -> Option<
     section.blocks.iter().find_map(|block| match block {
         Block::Table { columns, rows } => {
             let at = columns.iter().position(|name| name == column)?;
-            match rows.get(row)?.get(at)? {
+            match rows.get(row)?.cells.get(at)? {
                 Value::Text { text } | Value::Code { text } | Value::Toned { text, .. } => {
                     Some(text.clone())
                 }

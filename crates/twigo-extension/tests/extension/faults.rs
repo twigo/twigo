@@ -261,6 +261,426 @@ fn a_fault_says_where_it_is_and_what_is_wrong() {
     }
 }
 
+/// A kind whose one action has `fields`, beside its patch where it writes nothing itself.
+fn action(fields: &str) -> String {
+    let writes = fields.contains("patch:") || fields.contains("create:");
+    let patch = if writes { "" } else { "\n    patch: { a: 1 }" };
+    let fields = fields.replace('\n', "\n    ");
+    widget_file(&format!(
+        "variables:\n  v: 1\nactions:\n  - name: act\n    title: Act\n    {fields}{patch}"
+    ))
+}
+
+fn inputs(inputs: &str) -> String {
+    action(&format!("inputs:\n{inputs}"))
+}
+
+#[test]
+fn a_fault_of_an_action_says_where_it_is_and_what_is_wrong() {
+    const METADATA: &str =
+        "a patch holds `labels` and `annotations` of `metadata`, and nothing else";
+    let cases = [
+        (
+            action("").replace("name: act", "name: my-act"),
+            "name",
+            "is not a name, which is written as a variable's",
+        ),
+        (
+            action("").replace("title: Act", "title: \"Act on ${object.metadata.name}\""),
+            "title",
+            "is the same for every object, so it holds no `${…}`",
+        ),
+        (
+            action("icon: rocket"),
+            "icon",
+            "\"rocket\" is not sync, restart, back, stop, pause, resume, create, edit, approve, upgrade, archive or key",
+        ),
+        (
+            action("when: \"${user.username == 'ann'}\""),
+            "when",
+            "`user` is not seen here",
+        ),
+        (
+            action("when: \"${inputs.a}\"\ninputs:\n  - { name: a, title: A, flag: true }"),
+            "when",
+            "`inputs` is not seen here",
+        ),
+        (
+            action("note: \"${inputs.a}\""),
+            "note",
+            "there is no input `a`",
+        ),
+        (
+            action("note: \"${inputs}\""),
+            "note",
+            "an input is read by its name, as `inputs.<name>`",
+        ),
+        (
+            action("destructive: always"),
+            "destructive",
+            "a string is not true or false",
+        ),
+        (
+            action("patch: { a: 1 }\ncreate: { apiVersion: v1, kind: Pod, metadata: { name: a } }"),
+            "",
+            "has a `patch` or a `create`, one of the two",
+        ),
+        (
+            action("patch: { apiVersion: v2 }"),
+            "patch.apiVersion",
+            "says which object it is, and a patch is of the object it is on",
+        ),
+        (
+            action("patch: { status: { a: 1 }, spec: { a: 1 } }"),
+            "patch.status",
+            "is a write of its own, so nothing else stands beside it",
+        ),
+        (
+            action("patch: { metadata: { labels: {}, finalizers: [] } }"),
+            "patch.metadata.finalizers",
+            METADATA,
+        ),
+        (
+            action("patch: { metadata: null }"),
+            "patch.metadata",
+            METADATA,
+        ),
+        (
+            action("patch: { a: \"${created.metadata.name}\" }"),
+            "patch.a",
+            "`created` is not seen here",
+        ),
+        (
+            action("follow: { done: \"${has(created.status)}\" }"),
+            "follow.done",
+            "`created` is not seen here",
+        ),
+        (
+            action("follow: { done: finished }"),
+            "follow.done",
+            "is written as one `${…}`",
+        ),
+        (
+            action("create: { apiVersion: v1, kind: Secret, metadata: { name: a } }"),
+            "create",
+            "no extension writes a Secret",
+        ),
+        (
+            action("create: { apiVersion: v1, kind: \"${object.kind}\", metadata: { name: a } }"),
+            "create.kind",
+            "is written out, so that what an extension creates is known",
+        ),
+        (
+            action("create: { apiVersion: v1/../x, kind: Pod, metadata: { name: a } }"),
+            "create.apiVersion",
+            "is not a version",
+        ),
+        (
+            action("create: { apiVersion: v1, kind: Pod, metadata: { labels: {} } }"),
+            "create.metadata",
+            "has a `name` or a `generateName`",
+        ),
+        (
+            inputs("  - { name: \"\", title: A, text: a }"),
+            "inputs[0].name",
+            "is not a name that `inputs.<name>` can read",
+        ),
+        (
+            inputs("  - { name: a, title: A, text: a }\n  - { name: a, title: B, text: b }"),
+            "inputs[1]",
+            "another input has this name",
+        ),
+        (
+            inputs("  - { name: a, title: A }"),
+            "inputs[0]",
+            "has one of `text`, `flag`, `choice` and `choices`",
+        ),
+        (
+            inputs("  - { name: a, title: A, text: a, flag: true }"),
+            "inputs[0]",
+            "has one of `text`, `flag`, `choice` and `choices`",
+        ),
+        (
+            inputs("  - { name: a, title: A, flag: true, required: true }"),
+            "inputs[0].required",
+            "is of a `text` and of `choices`, which can be left empty",
+        ),
+        (
+            inputs(
+                "  - { name: a, title: A, text: \"${inputs.b}\" }\n  - { name: b, title: B, text: b }",
+            ),
+            "inputs[0].text",
+            "the input `b` comes later",
+        ),
+        (
+            inputs("  - { name: a, title: A, text: \"${inputs.a}\" }"),
+            "inputs[0].text",
+            "the input `a` comes later",
+        ),
+        (
+            inputs(
+                "  - { name: a, title: A, choice: { options: [{ value: one, text: One }], default: two } }",
+            ),
+            "inputs[0].choice.default",
+            "\"two\" is none of its options",
+        ),
+        (
+            inputs(
+                "  - { name: a, title: A, choices: { options: [{ value: one, text: One }], default: [one, two] } }",
+            ),
+            "inputs[0].choices.default",
+            "\"two\" is none of its options",
+        ),
+        (
+            inputs("  - { name: a, title: A, choices: { options: \"${object.a}\", default: x } }"),
+            "inputs[0].choices.default",
+            "a string is not a list",
+        ),
+        (
+            inputs("  - { name: a, title: A, choice: { options: [{ value: null, text: X }] } }"),
+            "inputs[0].choice.options[0].value",
+            "null is what a choice holds where nothing is chosen",
+        ),
+    ];
+    for (yaml, at, message) in cases {
+        faulty(&yaml, at, message);
+    }
+}
+
+/// Holds the fault of the kind's one action to its place in it and its message.
+fn faulty(yaml: &str, at: &str, message: &str) {
+    let fault = read(yaml).expect_err(yaml);
+    let place = match at {
+        "" => "kinds[0].actions[0]".to_owned(),
+        at => format!("kinds[0].actions[0].{at}"),
+    };
+    assert_eq!(
+        (fault.at.as_deref(), fault.message.as_str()),
+        (Some(&*place), message),
+        "{yaml}"
+    );
+}
+
+#[test]
+fn a_title_is_a_few_words_that_all_show_and_not_the_dialogs_own() {
+    let long = "a".repeat(61);
+    let says = |title: &str| {
+        let title = serde_json::to_string(title).unwrap();
+        let act = action("").replace("title: Act", &format!("title: {title}"));
+        let input = inputs(&format!("  - {{ name: a, title: {title}, flag: true }}"));
+        let option = inputs(&format!(
+            "  - {{ name: a, title: A, choice: {{ options: [{{ value: 1, text: {title} }}] }} }}"
+        ));
+        let row = widget_file(&format!(
+            "actions: [{{ name: act, title: Act, patch: {{ a: 1 }} }}]\noverview: {{ sections: [{{ title: A, table: {{ columns: [B], rows: [{{ cells: [1], actions: [{{ action: act, title: {title} }}] }}] }} }}] }}"
+        ));
+        [
+            (act, "actions[0].title"),
+            (input, "actions[0].inputs[0].title"),
+            (option, "actions[0].inputs[0].choice.options[0].text"),
+            (row, "overview.sections[0].table.rows[0].actions[0].title"),
+        ]
+    };
+    for (title, message) in [
+        ("", "is empty"),
+        (" ", "is empty"),
+        (
+            "Sync\u{202e}",
+            "holds `\\u{202e}`, a character that does not show",
+        ),
+        (
+            "Sy\u{200b}nc",
+            "holds `\\u{200b}`, a character that does not show",
+        ),
+        ("Sync\nnow", "holds `\\n`, a character that does not show"),
+        (&long, "is longer than 60 characters"),
+        (
+            "\u{2800}",
+            "holds `\\u{2800}`, a character that does not show",
+        ),
+        ("Cancel", "is what the dialog's other button says"),
+        ("CANCEL …", "is what the dialog's other button says"),
+        ("✕ Cancel\u{a0}!", "is what the dialog's other button says"),
+    ] {
+        for (yaml, at) in says(title) {
+            let fault = read(&yaml).expect_err(&yaml);
+            assert_eq!(
+                fault.to_string(),
+                format!("kinds[0].{at}: {message}"),
+                "{yaml}"
+            );
+        }
+    }
+    for title in ["Cancel the Rollout", "Zurücksetzen auf „main“", &long[1..]] {
+        for (yaml, _) in says(title) {
+            read(&yaml).unwrap_or_else(|fault| panic!("{fault}\n{yaml}"));
+        }
+    }
+}
+
+#[test]
+fn a_follow_waits_for_nothing_that_the_plan_read_once() {
+    let follow = |fields: &str| {
+        action(&format!("follow: {{ {fields} }}")).replace(
+            "variables:",
+            "reads: { gadgets: { group: example.com, version: v1, resource: gadgets } }\n    variables:\n      far: \"${lists.gadgets.size()}\"\n      near: \"${vars.far + 1}\"",
+        )
+    };
+    const NEVER: &str = "reads `lists.gadgets`, which stays as the plan read it";
+    for (fields, at) in [
+        ("done: \"${lists.gadgets.size() == 0}\"", "follow.done"),
+        ("done: \"${vars.near == 1}\"", "follow.done"),
+        (
+            "done: \"${true}\", running: \"${vars.far} of 3\"",
+            "follow.running",
+        ),
+        (
+            "done: \"${true}\", failed: \"${lists.size() > 1 ? 'x' : ''}\"",
+            "follow.failed",
+        ),
+    ] {
+        faulty(&follow(fields), at, NEVER);
+    }
+    read(&follow("done: \"${vars.v == 1}\"")).unwrap();
+}
+
+#[test]
+fn a_patch_that_can_change_nothing_is_a_fault() {
+    for patch in [
+        "{}",
+        "{ metadata: {} }",
+        "{ metadata: { labels: {}, annotations: {} } }",
+        "{ status: {} }",
+    ] {
+        faulty(
+            &action(&format!("patch: {patch}")),
+            "patch",
+            "changes nothing",
+        );
+    }
+    for patch in [
+        "{ spec: { auto: {} } }",
+        "{ metadata: { labels: { a: null } } }",
+        "{ metadata: \"${object.next}\" }",
+    ] {
+        let yaml = action(&format!("patch: {patch}"));
+        read(&yaml).unwrap_or_else(|fault| panic!("{fault}\n{yaml}"));
+    }
+}
+
+#[test]
+fn a_key_is_written_out() {
+    for (fields, at) in [
+        ("patch: { \"${object.a}\": 1 }", "patch.${object.a}"),
+        (
+            "patch: { spec: { \"a-${object.a}\": 1 } }",
+            "patch.spec.a-${object.a}",
+        ),
+    ] {
+        faulty(&action(fields), at, "is a key, which holds no `${…}`");
+    }
+}
+
+#[test]
+fn a_new_object_has_a_name_and_only_the_metadata_that_is_an_authors() {
+    const FIELDS: &str = "is none of `name`, `generateName`, `namespace`, `labels`, `annotations`, `finalizers` and `ownerReferences`, which a new object's `metadata` holds";
+    const NAME: &str = "is no name that an object can have";
+    const NAMESPACE: &str =
+        "is no namespace's name, which has at most 63 letters in lower case, digits and `-`";
+    let create = |metadata: &str| {
+        action(&format!(
+            "create: {{ apiVersion: v1, kind: Pod, metadata: {metadata} }}"
+        ))
+    };
+    let long = format!("{{ name: a, namespace: {} }}", "n".repeat(64));
+    for (metadata, at, message) in [
+        ("{ name: \"\" }", "name", NAME),
+        ("{ name: null, generateName: a- }", "name", NAME),
+        ("{ name: a/b }", "name", NAME),
+        ("{ name: 7 }", "name", NAME),
+        ("{ generateName: a% }", "generateName", NAME),
+        ("{ name: a, namespace: null }", "namespace", NAMESPACE),
+        ("{ name: a, namespace: Shop }", "namespace", NAMESPACE),
+        (&long, "namespace", NAMESPACE),
+        ("{ name: a, uid: \"1\" }", "uid", FIELDS),
+        ("{ name: a, managedFields: [] }", "managedFields", FIELDS),
+    ] {
+        faulty(&create(metadata), &format!("create.metadata.{at}"), message);
+    }
+    faulty(
+        &create("a"),
+        "create.metadata",
+        "has a `name` or a `generateName`",
+    );
+    for metadata in [
+        "\"${object.next}\"",
+        "{ name: \"${object.a}\", namespace: \"${object.b}\" }",
+        "{ generateName: \"system:a.\", ownerReferences: [], labels: {} }",
+    ] {
+        let yaml = create(metadata);
+        read(&yaml).unwrap_or_else(|fault| panic!("{fault}\n{yaml}"));
+    }
+}
+
+#[test]
+fn two_actions_of_a_kind_have_two_names() {
+    let twice = widget_file(
+        "actions:\n  - { name: a, title: A, patch: { a: 1 } }\n  - { name: a, title: B, patch: { a: 1 } }",
+    );
+    let fault = read(&twice).unwrap_err();
+    assert_eq!(
+        fault.to_string(),
+        "kinds[0].actions[1]: another action has this name"
+    );
+}
+
+#[test]
+fn a_row_is_held_to_the_action_it_names() {
+    let cases = [
+        (
+            "{ action: stop }",
+            "action",
+            "the kind has no action `stop`",
+        ),
+        (
+            "{ action: act, inputs: { b: 1 } }",
+            "inputs.b",
+            "`act` has no such input",
+        ),
+        (
+            "{ action: act, inputs: { prune: sure } }",
+            "inputs.prune",
+            "a string is not true or false",
+        ),
+        (
+            "{ action: act, inputs: { to: c } }",
+            "inputs.to",
+            "\"c\" is none of its options",
+        ),
+        (
+            "{ action: act, title: \"${user.username}\" }",
+            "title",
+            "`user` is not seen here",
+        ),
+    ];
+    for (row, at, message) in cases {
+        let yaml = widget_file(&format!(
+            "actions:\n  - name: act\n    title: Act\n    inputs:\n      - {{ name: prune, title: Prune, flag: false }}\n      - {{ name: to, title: To, choice: {{ options: [{{ value: a, text: A }}, {{ value: b, text: B }}] }} }}\n    patch: {{ a: 1 }}\noverview:\n  sections:\n    - title: A\n      table:\n        columns: [B]\n        rows:\n          - cells: [1]\n            actions: [{row}]"
+        ));
+        let fault = read(&yaml).expect_err(&yaml);
+        assert_eq!(
+            (fault.at.as_deref(), fault.message.as_str()),
+            (
+                Some(&*format!(
+                    "kinds[0].overview.sections[0].table.rows[0].actions[0].{at}"
+                )),
+                message
+            ),
+            "{yaml}"
+        );
+    }
+}
+
 #[test]
 fn what_the_reader_of_yaml_says_is_placed_by_its_line() {
     let cases = [

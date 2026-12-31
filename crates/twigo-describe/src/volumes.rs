@@ -21,10 +21,7 @@ pub(crate) fn block(spec: &Value, namespace: Option<&str>) -> Option<Block> {
             ]
         })
         .collect();
-    (!rows.is_empty()).then(|| Block::Table {
-        columns: vec!["Name".to_owned(), "Type".to_owned(), "Source".to_owned()],
-        rows,
-    })
+    (!rows.is_empty()).then(|| Block::table(["Name", "Type", "Source"], rows))
 }
 
 /// The volume's type and what it reads.

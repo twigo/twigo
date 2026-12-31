@@ -537,7 +537,8 @@ pub(crate) async fn plan(
         consequences,
         affected,
         command_line: kubectl,
-        command,
+        command: command.into(),
+        dry_run: None,
         target: audited,
         acts: Acts::OnContext(Box::new(OnContext {
             writes: prepared.writes.clone(),
