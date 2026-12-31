@@ -27,7 +27,7 @@ const keyOf = (value: unknown) => JSON.stringify(value);
 const wordsOf = ({ text, detail }: FormOption) =>
   detail === null ? text : `${text} · ${detail}`;
 
-/** Several objects whose values differ take none, and keep theirs. */
+/** Several objects whose values differ take none, and keep theirs; a value that cannot be used is none as well. */
 const EACH = "Each keeps its own";
 
 const isFlag = ({ field }: FormInput) => field.kind === "flag";
@@ -119,7 +119,7 @@ function Field({
   const said = useId();
   const { name, field, problem } = input;
   const described = problem === null ? undefined : said;
-  const kept = value === null;
+  const kept = value === null && problem === null;
   switch (field.kind) {
     case "text":
       return (
@@ -249,7 +249,7 @@ function ChoiceList({
   const [filter, setFilter] = useState("");
   const chosen = new Set((value ?? []).map(keyOf));
   const chose =
-    value === null
+    value === null && input.problem === null
       ? EACH
       : options.length > 0 && !(input.required && chosen.size === 0)
         ? `${chosen.size.toLocaleString("en")} of ${options.length.toLocaleString("en")}`

@@ -607,6 +607,30 @@ test("several objects have their own titles, the values that differ are kept, an
   expect(executed(fake)).toEqual([{ plan: 1, typed: "dev" }]);
 });
 
+test("a default that failed is no value that each object keeps", async () => {
+  const { forms } = await opened();
+  const options = ["api", "cache"].map((text) => ({
+    value: text,
+    text,
+    detail: "Deployment",
+  }));
+  const problem = "no such key: revision";
+  await forms.answer(
+    0,
+    form(
+      [
+        input("revision", "Revision", { kind: "text", value: null }),
+        input("scope", "Scope", { kind: "choice", value: null, options }),
+        input("parts", "Parts", { kind: "choices", value: null, options }),
+      ].map((each) => ({ ...each, problem })),
+      { ready: false },
+    ),
+  );
+  expect(screen.getAllByText(problem)).toHaveLength(3);
+  expect(screen.getByLabelText("Revision")).toHaveProperty("placeholder", "");
+  expect(dialog().textContent).not.toContain("Each keeps its own");
+});
+
 test("the heading counts the lines that change, and a long line goes on under its own text", async () => {
   const { forms, plans } = await opened();
   await forms.answer(0, form([]));
