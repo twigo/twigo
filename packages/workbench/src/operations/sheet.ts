@@ -179,7 +179,6 @@ export class ActionSheet {
         if (latest()) await this.#ask();
         return;
       }
-      if (!latest()) return;
     }
     this.#plan = plan;
     this.#refusal = refusal;
