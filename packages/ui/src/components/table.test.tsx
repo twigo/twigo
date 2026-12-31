@@ -63,3 +63,35 @@ test("tables given one template carry it alike, and each element names its role"
     expect(inside.getAllByRole("columnheader")).toHaveLength(COLUMNS.length);
   }
 });
+
+test("rows with actions get a menu in a column of their own, which a table without any has not", () => {
+  const rows = [
+    ["http", "80"],
+    ["grpc", "81"],
+  ];
+  const run = () => undefined;
+  const { rerender } = render(
+    <Table
+      label="Ports"
+      columns={COLUMNS}
+      rows={rows}
+      menus={[[[{ id: "open", label: "Open", run }]], [[]]]}
+    />,
+  );
+  const table = screen.getByRole("table", { name: "Ports" });
+  const [header, first, second] = within(table).getAllByRole("row");
+  if (!header || !first || !second) throw new Error("two rows");
+  expect(header.textContent).toBe("NamePortActions");
+  expect(
+    within(first).getByRole("button", { name: "Row actions" }),
+  ).toBeTruthy();
+  expect(within(second).queryByRole("button")).toBeNull();
+  expect(second.children).toHaveLength(3);
+  expect(within(first).getByText("80").className).toContain("break-words");
+
+  rerender(
+    <Table label="Ports" columns={COLUMNS} rows={rows} menus={[[[]], []]} />,
+  );
+  expect(within(table).getAllByRole("columnheader")).toHaveLength(2);
+  expect(within(table).queryByRole("button")).toBeNull();
+});
