@@ -175,6 +175,23 @@ test("a typed name holds every choice back, and the choice that is picked gets i
   expect(once).not.toHaveBeenCalled();
 });
 
+test("a choice that is held back takes neither its press nor Enter", () => {
+  const onConfirm = vi.fn();
+  render(
+    <ConfirmDialog
+      question="Sync: widget web?"
+      consequences={[]}
+      choices={[{ label: "Sync", disabled: true, onSelect: onConfirm }]}
+      onCancel={vi.fn()}
+    />,
+  );
+  const button = screen.getByRole("button", { name: "Sync" });
+  expect(button).toHaveProperty("disabled", true);
+  fireEvent.click(button);
+  fireEvent.submit(button);
+  expect(onConfirm).not.toHaveBeenCalled();
+});
+
 test("while an answer is on its way no button works, and a refusal is read aloud above them", () => {
   const { once, lasting, onCancel } = several({
     busy: true,
@@ -192,9 +209,28 @@ test("while an answer is on its way no button works, and a refusal is read aloud
 });
 
 test("what it is given to show comes after the question, and it widens when asked to", () => {
-  several({ wide: true, children: <p>Changes go here.</p> });
+  several({ width: "wide", children: <p>Changes go here.</p> });
   expect(screen.getByText("Changes go here.")).toBeTruthy();
   expect(screen.getByRole("dialog").className).toContain("max-w-[880px]");
+});
+
+test("what leads stands between the question and the consequences", () => {
+  render(
+    <ConfirmDialog
+      question="Sync: widget web?"
+      width="form"
+      lead={<p>The form.</p>}
+      consequences={["It is replaced."]}
+      choices={[{ label: "Sync", onSelect: vi.fn() }]}
+      onCancel={vi.fn()}
+    />,
+  );
+  const text = screen.getByRole("dialog").textContent;
+  expect(text.indexOf("The form.")).toBeGreaterThan(text.indexOf("widget web"));
+  expect(text.indexOf("The form.")).toBeLessThan(
+    text.indexOf("It is replaced."),
+  );
+  expect(screen.getByRole("dialog").className).toContain("max-w-[760px]");
 });
 
 async function clickOutside() {

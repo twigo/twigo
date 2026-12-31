@@ -38,6 +38,8 @@ export interface ConfirmChoice {
   readonly icon?: LucideIcon;
   /** Whether it destroys, which the button's colour says: the first choice's only. */
   readonly destructive?: boolean;
+  /** Holds it back while what it would do is not on screen. */
+  readonly disabled?: boolean;
   readonly onSelect: (typed: string | undefined) => void;
 }
 
@@ -48,6 +50,8 @@ export interface ConfirmDialogProps {
   readonly accent?: string;
   /** Names the cluster: `Delete pod web-1 from kind-a?` */
   readonly question: string;
+  /** What is filled in and what it would do, between the question and what follows from it. */
+  readonly lead?: ReactNode;
   /** What follows, a sentence each. */
   readonly consequences: readonly string[];
   /** The exact objects it acts on and those that follow, by what happens to them. */
@@ -59,7 +63,8 @@ export interface ConfirmDialogProps {
   /** What the person types before a button works. */
   readonly typed?: string;
   readonly error?: ReactNode;
-  readonly wide?: boolean;
+  /** `form` holds a form beside what it would do; `wide`, a diff. */
+  readonly width?: "form" | "wide";
   readonly busy?: boolean;
   /** How long after it shows, and after the window gains the focus, the choices ignore activation, and while the window has none, so a click meant for what was there before, or the one that brings the window forward, cannot go ahead; declining never waits. */
   readonly guardMs?: number;
@@ -84,13 +89,14 @@ export function ConfirmDialog({
   badge,
   accent,
   question,
+  lead,
   consequences,
   lists = [],
   command,
   children,
   typed,
   error,
-  wide = false,
+  width,
   busy = false,
   guardMs = 0,
   outsideCancels = true,
@@ -104,6 +110,8 @@ export function ConfirmDialog({
   const cancel = useRef<HTMLButtonElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const field = useId();
+  // A name typed for one thing does not stand for the next that asks one.
+  if (typed === undefined && text !== "") setText("");
   const ready = typed === undefined || text === typed;
   const [hold, setHold] = useState<object | undefined>(
     guardMs > 0 ? {} : undefined,
@@ -147,7 +155,13 @@ export function ConfirmDialog({
     }
   }, [rest]);
   const choose = (choice: ConfirmChoice | undefined) => {
-    if (ready && !busy && !held && (guardMs === 0 || document.hasFocus()))
+    if (
+      choice?.disabled !== true &&
+      ready &&
+      !busy &&
+      !held &&
+      (guardMs === 0 || document.hasFocus())
+    )
       choice?.onSelect(typed === undefined ? undefined : text);
   };
   return (
@@ -161,7 +175,11 @@ export function ConfirmDialog({
         ref={content}
         className={cn(
           "flex max-h-[calc(82%-24px)] flex-col overflow-hidden",
-          wide ? "max-w-[880px]" : "max-w-[480px]",
+          width === undefined
+            ? "max-w-[480px]"
+            : width === "form"
+              ? "max-w-[760px]"
+              : "max-w-[880px]",
         )}
         onEscapeKeyDown={(event) => {
           if (
@@ -199,6 +217,7 @@ export function ConfirmDialog({
             <DialogTitle className="text-[15px] leading-[21px] font-semibold wrap-anywhere">
               {question}
             </DialogTitle>
+            {lead}
             {consequences.length > 0 ? (
               <DialogDescription asChild>
                 <ul className="grid gap-1 text-support">
@@ -259,31 +278,33 @@ export function ConfirmDialog({
                 esc
               </Kbd>
             </Button>
-            {choices.map(({ label, icon: Icon, destructive }, index) => (
-              <Button
-                key={label}
-                type={index === 0 ? "submit" : "button"}
-                size="sm"
-                variant={
-                  index > 0
-                    ? "outline"
-                    : destructive === true
-                      ? "destructive"
-                      : "default"
-                }
-                disabled={!ready || busy}
-                onClick={
-                  index === 0
-                    ? undefined
-                    : () => {
-                        choose(choices[index]);
-                      }
-                }
-              >
-                {Icon && <Icon aria-hidden />}
-                {label}
-              </Button>
-            ))}
+            {choices.map(
+              ({ label, icon: Icon, destructive, disabled }, index) => (
+                <Button
+                  key={label}
+                  type={index === 0 ? "submit" : "button"}
+                  size="sm"
+                  variant={
+                    index > 0
+                      ? "outline"
+                      : destructive === true
+                        ? "destructive"
+                        : "default"
+                  }
+                  disabled={!ready || busy || disabled}
+                  onClick={
+                    index === 0
+                      ? undefined
+                      : () => {
+                          choose(choices[index]);
+                        }
+                  }
+                >
+                  {Icon && <Icon aria-hidden />}
+                  {label}
+                </Button>
+              ),
+            )}
           </div>
         </form>
       </DialogContent>

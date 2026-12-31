@@ -148,7 +148,7 @@ function AskDialog({
       {...(failure !== undefined && {
         error: <ErrorMessage error={failure} />,
       })}
-      wide={details?.wide(ask.detail) ?? false}
+      {...(details?.wide(ask.detail) && { width: "wide" as const })}
       busy={answering}
       guardMs={ASK_GUARD_MS}
       outsideCancels={false}
