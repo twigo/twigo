@@ -382,6 +382,18 @@ test("a word with no break in it stays within a toast, counting down or not", as
   ]);
 });
 
+test("a message longer than the window scrolls inside its toast, whose Dismiss stays in reach", async () => {
+  const refusals = Array.from(
+    { length: 40 },
+    (_, at) => `widget w${String(at)}: not yours to change`,
+  ).join("; ");
+  render(<Toast id="t1" tone="error" message={refusals} action={undefined} />);
+  await withUtilities();
+  const { maxHeight, overflowY } = getComputedStyle(screen.getByText(refusals));
+  expect(Number.parseFloat(maxHeight)).toBeLessThan(window.innerHeight);
+  expect(overflowY).toBe("auto");
+});
+
 async function stackOfTwo() {
   vi.useFakeTimers();
   render(<Toaster />);
