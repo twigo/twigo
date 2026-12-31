@@ -418,7 +418,7 @@ async fn a_reveal_asks_in_guarded_and_kubectl_reads_the_same_value() {
         .unwrap();
     window.object_close(id).unwrap();
     let told = run(&core, &window, &closed, None).await.unwrap();
-    let [OperationEvent::Failed { error }] = told.as_slice() else {
+    let [OperationEvent::Failed { error, .. }] = told.as_slice() else {
         panic!("{told:?}");
     };
     assert_eq!(error.kind, ErrorKind::NotFound, "{}", error.message);
@@ -470,7 +470,7 @@ async fn an_object_replaced_since_the_plan_is_left_standing() {
     let replacement = cluster.config_map(&namespace, "settings").await;
 
     let told = run(&core, &window, &plan, None).await.unwrap();
-    let [OperationEvent::Failed { error }] = told.as_slice() else {
+    let [OperationEvent::Failed { error, .. }] = told.as_slice() else {
         panic!("{told:?}");
     };
     assert_eq!(error.kind, ErrorKind::Conflict, "{}", error.message);
@@ -680,7 +680,7 @@ async fn a_delete_lists_what_goes_with_it_and_several_ask_for_the_context_s_name
         cluster.config_map(namespace, name).await;
     }
     let told = run(&core, &window, &plan, Some(context)).await.unwrap();
-    let [OperationEvent::Failed { error }] = told.as_slice() else {
+    let [OperationEvent::Failed { error, .. }] = told.as_slice() else {
         panic!("{told:?}");
     };
     assert_eq!(error.kind, ErrorKind::Conflict, "{}", error.message);
@@ -727,7 +727,8 @@ async fn a_delete_lists_what_goes_with_it_and_several_ask_for_the_context_s_name
     assert_eq!(
         last,
         OperationEvent::Stopped {
-            text: "Stopped waiting for 1 config map, which is still being deleted; config map swapped was replaced since you confirmed, so Twigo left it".to_owned()
+            text: "Stopped waiting for 1 config map, which is still being deleted; config map swapped was replaced since you confirmed, so Twigo left it".to_owned(),
+            done: two.map(|(namespace, name)| target("configmaps", Some(namespace), name)).to_vec(),
         }
     );
     slow.patch(

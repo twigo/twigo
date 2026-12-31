@@ -115,7 +115,7 @@ fn done(told: &[OperationEvent]) -> (&str, Option<i64>) {
 
 fn failed(told: &[OperationEvent]) -> &twigo_ipc::IpcError {
     match told.last() {
-        Some(OperationEvent::Failed { error }) => error,
+        Some(OperationEvent::Failed { error, .. }) => error,
         other => panic!("{other:?}"),
     }
 }
@@ -1291,7 +1291,7 @@ async fn a_stopped_drain_leaves_the_node_cordoned_and_says_so() {
         core.command_cancel(&window, planned.id);
     })
     .await;
-    let Some(OperationEvent::Failed { error }) = told.last() else {
+    let Some(OperationEvent::Failed { error, .. }) = told.last() else {
         panic!("{told:?}");
     };
     let text = &error.message;
@@ -1417,7 +1417,7 @@ async fn a_drain_that_meets_pods_kubectl_refuses_asks_for_the_node_s_name_and_ta
     let error = failed(&told);
     assert!(
         error.message.starts_with(&format!(
-            "Node {forced} stays cordoned: evicting pod {namespace}/{} failed:",
+            "Node {forced} stays cordoned; evicting pod {namespace}/{} failed:",
             both[0]
         )),
         "{}",

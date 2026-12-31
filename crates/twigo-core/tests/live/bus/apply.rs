@@ -1951,7 +1951,7 @@ async fn status_write(admin: &kube::Client, path: &str, value: u32) {
 
 fn failed(events: &[twigo_ipc::OperationEvent]) -> &twigo_ipc::IpcError {
     match events.last() {
-        Some(twigo_ipc::OperationEvent::Failed { error }) => error,
+        Some(twigo_ipc::OperationEvent::Failed { error, .. }) => error,
         other => panic!("expected the run to fail, got {other:?}"),
     }
 }
@@ -2601,7 +2601,7 @@ async fn a_recreate_stopped_while_its_object_lingers_creates_nothing() {
                 twigo_ipc::OperationEvent::Running { text, .. } if text.starts_with("Waiting") => {
                     core.command_cancel(&window, plan_of.id);
                 }
-                twigo_ipc::OperationEvent::Stopped { text } => return text,
+                twigo_ipc::OperationEvent::Stopped { text, .. } => return text,
                 twigo_ipc::OperationEvent::Running { .. } => {}
                 other => panic!("expected the wait to stop, got {other:?}"),
             }

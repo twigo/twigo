@@ -317,7 +317,7 @@ async fn an_extensions_action_writes_what_its_dialog_showed_as_its_kubectl_line_
             (OperationEvent::Done { text, .. }, None) => {
                 assert!(text.starts_with("Back Up: backup w-"), "{text}");
             }
-            (OperationEvent::Failed { error }, Some(code)) => assert_eq!(error.code, code),
+            (OperationEvent::Failed { error, .. }, Some(code)) => assert_eq!(error.code, code),
             (ended, _) => panic!("{ended:?}"),
         }
     }

@@ -2328,7 +2328,11 @@ export type OperationEvent = { "state": "running", text: string,
  * Whether a stop keeps something from being sent, where otherwise it
  * only ends the wait for what was sent.
  */
-sending: boolean, } | { "state": "done", text: string, undoUntil: number | null, } | { "state": "stopped", text: string, } | { "state": "revealed", value: string, binary: boolean, } | { "state": "session", id: SubscriptionId, 
+sending: boolean, } | { "state": "done", text: string, undoUntil: number | null, } | { "state": "stopped", text: string, 
+/**
+ * The targets it was asked for that nothing is left to do for.
+ */
+done: Array<ResourceRef>, } | { "state": "revealed", value: string, binary: boolean, } | { "state": "session", id: SubscriptionId, 
 /**
  * Whether the process has a terminal: a shell's always does, an
  * attach's as its container's spec says.
@@ -2337,7 +2341,11 @@ tty: boolean,
 /**
  * Whether what is typed reaches the process, as `tty` goes.
  */
-stdin: boolean, debug: DebugSession | null, } | { "state": "failed", error: IpcError, };
+stdin: boolean, debug: DebugSession | null, } | { "state": "failed", error: IpcError, 
+/**
+ * As of `stopped`: some may be done where others failed.
+ */
+done: Array<ResourceRef>, };
 
 /**
  * An object described for people: what its header says, then sections in

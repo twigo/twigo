@@ -46,17 +46,19 @@ afterEach(() => {
 
 const LOOK = { icon: Trash2 };
 
+const TARGETS = [
+  {
+    gvr: { group: "", version: "v1", resource: "pods" },
+    namespaced: true,
+    namespace: "default",
+    name: "web-1",
+  },
+];
+
 const REQUEST: PlanRequest = {
   action: "delete",
   space: "dev",
-  targets: [
-    {
-      gvr: { group: "", version: "v1", resource: "pods" },
-      namespaced: true,
-      namespace: "default",
-      name: "web-1",
-    },
-  ],
+  targets: TARGETS,
 };
 
 function plan(friction: Plan["friction"]): Plan {
@@ -297,7 +299,7 @@ test("a policy file's lock is only said, as nothing in Twigo lifts it, and its t
 test("a plan that fails for another reason than the gate is failed, not refused, and its toast leads with the space's tile", async () => {
   const gone = new IpcError("bus.not-waiting", "no preview 1 waits to apply");
   const { report, outcome } = await started(gone, [], true);
-  await expect(outcome).resolves.toEqual({ state: "failed" });
+  await expect(outcome).resolves.toEqual({ state: "failed", done: [] });
   expect(report).not.toHaveBeenCalled();
   expect(said("no preview 1")).toMatch(/^DEno preview 1 waits/);
 });
@@ -310,11 +312,11 @@ test("a run that fails says so, led by the tile of the space it ran in", async (
   };
   const { report, outcome } = await started(
     plan({ kind: "atOnce" }),
-    [{ state: "failed", error }],
+    [{ state: "failed", error, done: [] }],
     true,
   );
   await act(() => vi.advanceTimersByTimeAsync(20));
-  await expect(outcome).resolves.toEqual({ state: "failed" });
+  await expect(outcome).resolves.toEqual({ state: "failed", done: [] });
   expect(report).not.toHaveBeenCalled();
   expect(said("was replaced")).toMatch(/^DEpod web-1 was replaced/);
 });
@@ -327,12 +329,12 @@ test("a run that ends in an internal error says it in Twigo's words and offers R
   };
   const { workbench, fake, outcome } = await started(
     plan({ kind: "atOnce" }),
-    [{ state: "failed", error }],
+    [{ state: "failed", error, done: [] }],
     true,
   );
   fake.reply("report_problem", REPORT);
   await act(() => vi.advanceTimersByTimeAsync(20));
-  await expect(outcome).resolves.toEqual({ state: "failed" });
+  await expect(outcome).resolves.toEqual({ state: "failed", done: [] });
   expect(said("Twigo hit an internal error")).toMatch(
     /^DETwigo hit an internal errorinternal\.panicCopy detailsReport…$/,
   );
@@ -533,7 +535,7 @@ test("an undo's toast goes when it ends, and a refused run leaves it", async () 
   fake.refuse("command_execute", "action.mode-changed", "dev is guarded now");
   const refused = workbench.operations.run(REQUEST, LOOK);
   await act(() => vi.advanceTimersByTimeAsync(20));
-  await expect(refused).resolves.toEqual({ state: "failed" });
+  await expect(refused).resolves.toEqual({ state: "failed", done: [] });
   expect(workbench.keys.lookup(null)(UNDOABLE)).toEqual(["dev"]);
   expect(dismiss).not.toHaveBeenCalled();
 
@@ -635,7 +637,10 @@ test("an undo Rust refused leaves the undo to try again", async () => {
     "action.mode-changed",
     "prod-eu is read-only now",
   );
-  await expect(operations.undo("dev")).resolves.toEqual({ state: "failed" });
+  await expect(operations.undo("dev")).resolves.toEqual({
+    state: "failed",
+    done: [],
+  });
   expect(keys.lookup(null)(UNDOABLE)).toEqual(["dev"]);
 });
 
@@ -910,11 +915,20 @@ test("a run that ends says so led by the tile of the space it was asked for, wha
 
   const stopped = await started(
     lone,
-    [{ state: "stopped", text: "Stopped waiting for pod web-1" }],
+    [
+      {
+        state: "stopped",
+        text: "Stopped waiting for pod web-1",
+        done: TARGETS,
+      },
+    ],
     true,
   );
   await act(() => vi.advanceTimersByTimeAsync(20));
-  await expect(stopped.outcome).resolves.toEqual({ state: "stopped" });
+  await expect(stopped.outcome).resolves.toEqual({
+    state: "stopped",
+    done: TARGETS,
+  });
   expect(told("Stopped waiting")).toMatch(/^DEStopped waiting for pod web-1/);
 });
 
@@ -937,7 +951,7 @@ test("a run that Rust refuses to start fails, led by the tile of the space it wa
   const report = vi.spyOn(workbench, "report");
   const outcome = workbench.operations.run(REQUEST, LOOK);
   await act(() => vi.advanceTimersByTimeAsync(20));
-  await expect(outcome).resolves.toEqual({ state: "failed" });
+  await expect(outcome).resolves.toEqual({ state: "failed", done: [] });
   expect(report).not.toHaveBeenCalled();
   expect(said("no plan 7")).toMatch(/^DEno plan 7 waits/);
 });
@@ -1121,7 +1135,7 @@ test("a change that lowers protection asks for the context's name, and a wrong n
   act(() => {
     workbench.operations.asking?.confirm("prod-e");
   });
-  await expect(outcome).resolves.toEqual({ state: "failed" });
+  await expect(outcome).resolves.toEqual({ state: "failed", done: [] });
   expect(fake.requests("command_execute")).toEqual([
     { plan: 7, typed: "prod-e" },
   ]);

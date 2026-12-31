@@ -148,6 +148,7 @@ pub(crate) async fn delete(
         kind: kind.clone(),
         what: what.clone(),
         targets: targets.into_iter().zip(uids).collect(),
+        gone,
     };
     Ok(Planned {
         question: format!("Delete {what}{place} from {context}?"),
@@ -242,21 +243,23 @@ struct Run {
     what: String,
     /// Each with the uid it read.
     targets: Vec<(Target, String)>,
+    /// Those asked for that were gone as it read them.
+    gone: Vec<Target>,
 }
 
 /// How the server answered the delete of one object.
 enum Answer {
-    Sent(String),
+    Sent,
     Gone,
-    Replaced(String),
-    Failed(String, IpcError),
+    Replaced,
+    Failed(IpcError),
 }
 
 impl Run {
     async fn run(self, cx: RunCx) -> Result<Finished, IpcError> {
         let clients = cx.clients("deleted nothing").await?;
         let progress = &cx.progress;
-        let sent = join_all(self.targets.iter().map(|(target, uid)| {
+        let answers = join_all(self.targets.iter().map(|(target, uid)| {
             let clients = &clients;
             async move {
                 let options = DeleteParams {
@@ -274,80 +277,58 @@ impl Run {
                     &serde_json::to_value(&options).expect("delete options serialize"),
                 );
                 match clients.api.request_text(request).await {
-                    Ok(_) => Answer::Sent(uid.clone()),
+                    Ok(_) => Answer::Sent,
                     Err(kube::Error::Api(status)) if status.code == 404 => Answer::Gone,
-                    Err(kube::Error::Api(status)) if status.code == 409 => {
-                        Answer::Replaced(target.name.clone())
-                    }
-                    Err(error) => {
-                        Answer::Failed(target.name.clone(), twigo_kube::errors::request(&error))
-                    }
+                    Err(kube::Error::Api(status)) if status.code == 409 => Answer::Replaced,
+                    Err(error) => Answer::Failed(twigo_kube::errors::request(&error)),
                 }
             }
         }))
         .await;
-        if let [only] = sent.as_slice() {
-            let what = &self.what;
-            match only {
-                Answer::Sent(_) => {}
-                Answer::Gone => {
-                    return Ok(Finished::Done(format!(
-                        "{} was already gone",
-                        sentence(what)
-                    )));
+        match answers.as_slice() {
+            [Answer::Gone] => {
+                let what = sentence(&self.what);
+                return Ok(Finished::Done(format!("{what} was already gone")));
+            }
+            [Answer::Failed(error)] if self.gone.is_empty() => return Err(error.clone()),
+            _ => {}
+        }
+        let mut waiting = HashSet::new();
+        let (mut gone, mut replaced, mut failed) = (0, Vec::new(), Vec::new());
+        let mut done: Vec<ResourceRef> = self.gone.iter().map(Target::reference).collect();
+        for ((target, uid), answer) in self.targets.iter().zip(answers) {
+            match answer {
+                Answer::Sent => {
+                    waiting.insert(uid.clone());
                 }
-                Answer::Replaced(_) => {
-                    return Err(IpcError::new(
-                        ErrorCode::ActionObjectChanged,
-                        format!(
-                            "{what} was replaced since you confirmed, so Twigo deleted nothing"
-                        ),
-                    ));
+                Answer::Gone => gone += 1,
+                Answer::Replaced => replaced.push(target.name.as_str()),
+                Answer::Failed(error) => {
+                    let what = format!("{} {}", self.kind, target.name);
+                    let told = format!("{what}: {}", error.message);
+                    failed.push(IpcError::new(error.code, told));
+                    continue;
                 }
-                Answer::Failed(_, error) => return Err(error.clone()),
+            }
+            done.push(target.reference());
+        }
+        let mut deleted = self.told(waiting.len(), failed.len());
+        let mut besides = match gone {
+            0 => String::new(),
+            1 => "; 1 was already gone".to_owned(),
+            _ => format!("; {gone} were already gone"),
+        };
+        if let Some(left) = self.replaced(&replaced) {
+            if waiting.is_empty() && failed.is_empty() {
+                failed.push(IpcError::new(ErrorCode::ActionObjectChanged, left));
+            } else {
+                besides.push_str(&format!("; {left}"));
             }
         }
-        let waiting: HashSet<String> = sent
-            .iter()
-            .filter_map(|sent| match sent {
-                Answer::Sent(uid) => Some(uid.clone()),
-                _ => None,
-            })
-            .collect();
-        let (gone, replaced, failed) = sent.iter().fold(
-            (0, Vec::new(), Vec::new()),
-            |(gone, mut replaced, mut failed), sent| {
-                match sent {
-                    Answer::Gone => return (gone + 1, replaced, failed),
-                    Answer::Replaced(name) => replaced.push(name.as_str()),
-                    Answer::Failed(name, error) => failed.push((name.as_str(), error)),
-                    Answer::Sent(_) => {}
-                }
-                (gone, replaced, failed)
-            },
-        );
-        let besides = self.besides(gone, &replaced);
-        let refused = self.refused(&failed);
-        let deleted = format!(
-            "{}{besides}{}",
-            self.told(waiting.len(), failed.len()),
-            refused
-                .iter()
-                .map(|error| format!("; {}", error.message))
-                .collect::<String>()
-        );
-        let finish = |text: String| match failed.first() {
-            Some((_, error)) => Err(IpcError::new(error.code, text)),
-            None => Ok(Finished::Done(text)),
-        };
+        deleted.push_str(&besides);
+        let finish = |text: String| Ok(Finished::ended(text, failed.clone(), done.clone()));
         if waiting.is_empty() {
-            return match failed.first() {
-                Some((_, error)) => Err(IpcError::new(error.code, deleted)),
-                None if !replaced.is_empty() => {
-                    Err(IpcError::new(ErrorCode::ActionObjectChanged, deleted))
-                }
-                None => Ok(Finished::Done(deleted)),
-            };
+            return finish(deleted);
         }
 
         let namespaces: Vec<String> = self
@@ -385,7 +366,8 @@ impl Run {
                 text: format!(
                     "Stopped waiting for {still}, which {are} still being deleted{besides}"
                 ),
-                failed: refused.clone(),
+                failed: failed.clone(),
+                done: done.clone(),
             }
         };
         let unseen = || {
@@ -433,54 +415,25 @@ impl Run {
 
     /// What it deleted: `Deleted 4 pods`, `Deleted 3 of 5 pods`.
     fn told(&self, sent: usize, failed: usize) -> String {
-        if self.targets.len() == 1 {
-            format!("Deleted {}", self.what)
-        } else if failed == 0 {
-            format!("Deleted {}", counted(sent, &self.kind))
-        } else {
-            format!(
-                "Deleted {sent} of {}",
-                counted(self.targets.len(), &self.kind)
-            )
+        match (self.targets.len(), sent) {
+            (1, 0) => "Deleted nothing".to_owned(),
+            (1, _) => format!("Deleted {}", self.what),
+            _ if failed == 0 => format!("Deleted {}", counted(sent, &self.kind)),
+            (total, _) => format!("Deleted {sent} of {}", counted(total, &self.kind)),
         }
     }
 
-    /// What else happened to them, each after a semicolon: `; 1 was
-    /// already gone`.
-    fn besides(&self, gone: usize, replaced: &[&str]) -> String {
-        let mut told = String::new();
-        if gone > 0 {
-            let was = if gone == 1 { "was" } else { "were" };
-            told.push_str(&format!("; {gone} {was} already gone"));
-        }
-        if !replaced.is_empty() {
-            let kind = if replaced.len() == 1 {
-                self.kind.clone()
-            } else {
-                plural(&self.kind)
-            };
-            let were = if replaced.len() == 1 { "was" } else { "were" };
-            told.push_str(&format!(
-                "; {kind} {} {were} replaced since you confirmed, so Twigo left {}",
-                replaced.join(", "),
-                if replaced.len() == 1 { "it" } else { "them" }
-            ));
-        }
-        told
-    }
-
-    /// The deletes the server refused, each with the object's name before
-    /// its words, which may quote a value.
-    fn refused(&self, failed: &[(&str, &IpcError)]) -> Vec<IpcError> {
-        failed
-            .iter()
-            .map(|(name, error)| {
-                IpcError::new(
-                    error.code,
-                    format!("{} {name}: {}", self.kind, error.message),
-                )
-            })
-            .collect()
+    /// What it says of the objects whose names others hold now.
+    fn replaced(&self, names: &[&str]) -> Option<String> {
+        let (kind, were, them) = match names.len() {
+            0 => return None,
+            1 => (self.kind.clone(), "was", "it"),
+            _ => (plural(&self.kind), "were", "them"),
+        };
+        Some(format!(
+            "{kind} {} {were} replaced since you confirmed, so Twigo left {them}",
+            names.join(", ")
+        ))
     }
 }
 

@@ -448,7 +448,7 @@ async fn a_run_whose_context_reaches_another_cluster_than_its_plan_asks_nothing(
 
     until("the run ends", || !told.lock().unwrap().is_empty()).await;
     let told = told.lock().unwrap();
-    let [OperationEvent::Failed { error }] = told.as_slice() else {
+    let [OperationEvent::Failed { error, .. }] = told.as_slice() else {
         panic!("the run failed: {told:?}");
     };
     assert_eq!(error.code, ErrorCode::ActionClusterChanged);
@@ -626,7 +626,8 @@ async fn a_reload_drops_the_window_s_plans_and_stops_its_runs() {
                 sending: false,
             },
             OperationEvent::Stopped {
-                text: "stopped".to_owned()
+                text: "stopped".to_owned(),
+                done: Vec::new(),
             },
         ]
     );
@@ -663,13 +664,26 @@ async fn the_lines_of_what_a_person_confirmed_and_how_it_ended_keep_their_bytes(
     let kit = Kit::new();
     let window = kit.page();
     let runs = Runs::default();
-    let endings: [fn() -> Result<Finished, IpcError>; 3] = [
+    let endings: [fn() -> Result<Finished, IpcError>; 4] = [
         || Ok(Finished::Done("Deleted config map m".to_owned())),
         || {
             Ok(Finished::Stopped {
                 text: "Stopped waiting for config map m".to_owned(),
                 failed: vec![IpcError::new(ErrorCode::ServerForbidden, "forbidden")],
+                done: vec![configmap("m")],
             })
+        },
+        || {
+            let failed = [
+                ErrorCode::ServerForbidden,
+                ErrorCode::ServerInvalid,
+                ErrorCode::ServerForbidden,
+            ];
+            Ok(Finished::ended(
+                "Deleted 1 of 4 config maps".to_owned(),
+                failed.map(|code| IpcError::new(code, "refused")).to_vec(),
+                vec![configmap("m")],
+            ))
         },
         || Err(IpcError::new(ErrorCode::ServerInvalid, "invalid")),
     ];
@@ -699,6 +713,10 @@ async fn the_lines_of_what_a_person_confirmed_and_how_it_ended_keep_their_bytes(
             confirmed.to_owned(),
             ended(
                 r#""outcome":"stopped","message":"Stopped waiting for config map m","codes":["server.forbidden"]"#
+            ),
+            confirmed.to_owned(),
+            ended(
+                r#""outcome":"failed","message":"Deleted 1 of 4 config maps","codes":["server.forbidden","server.invalid"]"#
             ),
             confirmed.to_owned(),
             ended(r#""outcome":"failed","codes":["server.invalid"]"#),
@@ -978,7 +996,7 @@ async fn a_plan_whose_run_panics_ends_failed_with_its_line_and_is_not_kept() {
     until("the run's end is logged", || kit.audit().len() == 2).await;
     {
         let told = told.lock().unwrap();
-        let Some(OperationEvent::Failed { error }) = told.last() else {
+        let Some(OperationEvent::Failed { error, .. }) = told.last() else {
             panic!("the run failed: {told:?}");
         };
         assert_eq!(error.code, ErrorCode::InternalPanic);
@@ -1325,7 +1343,7 @@ async fn a_drain_evicts_no_pod_that_came_on_its_node_after_the_plan() {
     let plan = core.command_plan(&window, request).await.unwrap();
     let told = ran(&core, &window, plan.id).await;
 
-    let [OperationEvent::Failed { error }] = told.as_slice() else {
+    let [OperationEvent::Failed { error, .. }] = told.as_slice() else {
         panic!("the run failed: {told:?}");
     };
     assert_eq!(error.code, ErrorCode::ActionDrainRefused);
@@ -1447,7 +1465,8 @@ async fn a_drain_that_a_budget_holds_back_says_that_a_stop_keeps_the_rest_from_g
             sending("A disruption budget holds pod a/web-2 back; asking again in 5 s"),
             OperationEvent::Stopped {
                 text: "Stopped draining node n, which stays cordoned; it evicted 1 of 2 pods"
-                    .to_owned()
+                    .to_owned(),
+                done: Vec::new(),
             },
         ]
     );
@@ -1520,6 +1539,7 @@ async fn a_drain_that_is_stopped_sends_no_eviction_that_waits_for_a_stream() {
         Some(OperationEvent::Stopped {
             text: "Stopped draining node n, which stays cordoned; it evicted 28 of 60 pods"
                 .to_owned(),
+            done: Vec::new(),
         })
     );
 }
@@ -1566,7 +1586,7 @@ async fn a_drain_with_nothing_to_wait_for_tells_of_no_wait() {
         let plan = core.command_plan(&window, request).await.unwrap();
         let mut told = ran(&core, &window, plan.id).await;
         match told.pop().unwrap() {
-            OperationEvent::Failed { error } if refused => {
+            OperationEvent::Failed { error, .. } if refused => {
                 assert_eq!(error.code, ErrorCode::ServerForbidden);
             }
             OperationEvent::Done { text, .. } if !refused => assert_eq!(text, "Drained node n"),
@@ -1834,7 +1854,7 @@ async fn a_job_that_ended_since_its_plan_is_neither_suspended_nor_put_back() {
         .await
         .unwrap();
     let told = ran(&core, &window, plan.id).await;
-    let [OperationEvent::Failed { error }] = told.as_slice() else {
+    let [OperationEvent::Failed { error, .. }] = told.as_slice() else {
         panic!("{told:?}");
     };
     assert_eq!(error.code, ErrorCode::ActionNoChange);
@@ -2028,6 +2048,7 @@ async fn a_replace_that_is_stopped_sends_nothing_more_and_says_how_far_it_came()
     };
     let stopped = |text: &str| OperationEvent::Stopped {
         text: text.to_owned(),
+        done: Vec::new(),
     };
     let waiting = running("Waiting for pod m to go", true);
     let creating = running("Creating pod m", false);
@@ -3372,7 +3393,7 @@ async fn a_pod_replaced_since_the_plan_gets_no_debug_container() {
     core.command_execute(&window, request, send).await.unwrap();
     until("it fails", || {
         told.lock().unwrap().iter().any(|event| {
-            matches!(event, OperationEvent::Failed { error } if error.code == ErrorCode::ActionObjectChanged)
+            matches!(event, OperationEvent::Failed { error, .. } if error.code == ErrorCode::ActionObjectChanged)
         })
     })
     .await;
@@ -3398,7 +3419,7 @@ async fn a_debug_container_is_added_only_with_a_place_for_its_session_which_goes
     core.command_execute(&window, request, send).await.unwrap();
     until("it fails", || {
         told.lock().unwrap().iter().any(|event| {
-            matches!(event, OperationEvent::Failed { error } if error.code == ErrorCode::SessionNoPlace)
+            matches!(event, OperationEvent::Failed { error, .. } if error.code == ErrorCode::SessionNoPlace)
         })
     })
     .await;
@@ -3503,7 +3524,7 @@ async fn a_stopped_delete_s_ended_line_holds_its_sentence_and_the_failed_codes_a
     .await;
 
     let told = told.lock().unwrap();
-    let Some(OperationEvent::Failed { error }) = told.last() else {
+    let Some(OperationEvent::Failed { error, .. }) = told.last() else {
         panic!("a stop hides no failure: {told:?}");
     };
     assert!(
@@ -3533,6 +3554,144 @@ async fn a_stopped_delete_s_ended_line_holds_its_sentence_and_the_failed_codes_a
     assert_eq!(event["fields"]["code"], "server.forbidden");
     assert_eq!(event["fields"]["outcome"], "stopped");
     assert!(!event.to_string().contains("hunter2"), "{event}");
+}
+
+#[tokio::test]
+async fn a_delete_that_ends_short_names_the_objects_that_nothing_is_left_to_do_for() {
+    const REPLACED: &str = "config map replaced was replaced since you confirmed, so Twigo left it";
+    let all = ["taken", "gone", "replaced", "refused", "missing"];
+    let table = [
+        (
+            &all[..],
+            true,
+            Some(ErrorCode::ServerForbidden),
+            format!(
+                "Stopped waiting for 1 config map, which is still being deleted; 1 was already gone; {REPLACED}; config map refused: no"
+            ),
+            &["missing", "taken", "gone", "replaced"][..],
+        ),
+        (
+            &all[..],
+            false,
+            Some(ErrorCode::ServerForbidden),
+            format!(
+                "Deleted 1 of 4 config maps; 1 was already gone; {REPLACED}; config map refused: no"
+            ),
+            &["missing", "taken", "gone", "replaced"][..],
+        ),
+        (
+            &["taken", "gone"][..],
+            true,
+            None,
+            "Stopped waiting for 1 config map, which is still being deleted; 1 was already gone"
+                .to_owned(),
+            &["taken", "gone"][..],
+        ),
+        (
+            &["taken", "replaced"][..],
+            false,
+            None,
+            format!("Deleted 1 config map; {REPLACED}"),
+            &[][..],
+        ),
+        (
+            &["replaced"][..],
+            false,
+            Some(ErrorCode::ActionObjectChanged),
+            format!("Deleted nothing; {REPLACED}"),
+            &["replaced"][..],
+        ),
+        (
+            &["replaced", "gone"][..],
+            false,
+            Some(ErrorCode::ActionObjectChanged),
+            format!("Deleted 0 config maps; 1 was already gone; {REPLACED}"),
+            &["replaced", "gone"][..],
+        ),
+        (
+            &["refused"][..],
+            false,
+            Some(ErrorCode::ServerForbidden),
+            "no".to_owned(),
+            &[][..],
+        ),
+        (
+            &["refused", "missing"][..],
+            false,
+            Some(ErrorCode::ServerForbidden),
+            "Deleted nothing; config map refused: no".to_owned(),
+            &["missing"][..],
+        ),
+    ];
+    for (asked, stops, code, text, done) in table {
+        let server = Script::new(move |line, _| {
+            let status = |code: u16| {
+                (
+                    code,
+                    format!(
+                        r#"{{"kind":"Status","apiVersion":"v1","status":"Failure","message":"no","code":{code}}}"#
+                    ),
+                )
+            };
+            let object = |name: &str| {
+                format!(
+                    r#"{{"kind":"ConfigMap","apiVersion":"v1","metadata":{{"name":"{name}","namespace":"a","uid":"u-{name}","resourceVersion":"1"}}}}"#
+                )
+            };
+            if line.contains("/configmaps?") {
+                let left = if stops {
+                    object("taken")
+                } else {
+                    String::new()
+                };
+                let list = format!(
+                    r#"{{"kind":"ConfigMapList","apiVersion":"v1","metadata":{{"resourceVersion":"2"}},"items":[{left}]}}"#
+                );
+                return (200, list);
+            }
+            match line.rsplit_once('/') {
+                Some(("GET /api/v1/namespaces/a/configmaps", "missing")) => status(404),
+                Some(("GET /api/v1/namespaces/a/configmaps", name)) => (200, object(name)),
+                Some(("DELETE /api/v1/namespaces/a/configmaps", name)) => match name {
+                    "taken" => (200, object(name)),
+                    "gone" => status(404),
+                    "replaced" => status(409),
+                    _ => status(403),
+                },
+                _ => status(404),
+            }
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let (core, window, space) = scripted_core(&server, dir.path()).await;
+        let request = PlanRequest::Delete {
+            space,
+            targets: asked.iter().map(|name| configmap(name)).collect(),
+        };
+        let plan = core.command_plan(&window, request).await.unwrap();
+        let typed = match plan.friction {
+            Friction::Typed { text } => Some(text),
+            _ => None,
+        };
+        let (told, send) = events();
+        let execute = Execute {
+            plan: plan.id,
+            typed,
+        };
+        core.command_execute(&window, execute, send).await.unwrap();
+        if stops {
+            until("it waits", || !told.lock().unwrap().is_empty()).await;
+            core.command_cancel(&window, plan.id);
+        }
+        until("the run ends", || run_end(&told).is_some()).await;
+        let ended = match run_end(&told).unwrap() {
+            OperationEvent::Failed { error, done } => (Some(error.code), error.message, done),
+            OperationEvent::Stopped { text, done } => (None, text, done),
+            OperationEvent::Done { text, .. } => (None, text, Vec::new()),
+            other => panic!("the run ended otherwise: {other:?}"),
+        };
+        let done: Vec<_> = done.iter().map(|name| configmap(name)).collect();
+        assert_eq!(ended, (code, text, done), "{asked:?}");
+    }
 }
 
 #[test]

@@ -473,32 +473,29 @@ impl Run {
             .filter(|(_, evicted)| matches!(evicted, Ok(true)))
             .filter_map(|(uid, _)| uid.clone())
             .collect();
-        let failed: Vec<&IpcError> = results
-            .iter()
-            .filter_map(|(_, evicted)| evicted.as_ref().err())
+        let failed: Vec<IpcError> = results
+            .into_iter()
+            .filter_map(|(_, evicted)| evicted.err())
             .collect();
-        let failures = failed
-            .iter()
-            .map(|error| error.message.as_str())
-            .collect::<Vec<_>>()
-            .join("; ");
         let stopped = || Finished::Stopped {
             text: format!(
                 "Stopped draining node {name}, which stays cordoned; it evicted {} of {}",
                 uids.len(),
                 counted(total, "pod")
             ),
-            failed: failed.iter().copied().cloned().collect(),
+            failed: failed.clone(),
+            done: Vec::new(),
         };
         if progress.stopping() {
             return Ok(stopped());
         }
-        let finish = |done: String| match failed.first() {
-            None => Ok(Finished::Done(done)),
-            Some(first) => Err(IpcError::new(
-                first.code,
-                format!("Node {name} stays cordoned: {failures}"),
-            )),
+        let finish = |done: String| {
+            let text = if failed.is_empty() {
+                done
+            } else {
+                format!("Node {name} stays cordoned")
+            };
+            Ok(Finished::ended(text, failed.clone(), Vec::new()))
         };
         let unseen = || {
             finish(format!(
@@ -546,7 +543,9 @@ impl Run {
 /// the plan and finished, which it left.
 fn tell_left(ended: &mut Result<Finished, IpcError>, left: &[String]) {
     if !left.is_empty()
-        && let Ok(Finished::Done(text) | Finished::Stopped { text, .. })
+        && let Ok(
+            Finished::Done(text) | Finished::Stopped { text, .. } | Finished::Failed { text, .. },
+        )
         | Err(IpcError { message: text, .. }) = ended
     {
         text.push_str(&format!(
@@ -707,16 +706,25 @@ mod tests {
         let mut stopped = Ok(Finished::Stopped {
             text: "Stopped draining node n".to_owned(),
             failed: Vec::new(),
+            done: Vec::new(),
         });
         tell_left(&mut stopped, &left);
         assert!(matches!(
             stopped,
             Ok(Finished::Stopped { text, .. }) if text == format!("Stopped draining node n{told}")
         ));
-        let mut failed = Err(IpcError::new(
-            ErrorCode::ActionDrainRefused,
-            "Node n stays cordoned",
+        let refused = IpcError::new(ErrorCode::ActionDrainRefused, "Node n stays cordoned");
+        let mut short = Ok(Finished::ended(
+            "Node n stays cordoned".to_owned(),
+            vec![refused.clone()],
+            Vec::new(),
         ));
+        tell_left(&mut short, &left);
+        assert!(matches!(
+            short,
+            Ok(Finished::Failed { text, .. }) if text == format!("Node n stays cordoned{told}")
+        ));
+        let mut failed = Err(refused);
         tell_left(&mut failed, &left);
         assert!(
             matches!(failed, Err(error) if error.message == format!("Node n stays cordoned{told}"))

@@ -445,15 +445,19 @@ test("⌘⌫ with marked rows deletes those rows, which stay marked until that i
 
   fireEvent.keyDown(main, { code: "KeyX", key: "x" });
   await settle(2);
-  for (const state of ["cancelled", "failed", "stopped"] as const) {
-    run.mockResolvedValueOnce({ state });
+  for (const outcome of [
+    { state: "cancelled" },
+    { state: "failed", done: [] },
+    { state: "stopped", done: [] },
+  ] as const) {
+    run.mockResolvedValueOnce(outcome);
     fireEvent.keyDown(main, {
       code: "Backspace",
       key: "Backspace",
       metaKey: true,
     });
     await settle(2);
-    expect(workbench.keys.lookup(main)("listMarked"), state).toBe(true);
+    expect(workbench.keys.lookup(main)("listMarked"), outcome.state).toBe(true);
   }
   expect(run).toHaveBeenCalledTimes(4);
 });

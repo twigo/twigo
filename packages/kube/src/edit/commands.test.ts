@@ -311,7 +311,10 @@ test("Cancel, a failed run and a stopped run clear the preview, which the plan t
   for (const state of ["failed", "stopped"] as const) {
     await run("k8s.edit.apply");
     expect(edits.previews.get(uri)).toBeDefined();
-    vi.spyOn(workbench.operations, "run").mockResolvedValueOnce({ state });
+    vi.spyOn(workbench.operations, "run").mockResolvedValueOnce({
+      state,
+      done: [],
+    });
     await run("k8s.edit.confirm");
     expect(edits.previews.get(uri), state).toBeUndefined();
     expect(edits.copies.get(uri), state).toBeDefined();

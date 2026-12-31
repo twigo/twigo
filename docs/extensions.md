@@ -326,6 +326,7 @@ With `many` the person fills in one form and confirms once, and your expressions
 One whose `when` is false is left out and named, and one whose write fails leaves the others sent.
 A `note` that is not the same for all is said of each object by its name.
 While Twigo sends, it says how many it has changed, and the person can stop it: what the API server has is waited for, the rest is never sent, and nothing is followed.
+Where it was stopped or one of them failed, the rows it is still to be given to stay marked: those it did not come to, and those whose write or whose follow failed.
 
 Actions are for a person: an agent's answer has none of them.
 

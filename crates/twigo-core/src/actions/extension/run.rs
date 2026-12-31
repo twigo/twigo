@@ -14,7 +14,7 @@ use serde_json::Value;
 use tokio::sync::Semaphore;
 use twigo_cache::hub::Hub;
 use twigo_extension::{Progress as Going, UNSORTED, Unwritten};
-use twigo_ipc::{ActionWrites, ErrorCode, IpcError};
+use twigo_ipc::{ActionWrites, ErrorCode, IpcError, ResourceRef};
 use twigo_kube::client::Clients;
 
 use super::super::{
@@ -64,10 +64,10 @@ impl Run {
         let (taken, mut failed) = self.send_all(&sending, &cx.progress).await;
         let wrote = self.wrote(taken.len(), taken.first());
         if taken.len() + failed.len() < self.each.len() {
-            return Ok(self.stopped(&format!("; it {wrote}"), &failed));
+            return Ok(self.stopped(&format!("; it {wrote}"), &failed, done(&taken)));
         }
         if taken.is_empty() || !self.act.action().follows() {
-            return self.finished(wrote, &failed);
+            return self.finished(wrote, &failed, done(&taken));
         }
         let told = Told {
             run: &self,
@@ -91,20 +91,27 @@ impl Run {
             .into_inner()
             .unwrap_or_else(PoisonError::into_inner);
         let (mut finished, mut unseen, mut left) = (0, 0, 0);
+        let mut stands = Vec::new();
         for (sent, state) in taken.iter().zip(states) {
             match state {
+                State::Badly(error) => {
+                    failed.push((sent.each, error));
+                    continue;
+                }
                 State::Finished => finished += 1,
                 State::Unseen => unseen += 1,
-                State::Badly(error) => failed.push((sent.each, error)),
                 State::Under(_) | State::Untold(_) => left += 1,
             }
+            stands.push(sent);
         }
+        let done = done(stands);
         if stopped {
             let left = match self.each.len() {
                 1 => self.named(1, taken.first()),
                 _ => counted(left, &self.noun()),
             };
-            return Ok(self.stopped(&format!(" following {left}; what was sent stands"), &failed));
+            let told = format!(" following {left}; what was sent stands");
+            return Ok(self.stopped(&told, &failed, done));
         }
         let only = taken.first();
         let text = match (self.each.len(), unseen) {
@@ -120,7 +127,7 @@ impl Run {
                 self.sent()
             ),
         };
-        self.finished(text, &failed)
+        self.finished(text, &failed, done)
     }
 
     /// `changed`.
@@ -160,29 +167,36 @@ impl Run {
     }
 
     /// The end of a run that was stopped, which `told` goes on to say.
-    fn stopped(&self, told: &str, failed: &[(&Each, IpcError)]) -> Finished {
+    fn stopped(
+        &self,
+        told: &str,
+        failed: &[(&Each, IpcError)],
+        done: Vec<ResourceRef>,
+    ) -> Finished {
         Finished::Stopped {
             text: format!("{}: stopped{told}", self.act.title()),
-            failed: (failed.iter())
-                .map(|(each, error)| named(each, error))
-                .collect(),
+            failed: failed.iter().map(named).collect(),
+            done,
         }
     }
 
-    /// The end of the run, which `told` says, with each failure where there
-    /// are several objects, and the failure alone where there is one.
-    fn finished(&self, told: String, failed: &[(&Each, IpcError)]) -> Result<Finished, IpcError> {
-        let told = format!("{}: {told}", self.act.title());
-        match failed {
-            [] => Ok(Finished::Done(told)),
-            [(_, error)] if self.each.len() == 1 => Err(error.clone()),
-            [(_, first), ..] => Err(IpcError::new(
-                first.code,
-                failed.iter().fold(told, |told, (each, error)| {
-                    format!("{told}; {}", named(each, error).message)
-                }),
-            )),
+    /// The end of the run, which `told` says, or the failure alone where it was
+    /// for one object.
+    fn finished(
+        &self,
+        told: String,
+        failed: &[(&Each, IpcError)],
+        done: Vec<ResourceRef>,
+    ) -> Result<Finished, IpcError> {
+        if let ([(_, error)], 1) = (failed, self.each.len()) {
+            return Err(error.clone());
         }
+        let text = format!("{}: {told}", self.act.title());
+        Ok(Finished::ended(
+            text,
+            failed.iter().map(named).collect(),
+            done,
+        ))
     }
 
     /// Sends the plan's writes, and of several tells after each answer how far
@@ -432,8 +446,14 @@ impl Run {
     }
 }
 
+/// The objects of these writes, which stand.
+fn done<'a>(stand: impl IntoIterator<Item = &'a Sent<'a>>) -> Vec<ResourceRef> {
+    let stand = stand.into_iter();
+    stand.map(|sent| sent.each.target.reference()).collect()
+}
+
 /// A failure that names its object, as one about the object itself does already.
-fn named(each: &Each, error: &IpcError) -> IpcError {
+fn named((each, error): &(&Each, IpcError)) -> IpcError {
     match error.code {
         ErrorCode::ActionObjectChanged | ErrorCode::ActionKeptChanging => error.clone(),
         code => IpcError::new(code, format!("{}: {}", each.what, error.message)),

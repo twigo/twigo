@@ -227,7 +227,7 @@ struct Seen {
     objects: Vec<Arc<Value>>,
     lists: Vec<Arc<Lists>>,
     /// The names of those that are not there any more.
-    gone: Vec<String>,
+    gone: Vec<Target>,
 }
 
 impl Seen {

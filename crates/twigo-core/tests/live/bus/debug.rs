@@ -296,7 +296,7 @@ async fn a_role_that_may_open_a_shell_and_not_add_a_container_is_refused_by_the_
         .await
         .unwrap();
     let told = run(&core, &window, &planned, None).await.unwrap();
-    let Some(OperationEvent::Failed { error }) = told.last() else {
+    let Some(OperationEvent::Failed { error, .. }) = told.last() else {
         panic!("{told:?}");
     };
     assert_eq!(error.code, ErrorCode::ServerForbidden);

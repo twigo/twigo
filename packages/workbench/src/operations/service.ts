@@ -8,6 +8,7 @@ import type {
   PlanId,
   PlanRequest,
   DebugSession,
+  ResourceRef,
   SubscriptionId,
 } from "@twigo/protocol";
 import { toIpcError } from "@twigo/protocol";
@@ -91,8 +92,11 @@ interface Undo {
  * there.
  */
 export type Outcome =
+  | { readonly state: "done" | "cancelled" | "refused" }
   | {
-      readonly state: "done" | "stopped" | "cancelled" | "failed" | "refused";
+      readonly state: "stopped" | "failed";
+      /** The targets it was asked for that nothing is left to do for. */
+      readonly done: readonly ResourceRef[];
     }
   | {
       readonly state: "revealed";
@@ -259,10 +263,9 @@ export class Operations {
               this.#tile(spaceOf(request), blocked?.context),
               unlockAction(this, error),
             );
-            return {
-              state:
-                toIpcError(error).blocked === undefined ? "failed" : "refused",
-            };
+            return blocked === undefined
+              ? { state: "failed", done: [] }
+              : { state: "refused" };
           }
           release ??= this.#hold();
           const marked = await this.#mark(blocked.context);
@@ -534,7 +537,7 @@ export class Operations {
             return;
           case "stopped":
             notify.info(event.text, { tile });
-            end({ state: "stopped" });
+            end({ state: "stopped", done: event.done });
             return;
           case "revealed":
             end({
@@ -554,7 +557,7 @@ export class Operations {
             return;
           case "failed":
             this.#fail(event.error, tile);
-            end({ state: "failed" });
+            end({ state: "failed", done: event.done });
             return;
         }
       };
@@ -566,7 +569,7 @@ export class Operations {
         )
         .then(begin, (error: unknown) => {
           this.#fail(error, tile);
-          end({ state: "failed" });
+          end({ state: "failed", done: [] });
         });
     });
   }
