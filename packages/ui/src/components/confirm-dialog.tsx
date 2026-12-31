@@ -236,33 +236,33 @@ export function ConfirmDialog({
             ))}
             {command && <CommandLine command={command} />}
             {children}
-            {typed !== undefined && (
-              <div className="grid gap-1.5">
-                <label htmlFor={field}>
-                  Type <span className="font-mono font-semibold">{typed}</span>{" "}
-                  to confirm
-                </label>
-                <input
-                  ref={input}
-                  id={field}
-                  value={text}
-                  autoComplete="off"
-                  autoCapitalize="off"
-                  autoCorrect="off"
-                  spellCheck={false}
-                  onChange={(event) => {
-                    setText(event.target.value);
-                  }}
-                  className="h-7 rounded-md bg-well px-2 font-mono text-xs outline-none focus:shadow-[inset_0_0_0_1px_var(--ring)]"
-                />
-              </div>
-            )}
             {error !== undefined && (
               <div role="alert">
                 <Callout tone="error" title={error} />
               </div>
             )}
           </div>
+          {typed !== undefined && (
+            <div className="grid flex-none gap-1.5 px-[18px] pt-3">
+              <label htmlFor={field}>
+                Type <span className="font-mono font-semibold">{typed}</span> to
+                confirm
+              </label>
+              <input
+                ref={input}
+                id={field}
+                value={text}
+                autoComplete="off"
+                autoCapitalize="off"
+                autoCorrect="off"
+                spellCheck={false}
+                onChange={(event) => {
+                  setText(event.target.value);
+                }}
+                className="h-7 rounded-md bg-well px-2 font-mono text-xs outline-none focus:shadow-[inset_0_0_0_1px_var(--ring)]"
+              />
+            </div>
+          )}
           <div className="flex flex-none flex-wrap items-center justify-end gap-2 px-[18px] pt-3 pb-4">
             <Button
               ref={cancel}
