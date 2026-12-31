@@ -1,7 +1,5 @@
 import {
   Fragment,
-  useCallback,
-  useEffect,
   useId,
   useRef,
   useState,
@@ -12,7 +10,6 @@ import { Check, ChevronDown, Lock, type LucideIcon } from "lucide-react";
 import { cn } from "../lib/cn";
 import { rovingMove } from "../lib/roving";
 import { STAGE_COPIES, useStage } from "../lib/stage";
-import { useWidth } from "../lib/useWidth";
 import {
   ContextMenu,
   ContextMenuContent,
@@ -528,58 +525,10 @@ export function ActionBar({
   );
 }
 
-/** Below this much spare width a row keeps a stage it narrowed to, so that a width on a boundary does not flicker. */
-const MARGIN = 16;
-
-/**
- * The stage a row takes at `width` from `current`, where `needs` holds the
- * width each stage takes, the least collapsed first: it collapses as soon
- * as the current stage no longer fits, and comes back only with `MARGIN` to
- * spare. Until the row and every stage are measured it keeps `current`.
- */
-function fitStage(
-  width: number,
-  needs: readonly number[],
-  current: number,
-): number {
-  if (width <= 0 || needs.some((need) => need <= 0)) return current;
-  const last = needs.length - 1;
-  let stage = Math.min(current, last);
-  while (stage < last && (needs[stage] ?? 0) > width) stage++;
-  while (stage > 0 && (needs[stage - 1] ?? 0) + MARGIN <= width) stage--;
-  return stage;
-}
-
 /** The form of the pinned action at `index` of `count` at `stage`: the keys go first, then the labels from the last one back. */
 function formAt(stage: number, index: number, count: number): Form {
   if (stage === 0) return "full";
   return index >= count - (stage - 1) ? "icon" : "label";
-}
-
-/** A copy of the row at one stage, out of sight, whose width says what that stage takes. */
-function Measured({
-  stage,
-  onMeasure,
-  children,
-}: {
-  stage: number;
-  onMeasure: (stage: number, width: number) => void;
-  children: ReactNode;
-}) {
-  const [element, setElement] = useState<HTMLDivElement | null>(null);
-  const width = useWidth(element);
-  useEffect(() => {
-    onMeasure(stage, width);
-  }, [onMeasure, stage, width]);
-  return (
-    <div
-      ref={setElement}
-      data-stage={stage}
-      className="flex w-max items-center gap-1"
-    >
-      {children}
-    </div>
-  );
 }
 
 const MORE = cn(BUTTON, "data-[state=open]:bg-row-hover");
@@ -679,25 +628,25 @@ export function ActionRow({
   const rest = actions
     .map((group) => group.filter((action) => action.pinned !== true))
     .filter((group) => group.length > 0);
-  const [element, setElement] = useState<HTMLDivElement | null>(null);
-  const width = useWidth(element);
-  const [needs, setNeeds] = useState<Readonly<Record<number, number>>>({});
-  const onMeasure = useCallback((stage: number, need: number) => {
-    setNeeds((was) => (was[stage] === need ? was : { ...was, [stage]: need }));
-  }, []);
-  const stages = Array.from({ length: pinned.length + 2 }, (_, stage) => stage);
-  const [stage, setStage] = useState(0);
-  const fitted = fitStage(
-    width,
-    stages.map((at) => needs[at] ?? 0),
-    stage,
-  );
-  if (fitted !== stage) setStage(fitted);
+  const stages: [number, ...number[]] = [
+    0,
+    1,
+    ...pinned.map((_, at) => at + 2),
+  ];
+  const [room, setRoom] = useState<HTMLElement | null>(null);
+  const [copies, setCopies] = useState<HTMLElement | null>(null);
+  const drawn = pinned.map(({ label, keys, locked, icon }) => [
+    label,
+    keys,
+    locked,
+    icon !== undefined,
+  ]);
+  const { stage } = useStage(stages, room, copies, JSON.stringify(drawn));
   const { roving, onKeyDown } = useRoving(pinned.length + 1);
 
   return (
     <div
-      ref={setElement}
+      ref={setRoom}
       role="toolbar"
       aria-label={label}
       onKeyDown={onKeyDown}
@@ -710,7 +659,7 @@ export function ActionRow({
         <RowButton
           key={action.id}
           action={action}
-          form={formAt(fitted, index, pinned.length)}
+          form={formAt(stage, index, pinned.length)}
           roving={roving(index)}
         />
       ))}
@@ -719,12 +668,9 @@ export function ActionRow({
           {MORE_FACE}
         </button>
       </ActionDropdown>
-      <div
-        aria-hidden
-        className="invisible absolute top-0 left-0 h-0 overflow-hidden"
-      >
+      <div aria-hidden ref={setCopies} className={STAGE_COPIES}>
         {stages.map((at) => (
-          <Measured key={at} stage={at} onMeasure={onMeasure}>
+          <div key={at} className="flex w-max items-center gap-1">
             {pinned.map((action, index) => {
               const form = formAt(at, index, pinned.length);
               return (
@@ -734,7 +680,7 @@ export function ActionRow({
               );
             })}
             <span className={MORE}>{MORE_FACE}</span>
-          </Measured>
+          </div>
         ))}
       </div>
     </div>
