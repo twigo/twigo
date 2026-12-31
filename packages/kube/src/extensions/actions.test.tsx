@@ -227,32 +227,24 @@ test("each action is a command of its own kind, under an id that tells two kinds
   ).toContain("Sync…");
 });
 
-/** Over marked Deployments, whatever row is selected. */
-const marksOf = (more: Record<string, unknown> = {}) =>
-  rowOf("Pod", {
-    listMarked: true,
-    "marked.group": "apps",
-    "marked.kind": "Deployment",
-    ...more,
-  });
-
 test("one that takes several objects has a command of its own for the marked rows, which goes by their kind", async () => {
   const workbench = await mountKube(cluster());
   const marked = (name: string) =>
     workbench.commands.get(`${commandOf(name)}.marked`)?.title;
   expect([marked("sync"), marked("stop")]).toEqual(["Sync…", undefined]);
-  expect(labels(workbench, "resource/marked", marksOf())).toEqual(["Sync…"]);
-  expect(
+  const offered = (group: string, kind: string) =>
     labels(
       workbench,
       "resource/marked",
       rowOf("Deployment", {
         listMarked: true,
-        "marked.group": "",
-        "marked.kind": "Pod",
+        "marked.group": group,
+        "marked.kind": kind,
       }),
-    ),
-  ).toEqual([]);
+    );
+  expect(offered("apps", "Deployment")).toEqual(["Sync…"]);
+  expect(offered("apps", "ReplicaSet")).toEqual([]);
+  expect(offered("example.com", "Deployment")).toEqual([]);
 });
 
 test.each<[string, ExtensionAction["writes"]]>([
@@ -271,7 +263,13 @@ test.each<[string, ExtensionAction["writes"]]>([
       labels(
         workbench,
         "resource/marked",
-        marksOf({ "marked.statusServed": true, [refused]: false }),
+        rowOf("Pod", {
+          listMarked: true,
+          "marked.group": "apps",
+          "marked.kind": "Deployment",
+          "marked.statusServed": true,
+          [refused]: false,
+        }),
       );
     expect(offered(key)).toEqual(["Many…"]);
     expect(offered(`marked.${key}`)).toEqual([]);
@@ -507,6 +505,34 @@ test("a table's row with actions has a menu of them, which opens the dialog with
   expect(screen.getByRole("dialog")).toBeTruthy();
 });
 
+const bar = () =>
+  screen
+    .queryAllByRole("toolbar")
+    .find(({ textContent }) => textContent.includes("marked"));
+const tick = (at: number) => {
+  const row = rows()[at] ?? document.body;
+  fireEvent.click(within(row).getByRole("checkbox"));
+};
+
+test("who may patch the status alone has over marked rows what writes the status", async () => {
+  const actions = [SYNC, { ...STOP, many: true }];
+  const fake = installing(
+    [used("widgets", [{ ...DEPLOYMENTS, actions }])],
+    serving(createFake()),
+  );
+  fake.reply("access_review", ({ checks }) =>
+    checks.map(
+      ({ verb, subresource }) => verb !== "patch" || subresource === "status",
+    ),
+  );
+  await open(fake, LIST);
+  tick(0);
+  await settle(4);
+  const offered = within(bar() ?? document.body);
+  expect(offered.queryByRole("button", { name: "Stop Sync…" })).not.toBeNull();
+  expect(offered.queryByRole("button", { name: "Sync…" })).toBeNull();
+});
+
 test("the marked rows' bar acts on all of them where each allows it, and takes the marks off once it is done", async () => {
   const fake = acting(cluster(), { ...FORM, inputs: [] });
   let refused: string | undefined;
@@ -517,17 +543,9 @@ test("the marked rows' bar acts on all of them where each allows it, and takes t
     ),
   );
   await open(fake, LIST);
-  const tick = (at: number) => {
-    const row = rows()[at] ?? document.body;
-    fireEvent.click(within(row).getByRole("checkbox"));
-  };
   tick(0);
   tick(1);
   await settle(4);
-  const bar = () =>
-    screen
-      .queryAllByRole("toolbar")
-      .find((each) => each.textContent.includes("marked")) ?? null;
   const sync = () =>
     within(bar() ?? document.body).queryByRole("button", { name: "Sync…" });
   const answer = async (button: string) => {
@@ -546,7 +564,7 @@ test("the marked rows' bar acts on all of them where each allows it, and takes t
   tick(1);
   tick(1);
   await settle(4);
-  expect(bar()).not.toBeNull();
+  expect(bar()).toBeDefined();
   expect(sync()).toBeNull();
   refused = undefined;
   tick(1);
@@ -558,5 +576,5 @@ test("the marked rows' bar acts on all of them where each allows it, and takes t
     first,
     second,
   ]);
-  expect(bar()).toBeNull();
+  expect(bar()).toBeUndefined();
 });
