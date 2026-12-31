@@ -612,6 +612,24 @@ test("the delete of marked rows asks for those rows, not the selected one", asyn
   expect(workbench.commands.enabled("k8s.resource.delete", lookup)).toBe(true);
 });
 
+test("the delete of marked rows goes by what is marked, not by the selected row", async () => {
+  const workbench = await mountKube();
+  const enabled = (marked: string, selected: string) => {
+    const values: Record<string, string | boolean> = {
+      listMarked: true,
+      "marked.group": marked,
+      "marked.resource.capability.delete": true,
+      "resource.group": selected,
+    };
+    return workbench.commands.enabled(
+      "k8s.resource.deleteMarked",
+      (key) => values[key],
+    );
+  };
+  expect(enabled("", "helm.sh")).toBe(true);
+  expect(enabled("helm.sh", "")).toBe(false);
+});
+
 test("a row moved onto from one whose delete was refused may be deleted while its own review is out", async () => {
   const fake = cluster();
   const workbench = await openInStaging(fake, "twigo://staging/list/v1/pods");

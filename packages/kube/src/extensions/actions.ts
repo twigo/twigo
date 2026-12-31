@@ -22,15 +22,15 @@ import type {
   ExtensionKind,
   Gvr,
   Resource,
+  ResourceRef,
   RowAction,
 } from "@twigo/protocol";
 import type { ActionGroups } from "@twigo/ui";
 import type { Lookup, Workbench } from "@twigo/workbench";
 import { pluralTitle } from "../kinds";
-import { PATCH } from "../resourceActions";
 import type { ListServices } from "../services";
 import {
-  markedIn,
+  onMarked,
   reference,
   registerVerb,
   subjectOf,
@@ -54,14 +54,8 @@ const ICONS: Readonly<Record<ActionIcon, LucideIcon>> = {
   key: KeyRound,
 };
 
-/** What the marked rows' bar gives its commands, which act on the marks. */
-export const FROM_MARKS = { marked: true };
-
-/** What a command takes beside its subject: what a row of a table fills in, or that the marks are meant. */
-const GIVEN = v.object({
-  inputs: v.optional(v.record(v.string(), v.unknown())),
-  marked: v.optional(v.boolean()),
-});
+/** What a row of a table fills in. */
+const GIVEN = v.object({ inputs: v.record(v.string(), v.unknown()) });
 
 /** Stable, and apart for two kinds of one extension that name an action alike, since a person may bind a key to it. */
 export const actionCommandId = (
@@ -79,23 +73,29 @@ export const offeredKey = (offered: readonly ActionRef[] = []) =>
 /** In a `when`'s regex literal, where a `/` ends it. */
 const literal = (text: string) => text.replace(/[\\^$.*+?()[\]{}|/]/g, "\\$&");
 
-/** RBAC for the one write an action makes. */
+/** RBAC for the one write an action makes, to the selected row or to every marked one. */
 function requiresOf(
   { writes }: ExtensionAction,
   served: (group: string, kind: string) => Resource | undefined,
+  on: "row" | "marks",
 ): NonNullable<Verb["requires"]> {
+  const [ask, statusServed, it, its] =
+    on === "row"
+      ? ["", "resource.statusServed", "it", "its"]
+      : ["marked.", "marked.statusServed", "them all", "their"];
+  const patch = `${ask}resource.capability.patch`;
   switch (writes.what) {
     case "object":
-      return [PATCH("You may not patch it")];
+      return [{ when: patch, reason: `You may not patch ${it}` }];
     case "status":
       return [
         {
-          when: "!resource.statusServed || resource.capability.patch/status",
-          reason: "You may not patch its status",
+          when: `!${statusServed} || ${patch}/status`,
+          reason: `You may not patch ${its} status`,
         },
         {
-          when: "resource.statusServed || resource.capability.patch",
-          reason: "You may not patch it",
+          when: `${statusServed} || ${patch}`,
+          reason: `You may not patch ${it}`,
         },
       ];
     case "create": {
@@ -106,7 +106,7 @@ function requiresOf(
       const { group, resource } = made.gvr;
       return [
         {
-          when: `capability.create.${[resource, group].filter(Boolean).join(".")}`,
+          when: `${ask}capability.create.${[resource, group].filter(Boolean).join(".")}`,
           reason: `You may not create ${pluralTitle(writes.kind, resource)} here`,
         },
       ];
@@ -115,10 +115,10 @@ function requiresOf(
 }
 
 /**
- * One command for each action of the extensions in use, in a row's menu, in
- * the details' row of actions and, for one that takes several objects, in the
- * marked rows' bar (ARCHITECTURE 5.3). A list holds no object to ask, so it
- * offers each, and the form says where one does not hold; an object's page
+ * One command for each action of the extensions in use, in a row's menu and in
+ * the details' row of actions, and for one that takes several objects another,
+ * in the marked rows' bar (ARCHITECTURE 5.3). A list holds no object to ask, so
+ * it offers each, and the form says where one does not hold; an object's page
  * offers what `resource.actions` names.
  */
 export function registerExtensionActions(
@@ -137,58 +137,58 @@ export function registerExtensionActions(
     }
     return undefined;
   };
-  const verbOf = (
+  const verbsOf = (
     extension: string,
     kind: ExtensionKind,
     action: ExtensionAction,
     order: number,
-  ): Verb => {
+  ): Verb[] => {
+    const { name, title, asks, many } = action;
     const icon = action.icon === null ? Zap : ICONS[action.icon];
-    const offered = `;${namedAs({ extension, name: action.name })};`;
-    const group = `6_${extension}`;
-    const rows: Verb["menus"] = [
-      ["resource/context", group],
-      ["resource/details", group, action.pinned ? "true" : undefined],
-    ];
-    return {
-      id: actionCommandId({ extension, name: action.name }, kind),
-      title: `${action.title}…`,
-      icon,
+    const offered = `;${namedAs({ extension, name })};`;
+    const id = actionCommandId({ extension, name }, kind);
+    const menu = `6_${extension}`;
+    const ask = (
+      space: string,
+      targets: ResourceRef[],
+      inputs?: Record<string, unknown>,
+    ) =>
+      workbench.operations.act(
+        { space, targets, extension, name },
+        { title, asks, icon },
+        inputs,
+      );
+    const common = { title: `${title}…`, icon, sends: "write", order } as const;
+    const row: Verb = {
+      ...common,
+      id,
       when: `resource.group == '${kind.group}' && resource.kind == '${kind.kind}' && (!resource.actions || resource.actions =~ /${literal(offered)}/)`,
-      requires: requiresOf(action, served),
-      sends: "write",
-      order,
-      menus: action.many ? [...rows, ["resource/marked", group]] : rows,
+      requires: requiresOf(action, served, "row"),
+      menus: [
+        ["resource/context", menu],
+        ["resource/details", menu, action.pinned ? "true" : undefined],
+      ],
       run: async (lookup, args) => {
+        const subject = subjectOf(selection, lookup, args);
+        if (!subject) return;
         const given = v.safeParse(GIVEN, args);
-        const { inputs, marked: fromMarks } = given.success ? given.output : {};
-        const row = fromMarks ? undefined : subjectOf(selection, lookup, args);
-        const marks =
-          !row && action.many
-            ? markedIn(selection, statuses, lookup)
-            : undefined;
-        const on = row
-          ? { space: row.space, targets: [reference(row)] }
-          : marks;
-        if (!on || on.targets.length === 0) return;
-        const outcome = await workbench.operations.act(
-          {
-            space: on.space,
-            targets: on.targets,
-            extension,
-            name: action.name,
-          },
-          { title: action.title, asks: action.asks, icon },
-          inputs,
+        await ask(
+          subject.space,
+          [reference(subject)],
+          given.success ? given.output.inputs : undefined,
         );
-        if (
-          marks &&
-          (outcome.state === "done" || outcome.state === "stopped")
-        ) {
-          marks.unmark();
-        }
       },
     };
+    if (!many) return [row];
+    const marks: Verb = {
+      ...common,
+      id: `${id}.marked`,
+      when: `marked.group == '${kind.group}' && marked.kind == '${kind.kind}'`,
+      requires: requiresOf(action, served, "marks"),
+      menus: [["resource/marked", menu]],
+      run: (lookup) => onMarked(selection, statuses, lookup, ask),
+    };
+    return [row, marks];
   };
   // Only what changed is taken back, so a menu that is open keeps its items.
   const update = () => {
@@ -197,10 +197,11 @@ export function registerExtensionActions(
       if (file.state !== "used") continue;
       for (const kind of file.kinds) {
         kind.actions.forEach((action, order) => {
-          const verb = verbOf(name, kind, action, order);
           const { group, kind: called } = kind;
-          const as = [group, called, action, order, verb.requires];
-          wanted.set(verb.id, { as: JSON.stringify(as), verb });
+          for (const verb of verbsOf(name, kind, action, order)) {
+            const as = [group, called, action, order, verb.requires];
+            wanted.set(verb.id, { as: JSON.stringify(as), verb });
+          }
         });
       }
     }

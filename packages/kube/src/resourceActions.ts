@@ -37,7 +37,7 @@ import { viewOf } from "./object/tabs";
 import { pickRollback } from "./rollout/pick";
 import { objectUri, parseListUri } from "./uri";
 import {
-  markedIn,
+  onMarked,
   reference,
   registerVerb,
   subjectOf,
@@ -650,22 +650,23 @@ export function registerResourceActions(
       icon: Trash2,
       key: "mod+backspace",
       keyWhen: "listMarked",
-      when: `marked.capability.delete && ${OBJECT}`,
+      when: "marked.group != helm.sh",
+      requires: [
+        {
+          when: "marked.resource.capability.delete",
+          reason: "You may not delete them all",
+        },
+      ],
       danger: true,
       sends: "write",
       menus: [["resource/marked", "8_delete"]],
-      run: async (lookup) => {
-        const marked = markedIn(selection, statuses, lookup);
-        if (!marked) return;
-        const { space, targets, unmark } = marked;
-        const outcome = await workbench.operations.run(
-          { action: "delete", space, targets },
-          { icon: Trash2 },
-        );
-        if (outcome.state === "done" || outcome.state === "stopped") {
-          unmark();
-        }
-      },
+      run: (lookup) =>
+        onMarked(selection, statuses, lookup, (space, targets) =>
+          workbench.operations.run(
+            { action: "delete", space, targets },
+            { icon: Trash2 },
+          ),
+        ),
     },
     {
       id: "k8s.list.clearMarks",

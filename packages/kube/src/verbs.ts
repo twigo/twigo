@@ -4,6 +4,7 @@ import type {
   CommandDescriptor,
   Lookup,
   MenuId,
+  Outcome,
   Workbench,
 } from "@twigo/workbench";
 import type { ListStatuses } from "./list/listStatus";
@@ -91,15 +92,19 @@ export const reference = (subject: Subject): ResourceRef => ({
   name: subject.name,
 });
 
-/** The marked rows of the list a command was run from, as the objects it acts on. */
-export function markedIn(
+/**
+ * Asks `what` of the marked rows of the list a command was run from, as the
+ * objects it acts on, and takes the marks off once that is done or stopped.
+ */
+export async function onMarked(
   selection: Selection,
   statuses: ListStatuses,
   lookup: Lookup,
-) {
+  what: (space: string, targets: ResourceRef[]) => Promise<Outcome>,
+): Promise<void> {
   const uri = lookup(LIST_URI);
   const list = typeof uri === "string" ? parseListUri(uri) : undefined;
-  if (typeof uri !== "string" || !list) return undefined;
+  if (typeof uri !== "string" || !list) return;
   // The list's, which a selected workload's keys do not say.
   const namespaced = statuses.get(uri)?.query?.namespaced === true;
   const marked = [...selection.marks(uri)];
@@ -112,17 +117,12 @@ export function markedIn(
       name,
     };
   });
-  return {
-    space: list.space,
-    targets,
-    /** Takes the marks off, once what was asked of them is done. */
-    unmark: () => {
-      selection.mark(uri, marked, false);
-    },
-  };
+  const { state } = await what(list.space, targets);
+  if (state === "done" || state === "stopped")
+    selection.mark(uri, marked, false);
 }
 
-/** A command on a list's selected or marked rows, and the menus that place it. */
+/** A command on a list's selected row or on its marked rows, and the menus that place it. */
 export interface Verb {
   readonly id: string;
   readonly title: string;
@@ -158,12 +158,7 @@ export function registerVerb(
   // The row's details and the marked rows' bar sit beside the grid, so a
   // command needs a selected row or marks, not the grid's focus.
   const marked = placed.some(([menu]) => menu === "resource/marked");
-  const rows = placed.some(([menu]) => menu !== "resource/marked");
-  const needs = !marked
-    ? "resource.selected"
-    : rows
-      ? "(resource.selected || listMarked)"
-      : "listMarked";
+  const needs = marked ? "listMarked" : "resource.selected";
   const taken = [
     commands.register({
       id,

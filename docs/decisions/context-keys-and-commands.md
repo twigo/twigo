@@ -15,7 +15,7 @@ Commands that act on what their caller names, a row's menu on the row it was bui
 - **A command id is dotted camelCase** of at least two segments, `workbench.action.quickOpen`, `k8s.resource.delete`: each segment starts with a lower-case letter and holds letters and digits.
   The first segment says who owns it, `workbench` for the workbench's own, `k8s` for kube's, and `list` and `quickInput` for the list's and quick access's, named as VS Code names its own.
   An extension brings no keys and no code of its own ([decision](extensions.md)).
-  The window makes one command of each action it declares, `k8s.extension.<extension>.<action>.<resource>[.<group>]`, of the names as the file and discovery have them, so a segment of it alone may hold a hyphen.
+  The window makes one command of each action it declares, `k8s.extension.<extension>.<action>.<resource>[.<group>]`, of the names as the file and discovery have them, so a segment of it alone may hold a hyphen, and a second, with `.marked` at its end, of one that takes several objects.
 - **A context key has the same shape**, `listFocus`, `resource.capability.patch`, and a family is an entry whose last segment is `*`: `capability.*`.
   A flag is named for the state it is in, `edit.dirty`, with no `is` or `has` before it.
   A key that holds a value takes the kind's own word, `editor.type`, `helm.tab`.

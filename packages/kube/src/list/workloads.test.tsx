@@ -23,7 +23,7 @@ import type {
 } from "@twigo/protocol";
 import { withScreenSize } from "@twigo/ui/testing";
 import { answering, METERED_POD_COLUMNS, serving } from "../../test/cluster";
-import { mountKube, openList } from "../../test/fake";
+import { installing, mountKube, openList, spoken, used } from "../../test/fake";
 import { settle } from "../../test/workbench";
 import { DWELL_MS } from "../Details";
 
@@ -504,6 +504,43 @@ test("marked pods are deleted in their namespaces, whatever the selected workloa
     action: "delete",
     targets: [{ namespaced: true, namespace: "payments" }],
   });
+});
+
+test("over marked pods the bar offers what acts on pods, whatever row is selected", async () => {
+  const many = (title: string) => ({
+    name: title.toLowerCase(),
+    title,
+    icon: null,
+    pinned: false,
+    many: true,
+    asks: false,
+    writes: { what: "object" as const },
+  });
+  const kinds = [
+    { ...spoken("apps", "Deployment", "deployments"), actions: [many("Sync")] },
+    { ...spoken("", "Pod", "pods"), actions: [many("Poke")] },
+  ];
+  const fake = installing([used("widgets", kinds)], grouped());
+  fake.reply("extension_preview", null);
+  await openList(fake);
+  await click(
+    within(named("payment-gateway")).getByRole("button", { name: "Expand" }),
+  );
+  for (const name of ["7cc94bdd97-2dffx", "7cc94bdd97-9x9t9"])
+    await click(within(named(name)).getByRole("checkbox"));
+  const offered = () => {
+    const bar = screen
+      .getAllByRole("toolbar")
+      .find(({ textContent }) => textContent.includes("2 marked"));
+    return ["Sync…", "Poke…"].filter((name) =>
+      within(bar ?? document.body).queryByRole("button", { name }),
+    );
+  };
+  for (const row of ["7cc94bdd97-2dffx", "payment-gateway"]) {
+    await click(named(row));
+    await act(() => vi.advanceTimersByTimeAsync(DWELL_MS));
+    expect(offered()).toEqual(["Poke…"]);
+  }
 });
 
 test("a kind that wants pods draws its Ready as Pods over the ratio it wants, without the columns that repeat it, which its filter does not read", async () => {

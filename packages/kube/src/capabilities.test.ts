@@ -146,7 +146,7 @@ function settled(): Promise<void> {
   });
 }
 
-test("the delete of marked rows holds only where every one of them may go", async () => {
+test("a key of the marked rows holds only where every one of them allows it", async () => {
   const invoke = vi.fn(
     (
       _command: string,
@@ -163,58 +163,70 @@ test("the delete of marked rows holds only where every one of them may go", asyn
     vi.fn(),
   );
   const BASIS = {};
-  expect(capabilities.marked("deployments")).toBe(true);
-  capabilities.askMarked(
-    "deployments",
-    "qa",
-    DEPLOYMENTS,
-    [
-      { namespace: "shop", name: "web" },
-      { namespace: "shop", name: "api" },
-    ],
-    BASIS,
-  );
-  await settled();
-  expect(invoke).toHaveBeenCalledTimes(1);
-  expect(invoke).toHaveBeenLastCalledWith("access_review", {
-    space: "qa",
-    namespace: "shop",
-    checks: ["web", "api"].map((name) => ({
-      verb: "delete",
-      group: "apps",
-      resource: "deployments",
-      subresource: null,
-      name,
-    })),
+  const DELETE = "marked.resource.capability.delete";
+  const CREATE = "marked.capability.create.jobs.batch";
+  const mark = async (...objects: [namespace: string, name: string][]) => {
+    capabilities.askMarked(
+      "deployments",
+      "qa",
+      DEPLOYMENTS,
+      objects.map(([namespace, name]) => ({ namespace, name })),
+      [DELETE, CREATE],
+      BASIS,
+    );
+    await settled();
+    return capabilities.marked("deployments", [DELETE, CREATE]);
+  };
+  const both = (deletes: boolean, creates: boolean) => ({
+    [DELETE]: deletes,
+    [CREATE]: creates,
   });
-  expect(capabilities.marked("deployments")).toBe(true);
-  capabilities.askMarked(
-    "deployments",
-    "qa",
-    DEPLOYMENTS,
-    [
-      { namespace: "shop", name: "web" },
-      { namespace: "shop", name: "db" },
-    ],
-    BASIS,
+  expect(capabilities.marked("deployments", [DELETE])).toEqual({
+    [DELETE]: true,
+  });
+
+  expect(await mark(["shop", "web"], ["shop", "api"])).toEqual(
+    both(true, true),
   );
-  await settled();
-  expect(capabilities.marked("deployments")).toBe(false);
-  capabilities.askMarked(
-    "deployments",
-    "qa",
-    DEPLOYMENTS,
+  const removes = (name: string) => ({
+    verb: "delete",
+    group: "apps",
+    resource: "deployments",
+    subresource: null,
+    name,
+  });
+  expect(invoke.mock.calls).toEqual([
     [
-      { namespace: "shop", name: "web" },
-      { namespace: "web", name: "web" },
+      "access_review",
+      {
+        space: "qa",
+        namespace: "shop",
+        checks: [
+          removes("web"),
+          {
+            verb: "create",
+            group: "batch",
+            resource: "jobs",
+            subresource: null,
+            name: null,
+          },
+          removes("api"),
+        ],
+      },
     ],
-    BASIS,
+  ]);
+
+  expect(await mark(["shop", "web"], ["shop", "db"])).toEqual(
+    both(false, true),
   );
-  await settled();
+  expect(await mark(["shop", "web"], ["web", "web"])).toEqual(
+    both(false, false),
+  );
   expect(invoke).toHaveBeenCalledTimes(4);
-  expect(capabilities.marked("deployments")).toBe(false);
   capabilities.closed("deployments");
-  expect(capabilities.marked("deployments")).toBe(true);
+  expect(capabilities.marked("deployments", [DELETE, CREATE])).toEqual(
+    both(true, true),
+  );
 });
 
 test("a key names the list's object only for the list's own resource", async () => {

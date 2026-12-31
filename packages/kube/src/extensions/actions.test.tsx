@@ -225,14 +225,58 @@ test("each action is a command of its own kind, under an id that tells two kinds
       .filter(({ pinned }) => pinned)
       .map(({ label }) => label),
   ).toContain("Sync…");
+});
+
+/** Over marked Deployments, whatever row is selected. */
+const marksOf = (more: Record<string, unknown> = {}) =>
+  rowOf("Pod", {
+    listMarked: true,
+    "marked.group": "apps",
+    "marked.kind": "Deployment",
+    ...more,
+  });
+
+test("one that takes several objects has a command of its own for the marked rows, which goes by their kind", async () => {
+  const workbench = await mountKube(cluster());
+  const marked = (name: string) =>
+    workbench.commands.get(`${commandOf(name)}.marked`)?.title;
+  expect([marked("sync"), marked("stop")]).toEqual(["Sync…", undefined]);
+  expect(labels(workbench, "resource/marked", marksOf())).toEqual(["Sync…"]);
   expect(
     labels(
       workbench,
       "resource/marked",
-      rowOf("Deployment", { listMarked: true }),
+      rowOf("Deployment", {
+        listMarked: true,
+        "marked.group": "",
+        "marked.kind": "Pod",
+      }),
     ),
-  ).toEqual(["Sync…"]);
+  ).toEqual([]);
 });
+
+test.each<[string, ExtensionAction["writes"]]>([
+  ["resource.capability.patch", { what: "object" }],
+  ["resource.capability.patch/status", { what: "status" }],
+  ["capability.create.jobs.batch", JOB],
+])(
+  "over marked rows an action asks %s of them, not of the selected one",
+  async (key, writes) => {
+    const many = action("many", "Many", { many: true, writes });
+    const kinds = [{ ...DEPLOYMENTS, actions: [many] }];
+    const workbench = await mountKube(
+      installing([used("widgets", kinds)], serving(createFake())),
+    );
+    const offered = (refused: string) =>
+      labels(
+        workbench,
+        "resource/marked",
+        marksOf({ "marked.statusServed": true, [refused]: false }),
+      );
+    expect(offered(key)).toEqual(["Many…"]);
+    expect(offered(`marked.${key}`)).toEqual([]);
+  },
+);
 
 test("the commands come and go with the set in use, and one whose action stays the same is left alone", async () => {
   const fake = cluster();
@@ -463,8 +507,15 @@ test("a table's row with actions has a menu of them, which opens the dialog with
   expect(screen.getByRole("dialog")).toBeTruthy();
 });
 
-test("the marked rows' bar acts on all of them, and takes the marks off once it is done", async () => {
+test("the marked rows' bar acts on all of them where each allows it, and takes the marks off once it is done", async () => {
   const fake = acting(cluster(), { ...FORM, inputs: [] });
+  let refused: string | undefined;
+  fake.reply("access_review", ({ namespace, checks }) =>
+    checks.map(
+      ({ verb, name }) =>
+        verb !== "patch" || (namespace !== null && name !== refused),
+    ),
+  );
   await open(fake, LIST);
   const tick = (at: number) => {
     const row = rows()[at] ?? document.body;
@@ -477,16 +528,35 @@ test("the marked rows' bar acts on all of them, and takes the marks off once it 
     screen
       .queryAllByRole("toolbar")
       .find((each) => each.textContent.includes("marked")) ?? null;
-  fireEvent.click(
-    within(bar() ?? document.body).getByRole("button", { name: "Sync…" }),
-  );
+  const sync = () =>
+    within(bar() ?? document.body).queryByRole("button", { name: "Sync…" });
+  const answer = async (button: string) => {
+    fireEvent.click(sync() ?? document.body);
+    await settle(4);
+    const dialog = within(screen.getByRole("dialog"));
+    fireEvent.click(dialog.getByRole("button", { name: button }));
+    await settle(4);
+  };
+  await answer("Cancel");
+  const [first, second] =
+    fake.requests("extension_action_form")[0]?.targets ?? [];
+  expect(second?.name).toEqual(expect.any(String));
+
+  refused = second?.name;
+  tick(1);
+  tick(1);
   await settle(4);
-  expect(
-    fake.requests("extension_action_form")[0]?.targets.map(({ name }) => name),
-  ).toHaveLength(2);
-  fireEvent.click(
-    within(screen.getByRole("dialog")).getByRole("button", { name: "Sync" }),
-  );
+  expect(bar()).not.toBeNull();
+  expect(sync()).toBeNull();
+  refused = undefined;
+  tick(1);
+  tick(1);
   await settle(4);
+
+  await answer("Sync");
+  expect(fake.requests("extension_action_form")[1]?.targets).toEqual([
+    first,
+    second,
+  ]);
   expect(bar()).toBeNull();
 });

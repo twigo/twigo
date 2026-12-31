@@ -298,6 +298,7 @@ The object's page offers it only while `when` holds; a list does not read the ob
 One that the person's RBAC does not allow is off in the object's row of actions, where it says why, and is left out of the other menus.
 The Extensions page says what your actions can change and create, and in the store an extension that has any says that it can make changes.
 A key can be bound to `k8s.extension.<extension>.<name>.<resource>.<group>`, without the last part in the core group.
+That is the command for one object; an action with `many` has another for the marked rows, the same name with `.marked` at its end.
 
 | Field         | What                                                                                                             |
 | ------------- | ---------------------------------------------------------------------------------------------------------------- |

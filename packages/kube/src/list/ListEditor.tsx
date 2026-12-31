@@ -18,11 +18,10 @@ import {
 import { Details } from "../Details";
 import { ReleaseDetails } from "../helm/ReleaseEditor";
 import { STREAM_NEEDS_CREATE, useStreamNeedsCreate } from "../exec/streamVerbs";
-import { FROM_MARKS } from "../extensions/actions";
 import {
   CAPABILITY_PREFIXES,
   CURSOR_REST_MS,
-  MARKED_DELETE,
+  MARKED_PREFIXES,
   type Asked,
 } from "../capabilities";
 import { rowState } from "../rowState";
@@ -173,13 +172,31 @@ function Loaded({
     contexts,
   ]);
   const marks = selection.marks(uri);
+  const referencedMarked = MARKED_PREFIXES.flatMap((prefix) =>
+    commands.referenced(prefix),
+  );
+  const markedKeys = JSON.stringify(referencedMarked);
   const marked = JSON.stringify(
     [...marks].map((id) => objectOfRow(id, resource.namespaced)),
   );
   useEffect(() => {
-    const objects = JSON.parse(marked) as Asked[];
-    capabilities.askMarked(uri, input.space, resource.gvr, objects, contexts);
-  }, [capabilities, uri, input.space, resource.gvr, marked, contexts]);
+    capabilities.askMarked(
+      uri,
+      input.space,
+      resource.gvr,
+      JSON.parse(marked) as Asked[],
+      JSON.parse(markedKeys) as string[],
+      contexts,
+    );
+  }, [
+    capabilities,
+    uri,
+    input.space,
+    resource.gvr,
+    marked,
+    markedKeys,
+    contexts,
+  ]);
   const [open, setOpen] = useState(selected?.reveal === true);
   const [revealed, setRevealed] = useState(selected);
   if (selected !== revealed) {
@@ -234,7 +251,10 @@ function Loaded({
     ...kindKeys(subject),
     ...capabilities.values(uri, referenced),
     ...rowState(subject, selected && cellsOf(selected)),
-    [MARKED_DELETE]: capabilities.marked(uri),
+    "marked.group": resource.gvr.group,
+    "marked.kind": resource.kind,
+    "marked.statusServed": resource.subresources.includes("status"),
+    ...capabilities.marked(uri, referencedMarked),
   });
   useEffect(() => {
     if (!wrapper) return;
@@ -283,7 +303,6 @@ function Loaded({
               actions={workbench.actions(
                 "resource/marked",
                 keys.lookup(wrapper),
-                FROM_MARKS,
               )}
             >
               <span className="px-2 tabular-nums">

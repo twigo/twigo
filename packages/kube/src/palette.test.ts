@@ -73,7 +73,7 @@ async function withEveryEnablement() {
     workbench.keys.set(key, true);
   for (const capability of [
     "resource.capability.delete",
-    "marked.capability.delete",
+    "marked.resource.capability.delete",
     "resource.capability.patch",
     "resource.capability.patch/scale",
     "capability.create.pods/eviction",

@@ -90,9 +90,19 @@ export const KUBE_KEYS: readonly ContextKeyDescriptor[] = [
     "cluster.streamNeedsCreate",
     "The cluster's release asks create of a shell, an attach and a forward as well as get, as Kubernetes 1.35 and later do.",
   ),
+  internal("marked.group", "The API group of the list's marked rows."),
+  internal("marked.kind", "The kind of the list's marked rows."),
   internal(
-    "marked.capability.delete",
-    "The person may delete the list's marked rows.",
+    "marked.statusServed",
+    "The kind of the list's marked rows has a status subresource.",
+  ),
+  internal(
+    "marked.resource.capability.*",
+    "What the person may do with every one of the list's marked rows: `marked.resource.capability.delete`.",
+  ),
+  internal(
+    "marked.capability.*",
+    "What the person may do with any resource wherever a marked row is: `marked.capability.create.jobs.batch`.",
   ),
   ...MARK_KEYS,
 ];
