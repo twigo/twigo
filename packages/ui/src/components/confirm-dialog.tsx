@@ -62,6 +62,8 @@ export interface ConfirmDialogProps {
   readonly children?: ReactNode;
   /** What the person types before a button works. */
   readonly typed?: string;
+  /** Tells what is asked now from what the same dialog asked before: what was typed for that does not stand for this. */
+  readonly asked?: number | undefined;
   readonly error?: ReactNode;
   /** `form` holds a form beside what it would do; `wide`, a diff. */
   readonly width?: "form" | "wide";
@@ -85,7 +87,8 @@ export interface ConfirmDialogProps {
  * question names the cluster, the dialog lists what follows and the
  * equivalent command, and a typed name holds the buttons back where the blast
  * radius or the mode asks for one. Focus starts on the button that declines,
- * or on the field, so a stray Enter confirms nothing.
+ * or on the name's field. Enter in a text field takes the first choice, and in
+ * a checkbox none.
  */
 export function ConfirmDialog({
   badge,
@@ -97,6 +100,7 @@ export function ConfirmDialog({
   command,
   children,
   typed,
+  asked,
   error,
   width,
   busy = false,
@@ -108,13 +112,12 @@ export function ConfirmDialog({
   onCancel,
   onCloseAutoFocus,
 }: ConfirmDialogProps) {
-  const [text, setText] = useState("");
+  const [answer, setAnswer] = useState({ asked, text: "" });
+  const text = answer.asked === asked ? answer.text : "";
   const content = useRef<HTMLDivElement>(null);
   const cancel = useRef<HTMLButtonElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const field = useId();
-  // A name typed for one thing does not stand for the next that asks one.
-  if (typed === undefined && text !== "") setText("");
   const ready = typed === undefined || text === typed;
   const [hold, setHold] = useState<object | undefined>(
     guardMs > 0 ? {} : undefined,
@@ -275,7 +278,7 @@ export function ConfirmDialog({
                 autoCorrect="off"
                 spellCheck={false}
                 onChange={(event) => {
-                  setText(event.target.value);
+                  setAnswer({ asked, text: event.target.value });
                 }}
                 className="h-7 rounded-md bg-well px-2 font-mono text-xs outline-none focus:shadow-[inset_0_0_0_1px_var(--ring)]"
               />

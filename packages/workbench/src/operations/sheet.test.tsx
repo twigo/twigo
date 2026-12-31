@@ -519,7 +519,7 @@ test("what a table's row fills in goes with the first ask", async () => {
   expect(screen.getByLabelText("Revision")).toHaveProperty("value", "abc123");
 });
 
-test("the typed name comes and goes with the plan, and the focus stays where it was", async () => {
+test("a name is typed for one plan alone, its field comes and goes with the plan, and the focus stays where it was", async () => {
   const typedPlan = (id: number) =>
     planned(id, "prune: true", {
       friction: { kind: "typed", text: "web" },
@@ -542,16 +542,17 @@ test("the typed name comes and goes with the plan, and the focus stays where it 
   write("Type web to confirm", "web");
   expect(confirm()).toHaveProperty("disabled", false);
 
-  await toggle(planned(3, "prune: false"), 2);
-  expect(screen.queryByLabelText("Type web to confirm")).toBeNull();
-  expect(document.activeElement).toBe(prune());
-
-  await toggle(typedPlan(4), 3);
+  await toggle(typedPlan(3), 2);
   expect(screen.getByLabelText("Type web to confirm")).toHaveProperty(
     "value",
     "",
   );
   expect(confirm()).toHaveProperty("disabled", true);
+  expect(document.activeElement).toBe(prune());
+
+  await toggle(planned(4, "prune: false"), 3);
+  expect(screen.queryByLabelText("Type web to confirm")).toBeNull();
+  expect(document.activeElement).toBe(prune());
 });
 
 test("leaving the dialog cancels the plan on screen, and an answer still on its way is cancelled as it comes", async () => {

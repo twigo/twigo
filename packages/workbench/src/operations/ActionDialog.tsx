@@ -70,6 +70,7 @@ export function ActionDialog({
       consequences={plan?.consequences ?? []}
       lists={plan ? confirmLists(plan) : []}
       {...(plan?.commandLine != null && { command: plan.commandLine })}
+      asked={plan?.id}
       {...(plan?.friction.kind === "typed" && { typed: plan.friction.text })}
       {...(sheet.asks && { width: "form" as const })}
       stale={sheet.pending && plan !== undefined}

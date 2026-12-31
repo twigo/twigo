@@ -55,7 +55,7 @@ test("the button names its action and waits for the name typed exactly", () => {
   expect(onConfirm).toHaveBeenCalledWith("payments");
 });
 
-test("focus starts on Cancel, so a stray Enter confirms nothing", () => {
+test("focus starts on Cancel, where Enter declines", () => {
   const { onConfirm, onCancel } = dialog();
   const cancel = screen.getByRole("button", { name: /Cancel/ });
   expect(document.activeElement).toBe(cancel);
@@ -173,6 +173,31 @@ test("a typed name holds every choice back, and the choice that is picked gets i
   fireEvent.click(buttons[1] ?? document.body);
   expect(lasting).toHaveBeenCalledWith("staging");
   expect(once).not.toHaveBeenCalled();
+});
+
+test("a name typed for one ask is gone with the next, and the focus stays in its field", () => {
+  const onSelect = vi.fn();
+  const asking = (asked: number) => (
+    <ConfirmDialog
+      question="Sync: widget web?"
+      consequences={[]}
+      asked={asked}
+      typed="web"
+      choices={[{ label: "Sync", onSelect }]}
+      onCancel={vi.fn()}
+    />
+  );
+  const { rerender } = render(asking(1));
+  const field = screen.getByLabelText("Type web to confirm");
+  fireEvent.change(field, { target: { value: "web" } });
+  rerender(asking(1));
+  expect(field).toHaveProperty("value", "web");
+
+  rerender(asking(2));
+  expect(field).toHaveProperty("value", "");
+  expect(document.activeElement).toBe(field);
+  fireEvent.submit(field);
+  expect(onSelect).not.toHaveBeenCalled();
 });
 
 test("a choice that is held back takes neither its press nor Enter", () => {
