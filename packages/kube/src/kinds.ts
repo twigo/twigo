@@ -295,6 +295,13 @@ export const inWords = (
 ): string =>
   count === 1 ? singularTitle(kind) : inText(pluralTitle(kind, gvr.resource));
 
+/** The plural resource a kind is likely served as, for one that no cluster has said. */
+export function likelyResource(kind: string): string {
+  const name = kind.toLowerCase();
+  if (/(s|x|z|ch|sh)$/.test(name)) return `${name}es`;
+  return /[^aeiou]y$/.test(name) ? `${name.slice(0, -1)}ies` : `${name}s`;
+}
+
 /**
  * A list's title from its kind's words and its resource, the plural that
  * discovery gives: `NetworkPolicy` + `networkpolicies` → `Network Policies`.

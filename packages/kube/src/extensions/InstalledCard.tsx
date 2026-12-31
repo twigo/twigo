@@ -1,5 +1,5 @@
 import { FolderOpen } from "lucide-react";
-import { Button, IconButton, TonedText } from "@twigo/ui";
+import { Button, cn, IconButton, TonedText } from "@twigo/ui";
 import { Held, useHandOnFocus } from "@twigo/workbench";
 import { isListed, type Entry, type Refused } from "./entries";
 import { Logo } from "./Logo";
@@ -28,10 +28,11 @@ export function InstalledCard({ entry, page }: { entry: Entry; page: Page }) {
           {/* Support and not quiet, which the hovered card takes under 4.5:1. */}
           <span className="text-xs text-support">{about.version}</span>
         </h3>
-        <p className="truncate text-xs text-support">
+        {/* What an update adds is read beside its button, so it wraps. */}
+        <p className={cn("text-xs text-support", newer === null && "truncate")}>
           {newer === null
             ? about.kinds.map((kind) => page.title(kind)).join(", ")
-            : `${newer} is out`}
+            : page.update(entry)}
         </p>
       </div>
       {newer !== null ? (

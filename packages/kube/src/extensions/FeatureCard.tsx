@@ -1,7 +1,7 @@
 import { Button, cn } from "@twigo/ui";
 import { mainKind, type Listed } from "./entries";
 import { Glow, Logo } from "./Logo";
-import { InstalledMark, MainButton, PAGE_TITLE } from "./parts";
+import { InstalledMark, MainButton, PAGE_TITLE, WritesMark } from "./parts";
 import { FirstRow, Preview } from "./Preview";
 import { usePreview, type Page } from "./usePage";
 
@@ -42,6 +42,7 @@ export function FeatureCard({
         <div className="grid gap-1">
           <h3 className={PAGE_TITLE}>{about.title}</h3>
           <p className="text-prose text-content">{about.summary}</p>
+          <WritesMark about={about} />
         </div>
         <div className="flex items-center gap-1.5">
           <MainButton entry={entry} page={page} />
