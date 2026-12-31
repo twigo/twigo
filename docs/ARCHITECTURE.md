@@ -3181,7 +3181,7 @@ It is a file of declarations, with a logo and examples beside it, and what it ha
   The window makes a command of it (5.1), and a row of a table offers it with inputs of its own (4.3).
   It computes a merge patch of its object, or one new object of a kind that its file names; the core plans, asks, sends and follows (`twigo_core::actions::extension`, 5.1).
   Every one asks in a dialog, and one its author calls destructive, or that grants rights or registers a server, asks for a name typed (6.4), so no word of an extension makes a write go out at once.
-  Its words are held to what a person can read: a title of the file is short and shows each of its characters, and a character that does not show stands as its escape in what is computed and in the diff.
+  Its words are held to what a person can read: a title of the file is short and shows each of its characters, and a character that does not show stands as its escape in what is computed and in the diff, and as JSON's own in the kubectl line, which still writes the same.
   Of several objects each has a write of its own, computed for it: one the action does not hold for is left out and named, and one that fails leaves the others sent.
   A run follows the object it wrote, or made, through the hub until the author's `done` or `failed` says how it ended, looking first at what the server answered and then only at what is as new; it has no time limit, and an object that goes meanwhile ends it as `target.gone`.
   A run of which the server took nothing follows nothing and ends as the failure it is.

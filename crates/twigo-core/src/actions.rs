@@ -48,6 +48,7 @@ pub(crate) use suspend::suspend;
 pub(crate) use trigger::trigger;
 use twigo_cache::hub::Subscription;
 use twigo_cache::table::Row;
+use twigo_extension::shown_json;
 use twigo_ipc::{ErrorCode, IpcError, ObjectRef, ResourceRef};
 use twigo_kinds::Resource;
 use twigo_kube::client::{Clients, Cluster};
@@ -494,7 +495,7 @@ pub(crate) fn suffix() -> String {
 
 /// `kubectl`, a line that reads its object at `-f -`, given `body` there.
 pub(crate) fn piped(body: &Value, kubectl: &str) -> Result<String, IpcError> {
-    let printf = shell_line(&["printf", "%s", &body.to_string()])?;
+    let printf = shell_line(&["printf", "%s", &shown_json(body)])?;
     Ok(format!("{printf} | {kubectl}"))
 }
 

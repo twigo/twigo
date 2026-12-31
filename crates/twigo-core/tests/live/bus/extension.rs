@@ -1,6 +1,7 @@
 //! What an extension says can be done with a custom resource, one that has a
 //! `status` subresource and one that has none: the dry run its plan shows, the
-//! write, its kubectl line, and the follow, whose controller is the test.
+//! write, its kubectl line, characters that do not show among what it writes,
+//! and the follow, whose controller is the test.
 
 use std::path::Path;
 
@@ -24,7 +25,7 @@ const KIND: &str = r#"- group: GROUP
   actions:
     - name: grow
       title: Grow
-      patch: { spec: { size: "${object.spec.size + 1}", by: "${user.username}" } }
+      patch: { spec: { size: "${object.spec.size + 1}", by: "${user.username}\u202e\U000e0001" } }
       follow:
         done: "${object.?status.size.orValue(0) == object.spec.size}"
     - name: stop
@@ -39,7 +40,7 @@ const KIND: &str = r#"- group: GROUP
         apiVersion: GROUP/v1
         kind: Backup
         metadata: { generateName: "${object.metadata.name}-" }
-        spec: { size: "${object.spec.size}" }
+        spec: { size: "${object.spec.size}", by: "\u202e\U000e0001" }
       follow:
         done: "${created.?status.phase.orValue('') == 'Done'}"
         failed: "${created.?status.phase.orValue('') == 'Failed' ? 'no room' : ''}"
@@ -232,13 +233,14 @@ async fn an_extensions_action_writes_what_its_dialog_showed_as_its_kubectl_line_
                 "  spec:",
                 "-   by: nobody",
                 "-   size: 1",
-                "+   by: kubernetes-admin",
+                "+   by: kubernetes-admin\\u{202e}\\u{e0001}",
                 "+   size: 2"
             ]
         );
         kubectl(&plan, &kubeconfig);
         let by_kubectl = read(admin, &path).await["spec"].clone();
-        assert_eq!(by_kubectl, json!({ "size": 2, "by": "kubernetes-admin" }));
+        let by = "kubernetes-admin\u{202e}\u{e0001}";
+        assert_eq!(by_kubectl, json!({ "size": 2, "by": by }));
         merge_patch(admin, &path, &json!({ "spec": before["spec"] }), "other").await;
 
         let plan = asking.plan(plural, "grow").await.unwrap();
@@ -300,7 +302,10 @@ async fn an_extensions_action_writes_what_its_dialog_showed_as_its_kubectl_line_
     assert!(drawn(&plan).contains(&"+   size: 2".to_owned()));
     kubectl(&plan, &kubeconfig);
     let first = made().await.pop().expect("kubectl made one");
-    assert_eq!(first["spec"], json!({ "size": 2 }));
+    assert_eq!(
+        first["spec"],
+        json!({ "size": 2, "by": "\u{202e}\u{e0001}" })
+    );
     for (phase, failure) in [
         ("Done", None),
         ("Failed", Some(ErrorCode::ActionEndedBadly)),

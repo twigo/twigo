@@ -54,6 +54,7 @@ use twigo_apply::apply::{
 };
 use twigo_apply::openapi::{Document, Node};
 use twigo_cache::once::{Here, Jobs};
+use twigo_extension::shown_json;
 use twigo_ipc::{
     Affected, ApplyConflict, ApplyPreviewed, ApplyRequest, ApplyStrategy, BlockReason, ErrorCode,
     IpcError, OpenedEdit, PreviewId, RequestClass, Resource as Served,
@@ -1760,7 +1761,7 @@ pub(super) fn patch_line(
 ) -> Result<String, IpcError> {
     let subresource = subresource.map(|name| format!("--subresource={name}"));
     let manager = format!("--field-manager={manager}");
-    let body = patch.map(Value::to_string);
+    let body = patch.map(shown_json);
     let mut words = vec!["patch", kind_name, &target.name, "--type=merge"];
     words.extend(subresource.as_deref());
     words.push(&manager);

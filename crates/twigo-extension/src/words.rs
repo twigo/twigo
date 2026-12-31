@@ -5,6 +5,7 @@ use std::borrow::Cow;
 use std::sync::LazyLock;
 
 use regex::{Captures, Regex};
+use serde_json::Value;
 
 /// A control, a break of the line, the blank of Braille, and what Unicode says shows as nothing or
 /// turns the order of what stands beside it: the bidirectional and the zero-width characters are
@@ -51,4 +52,16 @@ pub(crate) fn line(text: &str) -> Cow<'_, str> {
     HIDDEN.replace_all(text, |hidden: &Captures<'_>| {
         hidden[0].escape_default().to_string()
     })
+}
+
+/// `value` as JSON whose characters that do not show are JSON's own escapes, `\u202e`: they stand
+/// only in its strings, so it reads as the same value.
+pub fn shown_json(value: &Value) -> String {
+    let escaped = |hidden: &Captures<'_>| -> String {
+        hidden[0]
+            .encode_utf16()
+            .map(|unit| format!("\\u{unit:04x}"))
+            .collect()
+    };
+    HIDDEN.replace_all(&value.to_string(), escaped).into_owned()
 }

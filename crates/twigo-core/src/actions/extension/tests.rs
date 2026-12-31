@@ -789,6 +789,29 @@ async fn a_status_is_written_where_the_cluster_takes_it() {
 }
 
 #[tokio::test]
+async fn the_kubectl_line_escapes_a_character_that_does_not_show_and_writes_the_same() {
+    let words = "a\u{202e}\u{7f}\u{e0001}é";
+    for action in [
+        json!({ "patch": { "spec": { "text": "${object.spec.words}" } } }),
+        json!({ "create": {
+            "apiVersion": "example.com/v1", "kind": "WidgetBackup",
+            "metadata": { "name": "web" }, "spec": { "text": "${object.spec.words}" },
+        } }),
+    ] {
+        let kit = Kit::acting(action).await;
+        kit.server
+            .widget("web", json!({ "spec": { "words": words } }));
+        let plan = kit.plan("act", &["web"], json!({})).await.unwrap();
+        let line = plan.command_line.unwrap();
+        let line = shlex::split(&line).unwrap();
+        let body = line.iter().find(|word| word.starts_with('{')).unwrap();
+        assert!(body.contains(r"a\u202e\u007f\udb40\udc01é"), "{body}");
+        let body: Value = serde_json::from_str(body).unwrap();
+        assert_eq!(body["spec"], json!({ "text": words }));
+    }
+}
+
+#[tokio::test]
 async fn several_are_written_each_for_itself_and_one_that_fails_leaves_the_others_sent() {
     let kit = Kit::new().await;
     kit.server

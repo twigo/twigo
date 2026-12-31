@@ -33,7 +33,7 @@ pub use page::{
 };
 pub use read::Extension;
 pub use source::{Owned, Place, schema};
-pub use words::shown;
+pub use words::{shown, shown_json};
 
 /// The extensions in use, in their names' order. Cheap to clone, and equal where it holds the
 /// same extensions.
