@@ -261,6 +261,9 @@ pub enum OperationEvent {
     /// Under way, as it says: `Waiting for pod web-1 to go`.
     Running {
         text: String,
+        /// Whether a stop keeps something from being sent, where otherwise it
+        /// only ends the wait for what was sent.
+        sending: bool,
     },
     /// Done, as it says: `Deleted pod web-1`; `undo_until` is when its undo
     /// ends, in milliseconds since the epoch, for an action that has one.

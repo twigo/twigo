@@ -324,8 +324,21 @@ impl Progress {
         (progress, Stop(stop))
     }
 
+    /// Tells how a run goes where a stop keeps nothing from being sent: at
+    /// most it ends the wait for what was sent.
     pub(crate) fn running(&self, text: impl Into<String>) {
-        self.tell(OperationEvent::Running { text: text.into() });
+        self.tell(OperationEvent::Running {
+            text: text.into(),
+            sending: false,
+        });
+    }
+
+    /// Tells how a run goes where a stop keeps something from being sent.
+    pub(crate) fn sending(&self, text: impl Into<String>) {
+        self.tell(OperationEvent::Running {
+            text: text.into(),
+            sending: true,
+        });
     }
 
     pub(crate) fn tell(&self, event: OperationEvent) {

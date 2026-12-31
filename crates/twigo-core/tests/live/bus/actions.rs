@@ -1120,7 +1120,7 @@ where
     tokio::time::timeout(WAIT, async {
         while let Some(event) = events.recv().await {
             let last = !matches!(event, OperationEvent::Running { .. });
-            if let OperationEvent::Running { text } = &event
+            if let OperationEvent::Running { text, .. } = &event
                 && text.starts_with(when)
                 && let Some(then) = then.take()
             {

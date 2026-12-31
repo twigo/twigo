@@ -2323,7 +2323,12 @@ labels?: string, health?: Health, } | { "kind": "logs", gvr: Gvr, namespace: str
  * How a running plan goes, over its channel; every kind but `running` is
  * the last.
  */
-export type OperationEvent = { "state": "running", text: string, } | { "state": "done", text: string, undoUntil: number | null, } | { "state": "stopped", text: string, } | { "state": "revealed", value: string, binary: boolean, } | { "state": "session", id: SubscriptionId, 
+export type OperationEvent = { "state": "running", text: string, 
+/**
+ * Whether a stop keeps something from being sent, where otherwise it
+ * only ends the wait for what was sent.
+ */
+sending: boolean, } | { "state": "done", text: string, undoUntil: number | null, } | { "state": "stopped", text: string, } | { "state": "revealed", value: string, binary: boolean, } | { "state": "session", id: SubscriptionId, 
 /**
  * Whether the process has a terminal: a shell's always does, an
  * attach's as its container's spec says.

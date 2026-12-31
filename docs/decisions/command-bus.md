@@ -19,6 +19,9 @@ Decided 2026-11-07 with the command bus (ARCHITECTURE 5.1, 6.4).
   It reads the object again and computes the write again, with the inputs, the lists, the person and the time of the plan.
   It sends the plan's own bytes, as of that read, only where the object has the plan's uid, the action still holds, the two writes are the same, with the author's `note` and `destructive`, and what stands at each path the patch writes is what stood there at the plan.
   Else it ends with `action.object-changed`; a status that moved on meanwhile costs another try.
+- A stop keeps what a run has not sent from being sent, and lets what is under way answer, so the run ends with exactly what it did (decided 2026-12-31).
+  An object it did not come to is no failure and is not named, and a refusal from before the stop is said.
+  Each event of a run says whether a stop still keeps something back or only ends the wait for what was sent, and the button's words follow it.
 - Scale, cordon and suspend end with what reverts them: for 30 s the space's last action can be put back, from its toast or ⌘Z, refused once anyone else changed the object (decided 2026-11-08).
   So does a rollback to a revision: its undo rolls back to the revision the workload ran at the preview, by that revision's object, and is refused where that revision is gone (decided 2026-12-07).
   That undo runs as the rollback does, at once in `read-write`, only while it leaves a Deployment the annotations the rollback's preview read; where it brings back, removes or changes one it names the keys and asks as a lasting change does (decided 2026-12-07).
@@ -46,6 +49,9 @@ Holding the write to the resourceVersion of the plan would refuse nearly every r
 Nor does a patch that comes out the same do the same: a literal list replaces whatever list it meets, `null` removes whatever stands there, and a map is merged into one that nobody saw in the dialog.
 So the run holds what the patch replaces as well, a parent that was not there told from one that was, and what it does not touch costs only another try.
 It holds the values and not the lines of the diff, which come from the whole object drawn as text, while the values are read off the patch's own paths.
+
+A request that is cut short leaves unknown whether the server took it, so a stop waits for the answers under way.
+One word for every run would promise a person who stops a delete's wait that the objects stay, while the server goes on deleting them.
 
 An undo cannot hold to the resourceVersion its own write left: status moves it within a second (a scale's went 873 to 888 on kind 1.37, 2026-11-08).
 The generation moves only when someone changes the spec, so the undo holds to that, or for a node, which has none, to the field it set, and its write carries the resourceVersion it checked.

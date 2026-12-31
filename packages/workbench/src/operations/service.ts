@@ -53,12 +53,14 @@ export interface Marking {
   readonly cancel: () => void;
 }
 
-/** A run under way that said it waits. */
+/** A run under way that said how it goes. */
 export interface Running {
   readonly id: number;
   /** Null for what acts on no context. */
   readonly context: string | null;
   readonly text: string;
+  /** Whether a stop keeps something from being sent, or only ends the wait. */
+  readonly sending: boolean;
   readonly stop: () => void;
 }
 
@@ -522,6 +524,7 @@ export class Operations {
               id: plan.id,
               context,
               text: event.text,
+              sending: event.sending,
               stop,
             });
             this.#changed();

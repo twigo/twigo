@@ -129,7 +129,11 @@ test("a cancel in the countdown sends nothing, and the countdown's end runs the 
   expect(keys.lookup(null)(COUNTING_DOWN)).toBe(false);
 
   const done = await started(plan({ kind: "countdown", seconds: 5 }), [
-    { state: "running", text: "Waiting for pod web-1 to go" },
+    {
+      state: "running",
+      text: "Waiting for pod web-1 to go",
+      sending: false,
+    },
     { state: "done", text: "Deleted pod web-1", undoUntil: null },
   ]);
   await act(() => vi.advanceTimersByTimeAsync(4900));
@@ -220,16 +224,24 @@ test("a dialog's close gives the focus back to what held it, else to the active 
   before.remove();
 });
 
-test("a wait shows until the run ends, and a stop asks Rust to stop it", async () => {
-  const waiting = await started(plan({ kind: "atOnce" }), [
-    { state: "running", text: "Waiting for namespace payments to go" },
-  ]);
-  await act(() => vi.advanceTimersByTimeAsync(20));
-  const [running] = waiting.workbench.operations.running;
-  expect(running?.text).toBe("Waiting for namespace payments to go");
-  running?.stop();
-  expect(waiting.fake.requests("command_cancel")).toEqual([7]);
-});
+test.each([
+  [false, "Stop waiting"],
+  [true, "Stop"],
+])(
+  "what a run says of itself shows until it ends, and its button says what a stop does (sending: %s)",
+  async (sending, label) => {
+    const text = "Waiting for namespace payments to go";
+    const { workbench, fake } = await started(plan({ kind: "atOnce" }), [
+      { state: "running", text, sending },
+    ]);
+    await act(() => vi.advanceTimersByTimeAsync(20));
+    const [wait] = workbench.waits.list;
+    expect(wait?.text).toBe(text);
+    expect(wait?.action?.label).toBe(label);
+    wait?.action?.run();
+    expect(fake.requests("command_cancel")).toEqual([7]);
+  },
+);
 
 function blocked(source: Blocked["source"]): IpcError {
   return new IpcError(

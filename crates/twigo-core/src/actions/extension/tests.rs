@@ -506,9 +506,13 @@ async fn stopped(events: &mut UnboundedReceiver<OperationEvent>) -> String {
     }
 }
 
+/// What the run tells next, whose stop only ends the wait.
 async fn running(events: &mut UnboundedReceiver<OperationEvent>) -> String {
     match next(events).await {
-        OperationEvent::Running { text } => text,
+        OperationEvent::Running {
+            text,
+            sending: false,
+        } => text,
         other => panic!("{other:?}"),
     }
 }

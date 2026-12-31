@@ -1309,9 +1309,9 @@ It holds, each a row:
 
 - the sessions of the space while the panel is hidden, `2 sessions`, and a click shows the panel (below) and gives the session the focus;
 - what waits, which is data: a feature registers a source (`waits.register`, `packages/workbench/src/waits/service.ts`), and the row says the first thing in its own words and counts the rest, `Claude Code asks for prod-eu +1`.
-  In their order they are the active context's credentials while they need the person and no line over a view says so (6.2), whose click opens the cluster's home, the login shell's environment while it is missing or loads again (6.1), the asks of agents, the changes agents propose, the port-forwards that failed while the side bar, whose row of them says so, is hidden (4.6), what an agent opened while the person worked, and each command that waits, as for a deleted object to go (4.7).
+  In their order they are the active context's credentials while they need the person and no line over a view says so (6.2), whose click opens the cluster's home, the login shell's environment while it is missing or loads again (6.1), the asks of agents, the changes agents propose, the port-forwards that failed while the side bar, whose row of them says so, is hidden (4.6), what an agent opened while the person worked, and each command that says how it goes, as one that waits for a deleted object to go (4.7).
   A click on what waits alone does what there is to do about it.
-  Where more wait, where one has more to read than its words, or where its action ends something, as Stop waiting does, the click opens a menu with a row for each, its words whole and its actions beside them.
+  Where more wait, where one has more to read than its words, or where its action ends something, as a command's Stop does, the click opens a menu with a row for each, its words whole and its actions beside them.
   It is one button either way, so it keeps the focus as more comes to wait and goes, and the editor takes the focus once there is nothing to do.
   A source that throws is reported (4.10) and says nothing until it changes, and the others go on.
 
@@ -2488,7 +2488,8 @@ A toast about a space or a context leads with that space's tile, which `notify` 
 The toasts exist; the centre does not yet.
 Every long operation reports progress from Rust: drain, apply, Helm.
 A command's run tells how it goes over the channel of `command_execute` (5.1).
-A run that waits, as for a deleted namespace to go, is said among what waits until it ends, and Stop waiting in its menu stops the wait (4.1); a toast says how it ended, and an error waits to be read.
+One that takes a while, as it waits for a deleted namespace to go, is said among what waits until it ends (4.1); a toast says how it ended, and an error waits to be read.
+Its button in the menu reads Stop while a stop keeps something from being sent, and Stop waiting where that only ends the wait for what was sent (`OperationEvent::Running`, [decision](decisions/command-bus.md)).
 An action with an undo ends in a toast that offers it for as long as it lasts, a bar running down under it, and ⌘Z in the list does the same (6.4).
 A toast has one button beside Dismiss, and `more` after it where a message comes with several ways to go on, as a problem of Twigo's own files does (4.10); `notify.dismiss(key)` takes a toast away by its key, as a kubeconfig file's warning goes when the file reads well again.
 An agent's ask for a context it has no grant on (6.6) raises no toast and no dialog, as an agent asks while the person works on something else: it waits quietly at the side bar's foot (4.1), `Claude Code asks for prod-eu`, `Claude Code asks for 2 contexts` or `2 agents ask`, each ask and its time in the tooltip.

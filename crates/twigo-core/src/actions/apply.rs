@@ -2232,7 +2232,7 @@ impl Recreate {
             }
             Err(error) => return Err(errors::request(&error)),
         }
-        progress.running(format!("Waiting for {what} to go"));
+        progress.sending(format!("Waiting for {what} to go"));
         loop {
             match find(&clients, &target.path).await {
                 Ok(Found::Missing(_)) => break,
@@ -2260,6 +2260,12 @@ impl Recreate {
                 }
                 () = tokio::time::sleep(Duration::from_millis(500)) => {}
             }
+        }
+        // It may have come while the last read was under way.
+        if progress.stopping() {
+            return Ok(Finished::stopped(format!(
+                "Stopped once {what} was gone, and created nothing"
+            )));
         }
         progress.running(format!("Creating {what}"));
         let request = create_request(target, &step.body, false);

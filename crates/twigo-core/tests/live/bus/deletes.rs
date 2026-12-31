@@ -177,7 +177,8 @@ async fn each_friction_holds_its_plan_and_each_kubectl_line_does_the_same() {
         told,
         [
             OperationEvent::Running {
-                text: format!("Waiting for namespace {typed} to go")
+                text: format!("Waiting for namespace {typed} to go"),
+                sending: false,
             },
             OperationEvent::Done {
                 text: format!("Deleted namespace {typed}"),

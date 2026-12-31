@@ -450,7 +450,7 @@ impl Run {
             })
             .await
             .map_err(|error| stays(name, error.message))?;
-        progress.running(format!(
+        progress.sending(format!(
             "Evicting {} from node {name}",
             counted(total, "pod")
         ));
@@ -502,20 +502,8 @@ impl Run {
                 counted(uids.len(), "pod")
             ))
         };
-        tokio::select! {
-            whole = followed.whole() => if whole.is_err() {
-                return unseen();
-            },
-            () = progress.stopped() => return Ok(stopped()),
-        }
         let mut told = None;
-        loop {
-            let Some(left) = left(&followed, clients.cluster(), &uids) else {
-                return unseen();
-            };
-            if left == 0 {
-                return finish(format!("Drained node {name}"));
-            }
+        let mut wait = |left: usize| {
             if told != Some(left) {
                 progress.running(format!(
                     "Waiting for {left} of {} to leave node {name}",
@@ -523,6 +511,25 @@ impl Run {
                 ));
                 told = Some(left);
             }
+        };
+        // The list may take its time, and by now a stop keeps no eviction back.
+        if !uids.is_empty() {
+            wait(uids.len());
+        }
+        tokio::select! {
+            whole = followed.whole() => if whole.is_err() {
+                return unseen();
+            },
+            () = progress.stopped() => return Ok(stopped()),
+        }
+        loop {
+            let Some(left) = left(&followed, clients.cluster(), &uids) else {
+                return unseen();
+            };
+            if left == 0 {
+                return finish(format!("Drained node {name}"));
+            }
+            wait(left);
             tokio::select! {
                 () = followed.changed() => {}
                 () = progress.stopped() => return Ok(stopped()),
@@ -630,7 +637,7 @@ async fn evict(
         if went(clients, object, pod).await {
             return Ok(true);
         }
-        progress.running(format!("{waiting}; asking again in {} s", RETRY.as_secs()));
+        progress.sending(format!("{waiting}; asking again in {} s", RETRY.as_secs()));
         tokio::select! {
             () = tokio::time::sleep(RETRY) => {}
             () = progress.stopped() => return Ok(false),

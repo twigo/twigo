@@ -622,7 +622,8 @@ async fn a_reload_drops_the_window_s_plans_and_stops_its_runs() {
         *events.lock().unwrap(),
         [
             OperationEvent::Running {
-                text: "Waiting for config map m to go".to_owned()
+                text: "Waiting for config map m to go".to_owned(),
+                sending: false,
             },
             OperationEvent::Stopped {
                 text: "stopped".to_owned()
@@ -1395,6 +1396,110 @@ async fn a_drain_leaves_a_pod_that_came_on_its_node_after_the_plan_and_finished_
 }
 
 #[tokio::test]
+async fn a_drain_that_a_budget_holds_back_says_that_a_stop_keeps_the_rest_from_going() {
+    let server = Script::new(|line, _| match line {
+        NODE_READ | CORDON => (200, NODE.to_owned()),
+        _ if line.starts_with("GET /api/v1/pods?") => {
+            let pods = ["web-1", "web-2"].map(|name| drained_pod(name, "ReplicaSet", "Running"));
+            (
+                200,
+                format!(
+                    r#"{{"kind":"PodList","metadata":{{}},"items":[{}]}}"#,
+                    pods.join(",")
+                ),
+            )
+        }
+        _ if line.ends_with("/pods/web-1/eviction") => (201, r#"{"kind":"Status"}"#.to_owned()),
+        _ if line.ends_with("/pods/web-2/eviction") => (
+            429,
+            r#"{"kind":"Status","apiVersion":"v1","code":429}"#.to_owned(),
+        ),
+        _ if line.ends_with("/pods/web-2") => (200, drained_pod("web-2", "ReplicaSet", "Running")),
+        _ => (404, NOT_FOUND.to_owned()),
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let (core, window, space) = scripted_core(&server, dir.path()).await;
+    let request = PlanRequest::Drain {
+        space,
+        node: "n".to_owned(),
+    };
+    let plan = core.command_plan(&window, request).await.unwrap();
+    let (told, send) = events();
+    let execute = Execute {
+        plan: plan.id,
+        typed: None,
+    };
+    core.command_execute(&window, execute, send).await.unwrap();
+    until("the budget holds a pod back", || {
+        told.lock().unwrap().len() == 2
+    })
+    .await;
+    core.command_cancel(&window, plan.id);
+    until("the run ends", || run_end(&told).is_some()).await;
+    let sending = |text: &str| OperationEvent::Running {
+        text: text.to_owned(),
+        sending: true,
+    };
+    assert_eq!(
+        *told.lock().unwrap(),
+        [
+            sending("Evicting 2 pods from node n"),
+            sending("A disruption budget holds pod a/web-2 back; asking again in 5 s"),
+            OperationEvent::Stopped {
+                text: "Stopped draining node n, which stays cordoned; it evicted 1 of 2 pods"
+                    .to_owned()
+            },
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_drain_whose_every_eviction_was_answered_says_that_it_only_waits() {
+    let server = Script::holding(
+        |line, _| match line {
+            NODE_READ | CORDON => (200, NODE.to_owned()),
+            _ if line.ends_with("/eviction") => (201, r#"{"kind":"Status"}"#.to_owned()),
+            _ if line.starts_with("GET /api/v1/pods?") => {
+                let pod = drained_pod("web-1", "ReplicaSet", "Running");
+                (
+                    200,
+                    format!(r#"{{"kind":"PodList","metadata":{{}},"items":[{pod}]}}"#),
+                )
+            }
+            _ => (404, NOT_FOUND.to_owned()),
+        },
+        |line| line.contains("watch=true"),
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let (core, window, space) = scripted_core(&server, dir.path()).await;
+    let request = PlanRequest::Drain {
+        space,
+        node: "n".to_owned(),
+    };
+    let plan = core.command_plan(&window, request).await.unwrap();
+    let (told, send) = events();
+    let execute = Execute {
+        plan: plan.id,
+        typed: None,
+    };
+    core.command_execute(&window, execute, send).await.unwrap();
+    let waiting = OperationEvent::Running {
+        text: "Waiting for 1 of 1 pod to leave node n".to_owned(),
+        sending: false,
+    };
+    until("it waits, with the pods' list still to come", || {
+        told.lock().unwrap().contains(&waiting)
+    })
+    .await;
+    core.command_cancel(&window, plan.id);
+    until("the run ends", || run_end(&told).is_some()).await;
+    assert!(matches!(
+        run_end(&told),
+        Some(OperationEvent::Stopped { .. })
+    ));
+}
+
+#[tokio::test]
 async fn a_wait_for_objects_to_go_says_it_cannot_watch_them_once_the_context_names_another_cluster()
 {
     const PODS: [&str; 2] = ["web-1", "web-2"];
@@ -1474,14 +1579,19 @@ async fn a_wait_for_objects_to_go_says_it_cannot_watch_them_once_the_context_nam
         let (told, send) = events();
         core.command_execute(&window, execute, send).await.unwrap();
         until("the run has come so far", || {
+            let lines = server.lines();
+            let listed = !drains || lines.iter().any(|line| watches(line));
             if writing {
-                let lines = server.lines();
-                lines.iter().filter(|line| writes(line)).count() == PODS.len()
-                    && (!drains || lines.iter().any(|line| watches(line)))
+                lines.iter().filter(|line| writes(line)).count() == PODS.len() && listed
             } else {
-                told.lock().unwrap().iter().any(|event| {
-                    matches!(event, OperationEvent::Running { text } if text.starts_with("Waiting for 2 of 2 pods"))
-                })
+                let waits = |event: &OperationEvent| {
+                    matches!(
+                        event,
+                        OperationEvent::Running { text, sending: false }
+                            if text.starts_with("Waiting for 2 of 2 pods")
+                    )
+                };
+                told.lock().unwrap().iter().any(waits) && listed
             }
         })
         .await;
@@ -1762,6 +1872,125 @@ fn manifest(space: &str, api_version: &str, kind: &str) -> twigo_ipc::ApplyReque
         force: false,
         drop: Vec::new(),
         draft: None,
+    }
+}
+
+#[tokio::test]
+async fn a_replace_that_is_stopped_while_the_old_object_goes_creates_nothing() {
+    const READ: &str = "GET /api/v1/namespaces/a/pods/m";
+    const REFUSED: &str = r#"{"kind":"Status","apiVersion":"v1","status":"Failure","reason":"Invalid","code":422,"message":"spec: Forbidden","details":{"causes":[{"reason":"FieldValueForbidden","field":"spec","message":"field is immutable"}]}}"#;
+    let pod = |image: &str| {
+        json!({
+            "apiVersion": "v1",
+            "kind": "Pod",
+            "metadata": { "name": "m", "namespace": "a", "uid": "u-m", "resourceVersion": "1" },
+            "spec": { "containers": [{ "name": "app", "image": image }] },
+        })
+    };
+    let running = |text: &str, sending| OperationEvent::Running {
+        text: text.to_owned(),
+        sending,
+    };
+    let stopped = |text: &str| OperationEvent::Stopped {
+        text: text.to_owned(),
+    };
+    for (stops, gone, ended) in [
+        (
+            true,
+            false,
+            vec![stopped(
+                "Stopped waiting for pod m, which is still being deleted, and created nothing",
+            )],
+        ),
+        (
+            true,
+            true,
+            vec![stopped("Stopped once pod m was gone, and created nothing")],
+        ),
+        (
+            false,
+            true,
+            vec![
+                running("Creating pod m", false),
+                OperationEvent::Done {
+                    text: "Recreated pod m".to_owned(),
+                    undo_until: None,
+                },
+            ],
+        ),
+    ] {
+        let deleted = Arc::new(AtomicBool::new(false));
+        let live = pod("one").to_string();
+        let server = Script::holding(
+            {
+                let deleted = Arc::clone(&deleted);
+                move |line, _| match line {
+                    CORE => (
+                        200,
+                        SERVES_CONFIG_MAPS
+                            .replace("configmaps", "pods")
+                            .replace("ConfigMap", "Pod"),
+                    ),
+                    GROUPS => (200, SERVES_NO_GROUP.to_owned()),
+                    READ if gone && deleted.load(Ordering::SeqCst) => (404, NOT_FOUND.to_owned()),
+                    READ => (200, live.clone()),
+                    _ if line.starts_with("PATCH ") => (422, REFUSED.to_owned()),
+                    _ if line.starts_with("POST /api/v1/namespaces/a/pods") => (201, live.clone()),
+                    _ if line.starts_with("DELETE ") => {
+                        deleted.store(true, Ordering::SeqCst);
+                        (200, live.clone())
+                    }
+                    _ => (404, NOT_FOUND.to_owned()),
+                }
+            },
+            {
+                let deleted = Arc::clone(&deleted);
+                move |line| line == READ && deleted.load(Ordering::SeqCst)
+            },
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let (core, window, space) = scripted_core(&server, dir.path()).await;
+        let request = twigo_ipc::ApplyRequest {
+            edited: pod("two"),
+            ..manifest(&space, "v1", "Pod")
+        };
+        let previewed = core.apply_preview(&window, request).await.unwrap();
+        let twigo_ipc::ApplyPreviewed::Immutable {
+            recreate: Some(preview),
+            ..
+        } = previewed
+        else {
+            panic!("{previewed:?}");
+        };
+        let request = PlanRequest::Apply { space, preview };
+        let plan = core.command_plan(&window, request).await.unwrap();
+        let typed = match plan.friction {
+            Friction::Typed { text } => Some(text),
+            _ => None,
+        };
+        let (told, send) = events();
+        let execute = Execute {
+            plan: plan.id,
+            typed,
+        };
+        let reads = || server.lines().iter().filter(|line| *line == READ).count();
+        let before = reads();
+        core.command_execute(&window, execute, send).await.unwrap();
+        until("it asks whether the pod is gone", || {
+            !told.lock().unwrap().is_empty() && reads() > before
+        })
+        .await;
+        if stops {
+            core.command_cancel(&window, plan.id);
+        }
+        server.release();
+        until("the run ends", || run_end(&told).is_some()).await;
+        let waiting = running("Waiting for pod m to go", true);
+        assert_eq!(*told.lock().unwrap(), [vec![waiting], ended].concat());
+        let created = server.lines().iter().any(|line| {
+            line.starts_with("POST /api/v1/namespaces/a/pods") && !line.contains("dryRun=All")
+        });
+        assert_eq!(created, !stops);
     }
 }
 
@@ -3066,7 +3295,7 @@ async fn a_stopped_delete_s_ended_line_holds_its_sentence_and_the_failed_codes_a
     core.command_execute(&window, execute, send).await.unwrap();
     until("it waits for the second to go", || {
         told.lock().unwrap().iter().any(|event| {
-            matches!(event, OperationEvent::Running { text } if text.starts_with("Waiting for 1 of"))
+            matches!(event, OperationEvent::Running { text, .. } if text.starts_with("Waiting for 1 of"))
         })
     })
     .await;

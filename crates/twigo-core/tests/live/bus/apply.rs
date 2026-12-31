@@ -2598,7 +2598,7 @@ async fn a_recreate_stopped_while_its_object_lingers_creates_nothing() {
     let stopped = tokio::time::timeout(super::WAIT, async {
         while let Some(event) = events.recv().await {
             match event {
-                twigo_ipc::OperationEvent::Running { text } if text.starts_with("Waiting") => {
+                twigo_ipc::OperationEvent::Running { text, .. } if text.starts_with("Waiting") => {
                     core.command_cancel(&window, plan_of.id);
                 }
                 twigo_ipc::OperationEvent::Stopped { text } => return text,
