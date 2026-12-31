@@ -211,7 +211,7 @@ pub(crate) enum Finished {
     },
     /// Stopped by the person. `failed` holds the requests that failed
     /// before: their messages quote the server, so the window is told them
-    /// after `text` and the audit log records their codes alone.
+    /// after `text`, as a failure, and the audit log records their codes alone.
     Stopped {
         text: String,
         failed: Vec<IpcError>,
@@ -269,15 +269,19 @@ impl Finished {
                         codes.push(error.code);
                     }
                 }
-                let told = failed.iter().fold(text.clone(), |told, error| {
-                    format!("{told}; {}", error.message)
-                });
-                (
-                    OperationEvent::Stopped { text: told },
-                    "stopped",
-                    text,
-                    codes,
-                )
+                let event = match failed.first() {
+                    None => OperationEvent::Stopped { text: text.clone() },
+                    // Told as a failure, which waits to be read.
+                    Some(first) => OperationEvent::Failed {
+                        error: IpcError::new(
+                            first.code,
+                            failed.iter().fold(text.clone(), |told, error| {
+                                format!("{told}; {}", error.message)
+                            }),
+                        ),
+                    },
+                };
+                (event, "stopped", text, codes)
             }
             Finished::Revealed { value, binary } => (
                 OperationEvent::Revealed { value, binary },

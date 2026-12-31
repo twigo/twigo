@@ -271,7 +271,8 @@ pub enum OperationEvent {
         text: String,
         undo_until: Option<i64>,
     },
-    /// Stopped on request, as it says, with what it sent standing.
+    /// Stopped on request, as it says, with what it sent standing and no
+    /// request of it failed.
     Stopped {
         text: String,
     },

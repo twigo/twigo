@@ -1291,9 +1291,10 @@ async fn a_stopped_drain_leaves_the_node_cordoned_and_says_so() {
         core.command_cancel(&window, planned.id);
     })
     .await;
-    let Some(OperationEvent::Stopped { text }) = told.last() else {
+    let Some(OperationEvent::Failed { error }) = told.last() else {
         panic!("{told:?}");
     };
+    let text = &error.message;
     assert!(
         text.starts_with(&format!(
             "Stopped draining node {node}, which stays cordoned; it evicted 1 of 3 pods; evicting pod {namespace}/{} failed:",

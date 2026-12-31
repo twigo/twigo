@@ -20,7 +20,7 @@ Decided 2026-11-07 with the command bus (ARCHITECTURE 5.1, 6.4).
   It sends the plan's own bytes, as of that read, only where the object has the plan's uid, the action still holds, the two writes are the same, with the author's `note` and `destructive`, and what stands at each path the patch writes is what stood there at the plan.
   Else it ends with `action.object-changed`; a status that moved on meanwhile costs another try.
 - A stop keeps what a run has not sent from being sent, and lets what is under way answer, so the run ends with exactly what it did (decided 2026-12-31).
-  An object it did not come to is no failure and is not named, and a refusal from before the stop is said.
+  An object it did not come to is no failure and is not named, and a refusal from before the stop is told as a failure, which waits to be read.
   Each event of a run says whether a stop still keeps something back or only ends the wait for what was sent, and the button's words follow it.
 - Scale, cordon and suspend end with what reverts them: for 30 s the space's last action can be put back, from its toast or ⌘Z, refused once anyone else changed the object (decided 2026-11-08).
   So does a rollback to a revision: its undo rolls back to the revision the workload ran at the preview, by that revision's object, and is refused where that revision is gone (decided 2026-12-07).

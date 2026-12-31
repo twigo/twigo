@@ -3309,12 +3309,12 @@ async fn a_stopped_delete_s_ended_line_holds_its_sentence_and_the_failed_codes_a
     .await;
 
     let told = told.lock().unwrap();
-    let Some(OperationEvent::Stopped { text }) = told.last() else {
-        panic!("the run stopped: {told:?}");
+    let Some(OperationEvent::Failed { error }) = told.last() else {
+        panic!("a stop hides no failure: {told:?}");
     };
     assert!(
-        text.contains("hunter2"),
-        "the window keeps what the server said: {text}"
+        error.message.contains("hunter2"),
+        "the window keeps what the server said: {error:?}"
     );
     let file = std::fs::read_to_string(dir.path().join("audit.jsonl")).unwrap();
     let ended = audit(dir.path())

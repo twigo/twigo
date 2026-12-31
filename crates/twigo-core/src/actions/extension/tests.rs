@@ -1394,7 +1394,7 @@ async fn a_stop_lets_the_writes_under_way_answer_and_sends_no_other() {
         kit.core.command_cancel(&kit.window, plan.id);
         kit.server.hold("PATCH", &[]);
         let told = format!("Act: stopped; it changed 6 of {MANY} widgets; widget w2: not found");
-        assert_eq!(stopped(&mut events).await, told);
+        assert_eq!(ended(&mut events).await.unwrap_err().message, told);
         assert_eq!(kit.server.sent().len(), AT_ONCE);
         assert_eq!(read(AT_ONCE), before);
         assert_eq!(kit.server.fake.watching(), 0);
