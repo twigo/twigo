@@ -4,7 +4,6 @@
 use std::collections::{BTreeMap, HashMap};
 use std::convert::Infallible;
 use std::future::ready;
-use std::iter;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use futures::StreamExt;
@@ -208,11 +207,8 @@ impl Run {
         clients: &Clients,
         progress: &Progress,
     ) -> (Vec<Sent<'a>>, Vec<(&'a Each, IpcError)>) {
-        let mut rest = self.each.iter().enumerate();
-        let sends = iter::from_fn(|| {
-            let (at, each) = rest.next().filter(|_| !progress.stopping())?;
-            Some(async move { (at, self.send(clients, each).await) })
-        });
+        let sends = (0..self.each.len())
+            .map(|at| async move { (at, self.send(clients, &self.each[at]).await) });
         let mut answers = stream::iter(sends)
             .buffer_unordered(AT_ONCE)
             .filter(|(_, sent)| {
