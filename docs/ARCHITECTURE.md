@@ -1841,7 +1841,9 @@ A resolver maps a kind to an editor pane by priority, as VS Code's editor resolv
   - Any kind, CRDs included, gets a generic overview: a Summary of the cells the server prints for it, its spec, its other top-level fields and its status as trees of their keys, its conditions as chips (below), events and metadata.
   - A workload's pods, a CronJob's jobs and a node's pods are live resource tables inside the Overview, run by query views: a workload's by the uids of what controls them, a node's by a field selector.
     They draw as a list does (4.4): their columns of priority 0 give way by their measured width, and their rows come in the order the core gives; a click or Enter on a row opens its object in a tab of its own.
-  - Extensions add vitals, findings and sections to a kind's page (5.4), and replace none of the core's.
+  - Extensions add vitals, findings, sections and actions to a kind's page (5.4), and replace none of the core's.
+    An action stands in the row of actions only while the object's header names it (`Header::actions`), in the details as on the full page.
+    A table of a section ends each row that has actions in a `…` menu of them, which opens the action's dialog with the inputs that the row gives.
 
 ### 4.4 Resource tables and the keyboard
 
@@ -2924,11 +2926,18 @@ interface Command extends CommandDescriptor {
   An id is dotted camelCase, `workbench.action.quickOpen` or `k8s.resource.delete`, and a person's `keybindings.json` names it, so a release freezes it ([decision](decisions/context-keys-and-commands.md)).
   A command that acts on what its caller names in its arguments is `internal`: the palette, the keybindings' completion and their schema leave it out, and a user rule that names it still binds it, as VS Code's `_` commands.
   A command that acts on what is in hand, the object of an object editor or a list's selected row, or the forward of a forward's tab or a Port forwards row, is public: its enablement reads the keys that say one is in hand, so the palette offers it only there, and a user rule binds it under a `when` of the same keys.
+- **An extension's action is a command too** (5.4), one for each action of the set in use, registered and taken back as the set changes and left alone while the action stays the same, so an open menu keeps its items.
+  Its id is `k8s.extension.<extension>.<action>.<resource>[.<group>]`, its title the action's followed by `…`, and it stands in `resource/context`, `resource/details`, and with `many` in `resource/marked`, the actions of one extension in a group of their own.
+  It requires what its write needs, `patch` of the kind or of its `status` subresource, or `create` of the kind it makes.
 - **Backend commands.**
   - All Kubernetes operations: apply, delete, scale, restart, rollback to a revision, drain, cordon, trigger, suspend, Helm, a shell or an attach in a pod (4.6), and a Reveal of secret-grade data (3.6).
   - A rollback, as an apply, plans from a preview the person has read: `rollback_preview` dry-runs kubectl's request and keeps what it prepared under a `PreviewId` for the page, and `PlanRequest::Rollback` takes it (6.5).
   - What an extension says can be done with an object of its kind (5.4): `PlanRequest::Extension` names the extension, the action, the objects and what the person filled in, and the plan holds the server's dry run of each write as the lines of YAML that change (`Plan::dry_run`), so the dialog that asks is the preview, with none beside it: a changed input is a new plan.
     `extension_action_form` answers what the action asks for the values given so far.
+    The dialog (`packages/workbench/src/operations`) opens at once under the action's title, asks for the form, and while the form is `ready` for the plan, anew after each change, and after a key in a field once typing rests for 300 ms.
+    Only what was asked last counts, whatever order the answers come in, and a plan that is replaced or left is cancelled.
+    Its button, and Enter, run only the plan on screen that was made for the values on screen: while a newer one is on its way the old lines stay, dimmed, and the button waits.
+    A refusal stands where the lines would, beside the form, `unmarked` asks what the context is and `read-only` offers the unlock, as elsewhere (6.4).
     The run reads each object again and computes the write again, with the inputs, the lists, the person and the time of the plan; it sends the plan's own bytes, as of that read, only where the two writes are the same, the action still holds and the object has the plan's uid, and else ends with `action.object-changed`.
     So a status that moves on costs another try, and nothing goes out that the dialog did not show.
   - A change of a context's protection: the person's mode, the type they mark it as, and an unlock (6.4), which send nothing to a cluster, and starting over from the person's protection file that cannot be read (4.8), which acts on no context.
@@ -3010,6 +3019,7 @@ interface Command extends CommandDescriptor {
   The internal keys a design rests on:
   - `object.uri`: the URI of the editor whose Overview holds the focus, the list editor's for the details, which the page's own commands act on, and unset while another view is shown
   - `object.subject`: the object an object editor shows, as `resource/details` names it, once discovery has named its resource; the commands of a resource take it as their subject where they are given none, and the details set none, their verbs acting on the list's selected row
+  - `resource.actions`: on the scope of the details and of an object editor, the extensions' actions that the object's header says hold now, which an action's command reads; a list sets none, so it offers every action of the kind, and the dialog says why one cannot be done
   - `list.uri`: the list editor's URI on its scope, so a command on rows acts on that list's selected row or marks, and on nothing where no list is named (4.4)
   - `forward.id`: the forward a Port forwards row or a forward's tab is, on the list's scope and the tab's, which the forward commands act on
   - `userFile.name`: the settings file a tab shows, on the tab's scope beside `userFile.dirty`, `userFile.changed` and `userFile.saving`, which the file's commands act on, so a rule on Save, Discard Changes, Reload, Keep mine or Reveal File acts only from its tab (4.8)
@@ -3144,6 +3154,7 @@ It is a file of declarations, with a logo and examples beside it, and what it ha
 - **Install, update and remove** hold once `extensions.json` does, and a write that fails is `extensions.unsaved` and changes nothing.
   Install writes the entry that the index gave, so nothing more is downloaded, and an update is the same over the entry before.
   The page offers an update where the store's version is not the installed one, and never installs one by itself.
+  It says of each extension what it can change and create, by kind, with its actions' titles, and of an update what the newer version may write that the installed one may not; a tile of the store marks one that can make changes.
 - **A preview is the page it would give**: the Extensions page shows the main kind of an extension, the first that it gives a place, with the set in use and that extension in it: the person's own, else the store's version, else the installed one.
   It reads the first 100 objects of the open cluster, of all namespaces or of each of the scope's, with the credential already kept (6.2), since nobody asked for a plugin's run, and describes the 6 worst by the extension's `health`.
   How many fail or wait is said only where those pages were all there is.
@@ -3166,6 +3177,7 @@ It is a file of declarations, with a logo and examples beside it, and what it ha
   A delete's and a recreate's plan walk them at every depth too, reading discovery at most once, with the plan's own clients.
   Both say which kinds they could not read, and for a cluster-scoped owner the view says how many namespaces it leaves out, where the person may list a kind in some alone, while the plan asks for all of them and says that it could not.
 - **An action is one write that a person asks for.**
+  The window makes a command of it (5.1), and a row of a table offers it with inputs of its own (4.3).
   It computes a merge patch of its object, or one new object of a kind that its file names; the core plans, asks, sends and follows (`twigo_core::actions::extension`, 5.1).
   Every one asks in a dialog, and one its author calls destructive asks for a name typed (6.4), so no word of an extension makes a write go out at once.
   Of several objects each has a write of its own, computed for it: one the action does not hold for is left out and named, and one that fails leaves the others sent.

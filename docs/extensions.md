@@ -290,6 +290,12 @@ An action is one write that you declare and a person asks for: a `patch` of the 
 Twigo opens a dialog with what you ask, sends the write to the API server as a dry run, shows what would change, and writes it once the person confirms.
 It always asks, and what it sends is what it showed: when the object has changed by then so that your expressions would write something else, or `when` no longer holds, it sends nothing and says so.
 
+A person finds it in the object's row of actions, in the menu of a row of a list, in the command palette, and with `many` over the rows they marked.
+The object's page offers it only while `when` holds; a list does not read the object, so it offers every action of the kind, and the dialog says why one cannot be done.
+One that the person's RBAC does not allow is off in the object's row of actions, where it says why, and is left out of the other menus.
+The Extensions page says what your actions can change and create, and in the store an extension that has any says that it can make changes.
+A key can be bound to `k8s.extension.<extension>.<name>.<resource>.<group>`, without the last part in the core group.
+
 | Field         | What                                                                                                             |
 | ------------- | ---------------------------------------------------------------------------------------------------------------- |
 | `name`        | Its name in the kind, written as a variable's is                                                                 |

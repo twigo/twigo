@@ -18,6 +18,7 @@ The debug container's recipes in [Shells](#shells) were first run on 2026-12-24 
 [An extension](#an-extension) was first run on 2026-12-26 on kind 1.37.0 in a cluster with other objects than the base's, with the page in Google Chrome headless, each step's words compared with the page's.
 [The store of extensions](#the-store-of-extensions) was first run on 2026-12-27 on kind 1.37.0, in a cluster without the base's pods, with the page in Google Chrome headless, each step's words compared with the page's, and with it the steps of [An extension](#an-extension) on the Extensions page.
 [The Tree view](#the-tree-view) was first run on 2026-12-28 on kind 1.37.0, with the page in Google Chrome 159 headless in the dark theme and Playwright's WebKit 2388 in the light, each step's words compared with the page's, and its undo after them; its fourth step again on 2026-12-29, since pods stand in a stack.
+[An extension's actions](#an-extensions-actions) was first run on 2026-12-31 on kind 1.37.0 in a cluster with other objects than the base's, under a group and a namespace of its own, with the page in Chromium headless, each step's words compared with the page's.
 [The last section](#states-no-recipe-reaches) lists the states no recipe reaches.
 
 ## The base
@@ -1075,6 +1076,56 @@ A click on `cog` shows `It is failing`, `Gadgets 1`, and in its Diagnostics `Its
 A click on `Widgets` opens its page: its summary, the first six of its objects from the worst, what `cog`'s page says, and a link `My widgets`.
 Write `titel` for `title` on the first line of `<the run's directory>/data/extensions/widgets/extension.yaml`: the caption goes at once, the kind stands under `Custom Resources`, and the open list has no health; put it back, and they come again.
 Undo: `k delete crd widgets.review.example.com; rm -r $seed`.
+
+### An extension's actions
+
+What an extension lets a person do with an object: the command on its page, on a row of a table and over marked rows, the dialog that asks, and the toast of a run.
+It goes on from [An extension](#an-extension), with its widgets in the cluster and its seed not removed:
+
+```sh
+seed=$TWIGO_BENCH_DIR/seeds/actions
+mkdir -p $seed/data/extensions
+cp -R $TWIGO_BENCH_DIR/seeds/extensions/data/extensions/widgets $seed/data/extensions/
+cat >> $seed/data/extensions/widgets/extension.yaml <<'EOF'
+        - title: Addresses
+          table:
+            columns: [Address]
+            rows:
+              - each: "${object.spec.?addresses.orValue([])}"
+                cells: ["${item}"]
+                actions: [{ action: move, title: Move Here, inputs: { address: "${item}" } }]
+    actions:
+      - name: move
+        title: Move
+        icon: sync
+        pinned: true
+        many: true
+        when: "${!has(object.spec.moving)}"
+        inputs:
+          - { name: address, title: Address, text: "${object.spec.?address.orValue('')}" }
+          - { name: wipe, title: Wipe, flag: false }
+        note: "${inputs.wipe ? 'Its gadgets are lost.' : ''}"
+        destructive: "${inputs.wipe}"
+        patch:
+          spec: { address: "${inputs.address}", moving: true, wipe: "${inputs.wipe}" }
+        follow:
+          running: Waiting for the controller
+          done: "${!has(object.spec.moving)}"
+EOF
+k patch widgets.review.example.com anvil -n review-rbac --type=merge -p '{"spec":{"addresses":["anvil:81"]}}'
+```
+
+Stop the browser mode's command and start it again as `TWIGO_DEVHOST_SEED=$TWIGO_BENCH_DIR/seeds/actions pnpm --filter @twigo/desktop browser`.
+
+Open the cluster `$base`, click `My widgets` in the side bar and `anvil` in the list: its details have `Move…` before `More`.
+`Move…` asks what the context is, which a fresh host does not know: answer `Development`.
+The dialog says `Move: widget anvil in review-rbac on kind-twigo-review`, has `Address` and `Wipe` on the left, `Writes to Widget anvil` with `+ moving: true` and `+ wipe: false` on the right, and the kubectl command under them.
+Turn `Wipe` on: `+ wipe: true`, `Its gadgets are lost.` and `Type anvil to confirm` come, and `Move` waits for the name.
+Press `Escape`, open `Addresses`, and from the `…` of its row `anvil:81` choose `Move Here…`: the same dialog with `Address` `anvil:81`, and `- address: anvil:80` and `+ address: anvil:81` among its lines.
+`Move` runs it: the bottom of the side bar says `Waiting for the controller` and `Move…` leaves the details, until `k patch widgets.review.example.com anvil -n review-rbac --type=merge -p '{"spec":{"moving":null}}'` brings the toast `Move: widget anvil finished` and the button back.
+Mark `anvil` and `bolt`: the bar over them has `Move…`, whose dialog says `Move: 2 widgets in review-rbac on kind-twigo-review` and holds the lines of each.
+The page of `Widgets` under `Extensions` says `Can change My widgets`, `Move`.
+Undo: `rm -r $seed`, and the undo of [An extension](#an-extension).
 
 ### The store of extensions
 
