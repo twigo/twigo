@@ -505,6 +505,7 @@ fn a_title_is_a_few_words_that_all_show_and_not_the_dialogs_own() {
         ),
         ("Cancel", "is what the dialog's other button says"),
         ("Cancel…", "is what the dialog's other button says"),
+        ("Cancel …", "is what the dialog's other button says"),
         ("CANCEL ", "is what the dialog's other button says"),
     ] {
         for (yaml, at) in says(title) {

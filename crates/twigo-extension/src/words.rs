@@ -31,7 +31,7 @@ pub(crate) fn title(title: &str) -> Result<(), String> {
     if title.chars().count() > TITLE {
         return Err(format!("is longer than {TITLE} characters"));
     }
-    let bare = words.trim_end_matches(['.', '…']);
+    let bare = words.trim_end_matches(['.', '…', ' ']);
     if bare.eq_ignore_ascii_case("cancel") {
         return Err("is what the dialog's other button says".to_owned());
     }
