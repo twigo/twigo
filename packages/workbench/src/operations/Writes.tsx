@@ -128,9 +128,7 @@ const nameOf = ({ object: { name } }: PlanChange) =>
 function heading(changes: readonly PlanChange[]): string {
   const [first, ...more] = changes;
   if (!first) return "Writes nothing";
-  const verb = changes.every(({ creates }) => creates)
-    ? "Creates"
-    : "Writes to";
+  const verb = first.creates ? "Creates" : "Writes to";
   return more.length === 0
     ? `${verb} ${first.object.kind} ${nameOf(first)}`
     : `${verb} ${changes.length.toLocaleString("en")} objects`;
