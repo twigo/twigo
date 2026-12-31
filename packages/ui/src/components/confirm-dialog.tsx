@@ -229,7 +229,8 @@ export function ConfirmDialog({
               event.preventDefault();
           }}
         >
-          <div className="grid min-h-0 grid-cols-[minmax(0,1fr)] gap-3 scroll-shade overflow-y-auto px-[18px] pt-4 pb-1">
+          {/* A pixel in from the dialog's edge, which its covers would hide. */}
+          <div className="mx-px mt-px grid min-h-0 grid-cols-[minmax(0,1fr)] gap-3 scroll-shade overflow-y-auto px-[17px] pt-[15px] pb-1">
             {badge && <div className="flex items-center gap-2">{badge}</div>}
             <DialogTitle
               className={cn(
