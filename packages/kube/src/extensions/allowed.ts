@@ -2,6 +2,8 @@ import type { ExtensionKind } from "@twigo/protocol";
 
 /** Something an extension's actions may write: the change of a kind's objects, or new ones of a kind. */
 export interface Allowed {
+  /** Tells it from what else an extension may write. */
+  readonly key: string;
   readonly verb: "change" | "create";
   readonly group: string;
   readonly kind: string;
@@ -20,6 +22,7 @@ export function allowedBy(kinds: readonly ExtensionKind[]): Allowed[] {
       const key = `${verb} ${group}/${kind}`;
       const actions = allowed.get(key)?.actions ?? [];
       allowed.set(key, {
+        key,
         verb,
         group,
         kind,
@@ -35,12 +38,6 @@ export function addedBy(
   installed: readonly ExtensionKind[],
   newer: readonly ExtensionKind[],
 ): Allowed[] {
-  const had = new Set(
-    allowedBy(installed).map(
-      ({ verb, group, kind }) => `${verb} ${group}/${kind}`,
-    ),
-  );
-  return allowedBy(newer).filter(
-    ({ verb, group, kind }) => !had.has(`${verb} ${group}/${kind}`),
-  );
+  const had = new Set(allowedBy(installed).map(({ key }) => key));
+  return allowedBy(newer).filter(({ key }) => !had.has(key));
 }

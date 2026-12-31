@@ -135,7 +135,7 @@ function Facts({ entry, page }: { entry: Listed; page: Page }) {
       </Fact>
       {allowedBy(kinds).map((allowed) => (
         <Fact
-          key={`${allowed.verb} ${allowed.group}/${allowed.kind}`}
+          key={allowed.key}
           icon={allowed.verb === "create" ? CirclePlus : PencilLine}
           title={`Can ${allowed.verb} ${page.written(kinds, allowed)}`}
         >
