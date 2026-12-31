@@ -324,7 +324,8 @@ impl Server {
         } else {
             let (now, most) = &*self.under_way;
             most.fetch_max(now.fetch_add(1, SeqCst) + 1, SeqCst);
-            tokio::time::sleep(Duration::from_millis(2)).await;
+            let takes = if path.ends_with("/w0") { 20 } else { 2 };
+            tokio::time::sleep(Duration::from_millis(takes)).await;
             now.fetch_sub(1, SeqCst);
             let answer = self.write(&taken, &method, &path);
             self.taken.lock().unwrap().push(taken);
@@ -1213,6 +1214,26 @@ async fn many_objects_are_dry_run_and_written_a_few_at_a_time() {
     kit.run(&plan).await.unwrap();
     assert!(kit.server.most_at_once() <= AT_ONCE);
     assert_eq!(kit.server.sent().len(), names.len());
+}
+
+#[tokio::test]
+async fn of_many_objects_each_change_and_each_failure_is_said_of_its_own() {
+    let names = ["w0", "w1", "w2", "w3"];
+    let kit = Kit::acting(json!({ "many": true, "patch": { "spec": { "size": 2 } } })).await;
+    for name in names {
+        kit.server.widget(name, json!({}));
+    }
+    let plan = kit.plan("act", &names, json!({})).await.unwrap();
+    let changed = changes(&plan).iter().map(|change| &*change.object.name);
+    assert_eq!(changed.collect::<Vec<_>>(), names);
+    kit.server
+        .fake
+        .delete_from("example.com", "widgets", Some("shop"), "w2");
+    let error = kit.run(&plan).await.unwrap_err().message;
+    assert!(
+        error.starts_with("Act: changed 3 of 4 widgets; widget w2: "),
+        "{error}"
+    );
 }
 
 #[tokio::test]

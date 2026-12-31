@@ -65,8 +65,8 @@ const GUARDED: [&str; 4] = [
 ];
 
 /// The objects whose writes are computed and sent at once: nothing bounds the
-/// memory that one computation takes. The rest wait before they are read and
-/// not after, or a busy object would change under each.
+/// memory that one computation takes. The whole object waits its turn and not
+/// its computation alone, or a busy one would change under each try.
 const AT_ONCE: usize = 8;
 
 /// The lists an expression sees beside an object, by the names it reads them
