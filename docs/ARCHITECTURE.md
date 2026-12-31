@@ -3012,7 +3012,7 @@ interface Command extends CommandDescriptor {
   A regex keeps its flags, which VS Code's [`cmp` and `equals`](https://github.com/microsoft/vscode/blob/1.144.0/src/vs/platform/contextkey/common/contextkey.ts#L1450-L1478) leave out, so `a =~ /x/ || a =~ /x/i` keeps both terms here and is `a =~ /x/` there, which does not match `X`, the first of two such terms being the one it keeps (VS Code 1.144.0's `Parser` and `parseWhen`, run on both in Vitest, 2026-12-08).
   The parse also gives the keys the text names, as written, so a typo that the form collapses away, as in `typo || !typo` and `listFocus && false && typo`, is still a finding.
   **Every key is registered**, in `ContextKeyRegistry` (`packages/workbench/src/contextkey/registry.ts`), with a line of description and whether it is internal.
-  A family is one entry ending in `.*`: `capability.*` and `resource.capability.*`.
+  A family is one entry ending in `.*`: `capability.*` and `resource.capability.*`, and the same two with `marked.` before them.
   The workbench registers its own keys when it is built, and each part of `packages/kube` registers its own beside the commands that read them, so a feature's keys sit with the feature.
   A key registered twice is refused.
   **Setting, scoping or answering a key nobody registered is a programming error**: it throws in tests and in the development build, while the release build sets and reads it anyway, since nothing in front of a person may throw.
