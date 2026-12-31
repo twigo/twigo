@@ -10,8 +10,8 @@ use twigo_kinds::split_api_version;
 
 use super::{entries, held, is_readable, named, needs, optional, served};
 use crate::action::{
-    Action, Field, Follow, Input, InputOption, METADATA, Options, UNNAMED, chosen,
-    creates_metadata, is_named, patches_metadata,
+    Action, Field, Follow, Input, InputOption, Options, UNNAMED, chosen, creates_metadata,
+    is_named, unpatchable,
 };
 use crate::eval::Variable;
 use crate::expression::{Names, Scope, Used};
@@ -149,6 +149,11 @@ fn is_computed(written: &str) -> bool {
     written.contains("${")
 }
 
+/// Whether the whole value comes from an expression, and is known only on an object.
+fn computed(value: &Json) -> bool {
+    value.as_str().is_some_and(is_computed)
+}
+
 fn expression(
     written: Option<String>,
     names: &mut Names<'_>,
@@ -209,16 +214,13 @@ fn input(written: source::Input, names: &mut Names<'_>, at: &str) -> Result<Inpu
     if let Field::Choice {
         default: Some(default),
         ..
-    } = &field
-    {
-        fits(&field, default, &format!("{at}.choice.default"))?;
     }
-    if let Field::Choices {
+    | Field::Choices {
         default: Some(default),
         ..
     } = &field
     {
-        fits(&field, default, &format!("{at}.choices.default"))?;
+        fits(&field, default, &format!("{at}.{}.default", field.word()))?;
     }
     Ok(Input {
         name: written.name,
@@ -294,18 +296,11 @@ fn patched(
             "says which object it is, and a patch is of the object it is on",
         ));
     }
-    if let Some(metadata) = patch.get("metadata") {
-        let place = format!("{at}.metadata");
-        let computed = metadata.as_str().is_some_and(is_computed);
-        match metadata.as_object() {
-            Some(fields) => {
-                if let Some(key) = fields.keys().find(|key| !patches_metadata(key)) {
-                    return Err(Fault::new(format!("{place}.{key}"), METADATA));
-                }
-            }
-            None if computed => {}
-            None => return Err(Fault::new(place, METADATA)),
-        }
+    if let Some(metadata) = patch.get("metadata")
+        && !computed(metadata)
+        && let Some((key, why)) = unpatchable(metadata)
+    {
+        return Err(Fault::new(format!("{at}.{key}"), why));
     }
     if changes_nothing(&patch) {
         return Err(Fault::new(at, "changes nothing"));
@@ -364,7 +359,6 @@ fn created(
     }
     // What is computed is held to the same once it is.
     let place = format!("{at}.metadata");
-    let computed = |value: &Json| value.as_str().is_some_and(is_computed);
     let elsewhere = match object.get("metadata") {
         Some(metadata) if computed(metadata) => true,
         Some(Json::Object(metadata)) if is_named(metadata) => {

@@ -395,7 +395,7 @@ impl Action {
         let unwritable = if create {
             uncreatable(&mut body)
         } else {
-            unpatchable(&body)
+            body.get("metadata").and_then(unpatchable)
         };
         if let Some((key, why)) = unwritable {
             return evaluation.said(Err(why), &format!("{at}.{key}"));
@@ -467,7 +467,7 @@ impl Field {
     }
 
     /// The field that holds its options in the file.
-    fn word(&self) -> &'static str {
+    pub(crate) fn word(&self) -> &'static str {
         match self {
             Field::Text { .. } => "text",
             Field::Flag { .. } => "flag",
@@ -727,26 +727,21 @@ fn together(each: &[&FormInput], different: bool) -> Option<FormInput> {
     Some(shown)
 }
 
-/// What a computed patch may not hold: where it stands in it, and why.
-fn unpatchable(patch: &Json) -> Option<(String, &'static str)> {
-    let metadata = patch.get("metadata")?;
+/// What of its `metadata` a patch may not hold: where it stands in the patch, and why.
+pub(crate) fn unpatchable(metadata: &Json) -> Option<(String, &'static str)> {
+    const METADATA: &str =
+        "a patch holds `labels` and `annotations` of `metadata`, and nothing else";
     let Some(fields) = metadata.as_object() else {
         return Some(("metadata".to_owned(), METADATA));
     };
-    let key = fields.keys().find(|key| !patches_metadata(key))?;
+    let key = fields
+        .keys()
+        .find(|key| !matches!(key.as_str(), "labels" | "annotations"))?;
     Some((format!("metadata.{key}"), METADATA))
 }
 
-pub(crate) const METADATA: &str =
-    "a patch holds `labels` and `annotations` of `metadata`, and nothing else";
-
-/// Whether a patch may hold this field of `metadata`.
-pub(crate) fn patches_metadata(key: &str) -> bool {
-    matches!(key, "labels" | "annotations")
-}
-
-/// [`unpatchable`], of a computed new object. A name and a namespace that came out empty are none
-/// of the object's.
+/// What a computed new object may not hold: where it stands in it, and why. A name and a
+/// namespace that came out empty are none of the object's.
 fn uncreatable(object: &mut Json) -> Option<(String, &'static str)> {
     let Some(metadata) = object["metadata"].as_object_mut() else {
         return Some(("metadata".to_owned(), UNNAMED));

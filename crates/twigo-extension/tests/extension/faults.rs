@@ -336,12 +336,7 @@ fn a_fault_of_an_action_says_where_it_is_and_what_is_wrong() {
             "is a write of its own, so nothing else stands beside it",
         ),
         (
-            action("patch: { metadata: { labels: {}, ownerReferences: [] } }"),
-            "patch.metadata.ownerReferences",
-            METADATA,
-        ),
-        (
-            action("patch: { metadata: { finalizers: [] } }"),
+            action("patch: { metadata: { labels: {}, finalizers: [] } }"),
             "patch.metadata.finalizers",
             METADATA,
         ),
