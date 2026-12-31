@@ -231,6 +231,11 @@ fn a_fault_says_where_it_is_and_what_is_wrong() {
             "a variable is read by its name, as `vars.<name>`",
         ),
         (
+            widget_file("").replace("title: Widgets", r#"title: "Widgets\u202e""#),
+            "title",
+            "holds `\\u{202e}`, a character that does not show",
+        ),
+        (
             widget_file("").replace("kinds:", "homepage: http://example.com\nkinds:"),
             "homepage",
             "is not an https address",
