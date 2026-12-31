@@ -71,7 +71,6 @@ Those are facts to compute from objects the core has read already.
 - `cel` 0.16.1 bounds an expression's time and iterations, not its memory: a page whose variables double a string 30 times was stopped at the 29th by the page's 100 ms, with a peak footprint of 1.08 GB (a release build, an Apple M4 Max, 2026-12-26).
   Such a file can slow Twigo down or end it while its object is open, and can do nothing else.
 - An action cannot call a product's API, write two objects, or ask for something to be looked up while the person types; and a file that is there can offer a person a write that is wrong for their cluster, which the dialog's dry run, the friction and the context's mode stand before.
-  What an action creates is any kind but a Secret, so a grant (`rbac.authorization.k8s.io`) can be one: the person's own rights, the dialog, which shows the object whole, and the name they type are what hold it.
 - A follow trusts its author's `done`: one that is true too early ends the run too early, and one that is never true goes on until the person stops it.
 - The run holds the plan's lists as they were read, so it does not see another object that changed between the dialog and the write, and a follow, which would wait for one in vain, reads none.
 - A `note` that quotes a status its controller keeps writing costs the person a refusal, since what they confirmed has to hold as the write goes out.

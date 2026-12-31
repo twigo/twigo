@@ -3181,7 +3181,7 @@ It is a file of declarations, with a logo and examples beside it, and what it ha
 - **An action is one write that a person asks for.**
   The window makes a command of it (5.1), and a row of a table offers it with inputs of its own (4.3).
   It computes a merge patch of its object, or one new object of a kind that its file names; the core plans, asks, sends and follows (`twigo_core::actions::extension`, 5.1).
-  Every one asks in a dialog, and one its author calls destructive, or that grants rights or registers a server, asks for a name typed (6.4), so no word of an extension makes a write go out at once.
+  Every one asks in a dialog, and some for a name typed (6.4), so no word of an extension makes a write go out at once.
   Its words are held to what a person can read: a title of the file is short and shows each of its characters, and a character that does not show stands as its escape in what is computed and in the diff, and as JSON's own in the kubectl line, which still writes the same.
   Of several objects each has a write of its own, computed for it: one the action does not hold for is left out and named, and one that fails leaves the others sent.
   A run follows the object it wrote, or made, through the hub until the author's `done` or `failed` says how it ended, looking first at what the server answered and then only at what is as new; it has no time limit, and an object that goes meanwhile ends it as `target.gone`.
@@ -4128,7 +4128,7 @@ Best effort:
    - a shell on a node.
 5. **Editors for the settings files:** a settings UI over the layers of 4.8, and a keybindings editor that shows conflicts and the source of every binding; until then a person edits `settings.json` and `keybindings.json` as text.
 6. **Windows and access:** detached editor windows; hosts-file aliases for port-forwards (needs a privileged helper); Cluster Inventory `ClusterProfile`; MDM policy; accessibility audit.
-7. **Extensions** (D4, D14), in four steps, of which the format, the store, what a kind owns and actions are built, their dialog and menus aside (5.3):
+7. **Extensions** (D4, D14), in four steps, of which the format, the store, what a kind owns and actions are built (5.3):
    - the format, the person's folder and its page: a kind's place, its health in a list and what its page says;
    - the store: one public repository of extensions, which the Extensions page installs from and updates;
    - relations and actions: what a kind owns, changes that the core plans and the person confirms, and the objects one points at;
