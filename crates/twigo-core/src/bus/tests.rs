@@ -1454,6 +1454,129 @@ async fn a_drain_that_a_budget_holds_back_says_that_a_stop_keeps_the_rest_from_g
 }
 
 #[tokio::test]
+async fn a_drain_that_is_stopped_sends_no_eviction_that_waits_for_a_stream() {
+    const PODS: usize = 60;
+    const STREAMS: usize = 28;
+    let server = Script::holding(
+        |line, _| match line {
+            NODE_READ | CORDON => (200, NODE.to_owned()),
+            _ if line.ends_with("/eviction") => (201, r#"{"kind":"Status"}"#.to_owned()),
+            _ if line.starts_with("GET /api/v1/pods?") => {
+                let pods: Vec<String> = (0..PODS)
+                    .map(|n| drained_pod(&format!("web-{n}"), "ReplicaSet", "Running"))
+                    .collect();
+                (
+                    200,
+                    format!(
+                        r#"{{"kind":"PodList","metadata":{{}},"items":[{}]}}"#,
+                        pods.join(",")
+                    ),
+                )
+            }
+            _ => (404, NOT_FOUND.to_owned()),
+        },
+        |line| line.ends_with("/eviction"),
+    );
+    let evictions = || {
+        let lines = server.lines();
+        lines
+            .iter()
+            .filter(|line| line.ends_with("/eviction"))
+            .count()
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let (core, window, space) = scripted_core(&server, dir.path()).await;
+    let request = PlanRequest::Drain {
+        space,
+        node: "n".to_owned(),
+    };
+    let plan = core.command_plan(&window, request).await.unwrap();
+    let (told, send) = events();
+    let execute = Execute {
+        plan: plan.id,
+        typed: None,
+    };
+    core.command_execute(&window, execute, send).await.unwrap();
+    let usage = core.clients("kind-a").await.unwrap().usage();
+    until("the evictions take every stream", || {
+        let requests = usage.borrow().requests;
+        evictions() == STREAMS && requests.queued >= PODS - STREAMS
+    })
+    .await;
+    core.command_cancel(&window, plan.id);
+    until("nothing but the pods' list waits", || {
+        usage.borrow().requests.queued <= 1
+    })
+    .await;
+    assert_eq!(run_end(&told), None);
+    until("the run ends", || {
+        server.release();
+        run_end(&told).is_some()
+    })
+    .await;
+    assert_eq!(evictions(), STREAMS);
+    assert_eq!(
+        run_end(&told),
+        Some(OperationEvent::Stopped {
+            text: "Stopped draining node n, which stays cordoned; it evicted 28 of 60 pods"
+                .to_owned(),
+        })
+    );
+}
+
+#[tokio::test]
+async fn a_drain_with_nothing_to_wait_for_tells_of_no_wait() {
+    const FORBIDDEN: &str = r#"{"kind":"Status","apiVersion":"v1","status":"Failure","reason":"Forbidden","code":403,"message":"no"}"#;
+    let evicting = OperationEvent::Running {
+        text: "Evicting 1 pod from node n".to_owned(),
+        sending: true,
+    };
+    for (pods, tells) in [
+        (String::new(), vec![]),
+        (
+            drained_pod("web-1", "ReplicaSet", "Running"),
+            vec![evicting],
+        ),
+    ] {
+        let refused = !pods.is_empty();
+        let server = Script::holding(
+            move |line, _| match line {
+                NODE_READ | CORDON => (200, NODE.to_owned()),
+                _ if line.ends_with("/eviction") => (403, FORBIDDEN.to_owned()),
+                _ if line.contains("sendInitialEvents=true") => (
+                    400,
+                    r#"{"kind":"Status","apiVersion":"v1","code":400}"#.to_owned(),
+                ),
+                _ if line.starts_with("GET /api/v1/pods?") => (
+                    200,
+                    format!(
+                        r#"{{"kind":"PodList","metadata":{{"resourceVersion":"1"}},"items":[{pods}]}}"#
+                    ),
+                ),
+                _ => (404, NOT_FOUND.to_owned()),
+            },
+            |line| line.contains("watch=true") && !line.contains("sendInitialEvents=true"),
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let (core, window, space) = scripted_core(&server, dir.path()).await;
+        let request = PlanRequest::Drain {
+            space,
+            node: "n".to_owned(),
+        };
+        let plan = core.command_plan(&window, request).await.unwrap();
+        let mut told = ran(&core, &window, plan.id).await;
+        match told.pop().unwrap() {
+            OperationEvent::Failed { error } if refused => {
+                assert_eq!(error.code, ErrorCode::ServerForbidden);
+            }
+            OperationEvent::Done { text, .. } if !refused => assert_eq!(text, "Drained node n"),
+            other => panic!("the run ended otherwise: {other:?}"),
+        }
+        assert_eq!(told, tells);
+    }
+}
+
+#[tokio::test]
 async fn a_drain_whose_every_eviction_was_answered_says_that_it_only_waits() {
     let server = Script::holding(
         |line, _| match line {
@@ -1875,9 +1998,21 @@ fn manifest(space: &str, api_version: &str, kind: &str) -> twigo_ipc::ApplyReque
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Stops {
+    AsItStarts,
+    AsItAsksWhetherTheNewOneCanBeMade,
+    AsItFirstReadsTheOldOne,
+    AsItReadsTheOldOneAgain,
+    AsItCreates,
+    Never,
+}
+
 #[tokio::test]
-async fn a_replace_that_is_stopped_while_the_old_object_goes_creates_nothing() {
+async fn a_replace_that_is_stopped_sends_nothing_more_and_says_how_far_it_came() {
     const READ: &str = "GET /api/v1/namespaces/a/pods/m";
+    const DELETE: &str = "DELETE /api/v1/namespaces/a/pods/m";
+    const CREATE: &str = "POST /api/v1/namespaces/a/pods";
     const REFUSED: &str = r#"{"kind":"Status","apiVersion":"v1","status":"Failure","reason":"Invalid","code":422,"message":"spec: Forbidden","details":{"causes":[{"reason":"FieldValueForbidden","field":"spec","message":"field is immutable"}]}}"#;
     let pod = |image: &str| {
         json!({
@@ -1894,36 +2029,66 @@ async fn a_replace_that_is_stopped_while_the_old_object_goes_creates_nothing() {
     let stopped = |text: &str| OperationEvent::Stopped {
         text: text.to_owned(),
     };
-    for (stops, gone, ended) in [
+    let waiting = running("Waiting for pod m to go", true);
+    let creating = running("Creating pod m", false);
+    let done = OperationEvent::Done {
+        text: "Recreated pod m".to_owned(),
+        undo_until: None,
+    };
+    let table = [
         (
-            true,
-            false,
-            vec![stopped(
-                "Stopped waiting for pod m, which is still being deleted, and created nothing",
-            )],
+            Stops::AsItStarts,
+            vec![stopped("Stopped recreating pod m, and deleted nothing")],
+            vec![],
         ),
         (
-            true,
-            true,
-            vec![stopped("Stopped once pod m was gone, and created nothing")],
+            Stops::AsItAsksWhetherTheNewOneCanBeMade,
+            vec![stopped("Stopped recreating pod m, and deleted nothing")],
+            vec![],
         ),
         (
-            false,
-            true,
+            Stops::AsItFirstReadsTheOldOne,
             vec![
-                running("Creating pod m", false),
-                OperationEvent::Done {
-                    text: "Recreated pod m".to_owned(),
-                    undo_until: None,
-                },
+                waiting.clone(),
+                stopped("Stopped once pod m was deleted, and created nothing"),
             ],
+            vec![DELETE],
         ),
-    ] {
+        (
+            Stops::AsItReadsTheOldOneAgain,
+            vec![
+                waiting.clone(),
+                stopped(
+                    "Stopped waiting for pod m, which is still being deleted, and created nothing",
+                ),
+            ],
+            vec![DELETE],
+        ),
+        (
+            Stops::AsItCreates,
+            vec![
+                waiting.clone(),
+                creating.clone(),
+                stopped("Stopped once pod m was gone, and created nothing"),
+            ],
+            vec![DELETE],
+        ),
+        (
+            Stops::Never,
+            vec![waiting, creating.clone(), done],
+            vec![DELETE, CREATE],
+        ),
+    ];
+    for (stops, ended, writes) in table {
+        let ran = Arc::new(AtomicBool::new(false));
         let deleted = Arc::new(AtomicBool::new(false));
+        let reads = AtomicUsize::new(0);
+        let held = Arc::new(AtomicBool::new(false));
         let live = pod("one").to_string();
         let server = Script::holding(
             {
                 let deleted = Arc::clone(&deleted);
+                let lingers = stops == Stops::AsItReadsTheOldOneAgain;
                 move |line, _| match line {
                     CORE => (
                         200,
@@ -1932,20 +2097,35 @@ async fn a_replace_that_is_stopped_while_the_old_object_goes_creates_nothing() {
                             .replace("ConfigMap", "Pod"),
                     ),
                     GROUPS => (200, SERVES_NO_GROUP.to_owned()),
-                    READ if gone && deleted.load(Ordering::SeqCst) => (404, NOT_FOUND.to_owned()),
+                    READ if !lingers && deleted.load(Ordering::SeqCst) => {
+                        (404, NOT_FOUND.to_owned())
+                    }
                     READ => (200, live.clone()),
-                    _ if line.starts_with("PATCH ") => (422, REFUSED.to_owned()),
-                    _ if line.starts_with("POST /api/v1/namespaces/a/pods") => (201, live.clone()),
-                    _ if line.starts_with("DELETE ") => {
+                    DELETE => {
                         deleted.store(true, Ordering::SeqCst);
                         (200, live.clone())
                     }
+                    _ if line.starts_with("PATCH ") => (422, REFUSED.to_owned()),
+                    _ if line.starts_with(CREATE) => (201, live.clone()),
                     _ => (404, NOT_FOUND.to_owned()),
                 }
             },
             {
-                let deleted = Arc::clone(&deleted);
-                move |line| line == READ && deleted.load(Ordering::SeqCst)
+                let (ran, held) = (Arc::clone(&ran), Arc::clone(&held));
+                move |line| {
+                    let again = line == READ && deleted.load(Ordering::SeqCst);
+                    let read = again.then(|| reads.fetch_add(1, Ordering::SeqCst));
+                    let holds = match stops {
+                        Stops::AsItAsksWhetherTheNewOneCanBeMade => {
+                            ran.load(Ordering::SeqCst) && line.starts_with(CREATE)
+                        }
+                        Stops::AsItFirstReadsTheOldOne => read == Some(0),
+                        Stops::AsItReadsTheOldOneAgain => read == Some(1),
+                        Stops::AsItStarts | Stops::AsItCreates | Stops::Never => false,
+                    };
+                    held.fetch_or(holds, Ordering::SeqCst);
+                    holds
+                }
             },
         );
         let dir = tempfile::tempdir().unwrap();
@@ -1968,29 +2148,43 @@ async fn a_replace_that_is_stopped_while_the_old_object_goes_creates_nothing() {
             Friction::Typed { text } => Some(text),
             _ => None,
         };
-        let (told, send) = events();
+        let (told, mut tell) = events();
+        let send = {
+            let (core, window) = (Arc::clone(&core), Arc::clone(&window));
+            let creating = (stops == Stops::AsItCreates).then(|| creating.clone());
+            move |event| {
+                if creating.as_ref() == Some(&event) {
+                    core.command_cancel(&window, plan.id);
+                }
+                tell(event)
+            }
+        };
         let execute = Execute {
             plan: plan.id,
             typed,
         };
-        let reads = || server.lines().iter().filter(|line| *line == READ).count();
-        let before = reads();
+        let before = server.lines().len();
+        ran.store(true, Ordering::SeqCst);
         core.command_execute(&window, execute, send).await.unwrap();
-        until("it asks whether the pod is gone", || {
-            !told.lock().unwrap().is_empty() && reads() > before
-        })
-        .await;
-        if stops {
-            core.command_cancel(&window, plan.id);
+        match stops {
+            Stops::AsItStarts => core.command_cancel(&window, plan.id),
+            Stops::AsItCreates | Stops::Never => {}
+            _ => {
+                until("the server holds a request", || held.load(Ordering::SeqCst)).await;
+                core.command_cancel(&window, plan.id);
+            }
         }
-        server.release();
+        if stops == Stops::AsItAsksWhetherTheNewOneCanBeMade {
+            server.release();
+        }
         until("the run ends", || run_end(&told).is_some()).await;
-        let waiting = running("Waiting for pod m to go", true);
-        assert_eq!(*told.lock().unwrap(), [vec![waiting], ended].concat());
-        let created = server.lines().iter().any(|line| {
-            line.starts_with("POST /api/v1/namespaces/a/pods") && !line.contains("dryRun=All")
-        });
-        assert_eq!(created, !stops);
+        assert_eq!(*told.lock().unwrap(), ended, "{stops:?}");
+        let mut wrote = server.lines().split_off(before);
+        wrote.retain(|line| !line.starts_with("GET ") && !line.contains("dryRun=All"));
+        assert_eq!(wrote.len(), writes.len(), "{stops:?}: {wrote:?}");
+        for (wrote, write) in wrote.iter().zip(writes) {
+            assert!(wrote.starts_with(write), "{stops:?}: {wrote}");
+        }
     }
 }
 

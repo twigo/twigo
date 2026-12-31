@@ -123,6 +123,7 @@ export const ERROR_KINDS: Record<ErrorCode, ErrorKind> = {
   "action.not-offered": "invalidInput",
   "action.unanswered": "invalidInput",
   "action.ended-badly": "unavailable",
+  "action.stopped": "conflict",
   "apply.invalid-edit": "invalidInput",
   "apply.masked-value": "invalidInput",
   "apply.wrong-target": "invalidInput",

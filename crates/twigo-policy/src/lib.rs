@@ -28,7 +28,7 @@ pub use cluster::ClusterDigest;
 pub use connection::Connection;
 pub use context_glob::{ContextGlob, NotAGlob};
 pub use file::PolicyFile;
-pub use gate::{Gate, GateLayer, Gated, RecheckLayer, Rechecked};
+pub use gate::{Gate, GateLayer, Gated, RecheckLayer, Rechecked, Stopped, Stopping};
 pub use grants::{Client, Grant, GrantRefused, Grants, Uses};
 pub use policy::{
     Beneath, Change, Ended, LASTING, Metadata, NotMade, Outlived, PlannedChange, Policy, Refused,

@@ -2,19 +2,27 @@
 
 use std::convert::Infallible;
 use std::future::Future;
+use std::os::unix::fs::PermissionsExt;
+use std::pin::pin;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use bytes::Bytes;
-use http::{Request, Response};
+use futures::poll;
+use http::{Request, Response, StatusCode};
 use http_body_util::Full;
 use jiff::SignedDuration;
-use tokio::sync::Notify;
+use kube::config::Kubeconfig;
+use tokio::sync::{Notify, watch};
+use tokio::task::JoinHandle;
+use tower::ServiceExt;
 use twigo_ipc::{BlockReason, ErrorCode, ErrorKind, Mode, ModeSource, RequestClass};
 use twigo_policy::{Audit, Grants, Metadata, Policy, PolicyFile, Protection};
 
 use super::*;
+use crate::credentials::{Exec, Registry, Status, Timeouts};
 use crate::errors;
+use crate::kuberc;
 use crate::testing::planned;
 
 #[derive(Clone, Default)]
@@ -24,26 +32,35 @@ struct Server {
     release: Arc<Notify>,
 }
 
+type Served = tower::util::BoxCloneSyncService<Request<Body>, Response<Full<Bytes>>, Infallible>;
+
 impl Server {
-    fn clients(&self, budgets: Budgets, gate: Gate) -> Clients {
+    fn pipe(&self) -> Pipe<Served> {
         let server = self.clone();
-        let service = tower::service_fn(move |request: Request<Body>| {
-            let server = server.clone();
-            async move {
-                let line = format!("{} {}", request.method(), request.uri());
-                server.requests.lock().unwrap().push(line);
-                if request.uri().path() == "/hold" {
-                    server.release.notified().await;
+        Pipe::new(Served::new(tower::service_fn(
+            move |request: Request<Body>| {
+                let server = server.clone();
+                async move {
+                    let line = format!("{} {}", request.method(), request.uri());
+                    server.requests.lock().unwrap().push(line);
+                    let mut response = Response::new(Full::new(Bytes::from_static(b"{}")));
+                    match request.uri().path() {
+                        "/hold" => server.release.notified().await,
+                        "/401" => *response.status_mut() = StatusCode::UNAUTHORIZED,
+                        _ => {}
+                    }
+                    Ok(response)
                 }
-                Ok::<_, Infallible>(Response::new(Full::new(Bytes::from_static(b"{}"))))
-            }
-        });
-        let config = Config::new(http::Uri::from_static("https://fake.invalid"));
+            },
+        )))
+    }
+
+    fn clients(&self, budgets: Budgets, gate: Gate) -> Clients {
         let options = Options {
             budgets,
             ..Options::default()
         };
-        Clients::piped(&config, gate, options, Pipe::new(service)).unwrap()
+        over(self.pipe(), gate, options)
     }
 
     fn seen(&self) -> Vec<String> {
@@ -59,6 +76,11 @@ impl Server {
             }
         }
     }
+}
+
+fn over(pipe: Pipe<Served>, gate: Gate, options: Options) -> Clients {
+    let config = Config::new(http::Uri::from_static("https://fake.invalid"));
+    Clients::piped(&config, gate, options, pipe).unwrap()
 }
 
 fn in_mode(mode: Mode) -> Arc<Policy> {
@@ -480,10 +502,304 @@ async fn the_audit_log_has_what_the_gate_sent_or_stopped_but_reads_and_the_ui_s_
             ),
         ]
     );
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        let mode = std::fs::metadata(&path).unwrap().permissions().mode();
-        assert_eq!(mode & 0o777, 0o600);
+    let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o600);
+}
+
+fn stoppable(
+    clients: &Clients,
+    policy: &Arc<Policy>,
+    writes: &[(&str, &str)],
+) -> (watch::Sender<bool>, Clients) {
+    let (stop, stopping) = watch::channel(false);
+    (stop, planned(clients, policy, writes).until(stopping))
+}
+
+fn sending(
+    clients: &Clients,
+    method: &'static str,
+    uri: &'static str,
+) -> JoinHandle<Result<String, kube::Error>> {
+    let api = clients.api.clone();
+    tokio::spawn(async move { send(&api, method, uri).await })
+}
+
+async fn answered<T>(answer: impl Future<Output = T>) -> T {
+    tokio::time::timeout(Duration::from_secs(5), answer)
+        .await
+        .expect("it ends")
+}
+
+async fn driven<T: std::fmt::Debug>(
+    request: impl Future<Output = T>,
+    there: impl Future<Output = ()>,
+) {
+    tokio::select! {
+        biased;
+        ended = request => panic!("nothing answered it: {ended:?}"),
+        () = answered(there) => {}
     }
+}
+
+fn is_stopped(answer: Result<String, kube::Error>) -> bool {
+    errors::request(&answer.unwrap_err()).code == ErrorCode::ActionStopped
+}
+
+async fn queued(clients: &Clients) {
+    let mut usage = clients.usage();
+    answered(usage.wait_for(|usage| usage.requests.queued == 1))
+        .await
+        .unwrap();
+}
+
+const ONE_STREAM: Budgets = Budgets {
+    watches: 1000,
+    logs: 32,
+    requests: 1,
+    others: 1,
+    sessions: 64,
+    proxied: 16,
+};
+
+#[tokio::test]
+async fn a_stop_ends_a_write_that_waits_for_a_stream_and_the_log_has_no_line_of_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("audit.jsonl");
+    let policy = audited(Mode::ReadWrite, Audit::open(&path));
+    let server = Server::default();
+    let clients = server.clients(ONE_STREAM, policy.gate("c", Actor::Ui));
+    let writes = [("POST", CONFIGMAPS)];
+    let (stop, run) = stoppable(&clients, &policy, &writes);
+    send(&run.api, "POST", CONFIGMAPS).await.unwrap();
+
+    let holder = sending(&clients, "GET", "/hold");
+    server.reached("GET /hold").await;
+    let write = sending(&run, "POST", CONFIGMAPS);
+    queued(&clients).await;
+    stop.send_replace(true);
+    assert!(is_stopped(answered(write).await.unwrap()));
+    assert_eq!(clients.usage().borrow().requests.queued, 0);
+    assert!(is_stopped(
+        answered(send(&run.api, "POST", CONFIGMAPS)).await
+    ));
+
+    server.release.notify_one();
+    holder.await.unwrap().unwrap();
+    let post = format!("POST {CONFIGMAPS}");
+    assert_eq!(server.seen(), [post.clone(), "GET /hold".to_owned()]);
+    let logged = std::fs::read_to_string(&path).unwrap();
+    assert_eq!(logged.lines().count(), 1, "{logged}");
+
+    let other = planned(&clients, &policy, &writes);
+    send(&other.api, "POST", CONFIGMAPS).await.unwrap();
+    assert_eq!(server.seen().last(), Some(&post));
+}
+
+#[tokio::test]
+async fn a_write_that_gets_its_stream_as_the_stop_comes_is_held_right_above_the_socket() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("audit.jsonl");
+    let policy = audited(Mode::ReadWrite, Audit::open(&path));
+    let server = Server::default();
+    let clients = server.clients(ONE_STREAM, policy.gate("c", Actor::Ui));
+    let (stop, run) = stoppable(&clients, &policy, &[("POST", CONFIGMAPS)]);
+    let holder = sending(&clients, "GET", "/hold");
+    server.reached("GET /hold").await;
+    let mut write = pin!(send(&run.api, "POST", CONFIGMAPS));
+    driven(write.as_mut(), queued(&clients)).await;
+
+    server.release.notify_one();
+    holder.await.unwrap().unwrap();
+    stop.send_replace(true);
+    assert!(is_stopped(answered(write).await));
+    assert_eq!(server.seen(), ["GET /hold"]);
+    let logged = std::fs::read_to_string(&path).unwrap_or_default();
+    assert_eq!(logged, "");
+}
+
+#[tokio::test]
+async fn a_write_that_the_server_did_not_process_does_not_go_again_after_the_stop() {
+    let server = Server::default();
+    let policy = Policy::open();
+    let (stop, stopping) = watch::channel(false);
+    let pipe = server
+        .pipe()
+        .ending_on(0, Ending::GoAwayOnHeaders)
+        .dialling(move || {
+            stop.send_replace(true);
+            Ok(())
+        });
+    let clients = over(pipe, policy.gate("c", Actor::Ui), Options::default());
+    let run = planned(&clients, &policy, &[("POST", CONFIGMAPS)]);
+
+    let stopped = answered(send(&run.until(stopping).api, "POST", CONFIGMAPS)).await;
+    assert!(is_stopped(stopped));
+    assert_eq!(clients.connections().dialled(), 1);
+    assert_eq!(server.seen(), Vec::<String>::new());
+    send(&run.api, "POST", CONFIGMAPS).await.unwrap();
+    assert_eq!(server.seen(), [format!("POST {CONFIGMAPS}")]);
+}
+
+#[tokio::test]
+async fn a_stop_waits_for_a_write_that_the_server_has_and_for_no_read() {
+    let server = Server::default();
+    let policy = Policy::open();
+    let clients = server.clients(Budgets::default(), policy.gate("c", Actor::Ui));
+    let (stop, run) = stoppable(&clients, &policy, &[("POST", "/hold")]);
+    let read = sending(&run, "GET", "/hold");
+    server.reached("GET /hold").await;
+    let mut write = pin!(send(&run.api, "POST", "/hold"));
+    driven(write.as_mut(), server.reached("POST /hold")).await;
+
+    stop.send_replace(true);
+    assert!(is_stopped(answered(read).await.unwrap()));
+    assert!(poll!(write.as_mut()).is_pending());
+    server.release.notify_waiters();
+    assert_eq!(answered(write).await.unwrap(), "{}");
+}
+
+#[tokio::test]
+async fn a_stop_ends_a_write_that_waits_for_its_first_credential_or_for_another() {
+    let dir = tempfile::tempdir().unwrap();
+    let plugin = dir.path().join("plugin");
+    let credential = r#"{"apiVersion":"client.authentication.k8s.io/v1","kind":"ExecCredential","status":{"token":"t"}}"#;
+    std::fs::write(&plugin, format!("#!/bin/sh\nprintf '%s' '{credential}'\n")).unwrap();
+    std::fs::set_permissions(&plugin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let kubeconfig = Kubeconfig::from_yaml(&format!(
+        "users: [{{ name: u, user: {{ exec: {{ apiVersion: client.authentication.k8s.io/v1, interactiveMode: Never, command: '{}' }} }} }}]",
+        plugin.display()
+    ))
+    .unwrap();
+    let user = kubeconfig.auth_infos[0].auth_info.as_ref().unwrap();
+    let exec = Exec::of("u", user, &Default::default()).unwrap().unwrap();
+    let env: twigo_env::ShellEnv = std::env::vars_os().collect();
+    let plugin = exec.resolve(&env).unwrap();
+    let (focus, focused) = watch::channel(false);
+    let registry = Registry::new(
+        watch::channel(Some(Arc::new(env))).1,
+        watch::channel(Some(Arc::new(kuberc::Policy::AllowAll))).1,
+        focused,
+        Timeouts::default(),
+    );
+    let options = Options {
+        provider: Some(Provider::Exec(registry.source(plugin))),
+        ..Options::default()
+    };
+    let server = Server::default();
+    let policy = Policy::open();
+    let clients = over(server.pipe(), policy.gate("c", Actor::Ui), options);
+    let mut status = clients.plugin_status().unwrap();
+    let writes = [("POST", CONFIGMAPS), ("POST", "/401")];
+
+    let (stop, run) = stoppable(&clients, &policy, &writes);
+    stop.send_replace(true);
+    assert!(is_stopped(
+        answered(send(&run.api, "POST", CONFIGMAPS)).await
+    ));
+    assert_eq!(*status.borrow_and_update(), Status::Idle);
+
+    let (stop, run) = stoppable(&clients, &policy, &writes);
+    let write = sending(&run, "POST", CONFIGMAPS);
+    let waits = |status: &Status| *status == Status::Waiting;
+    answered(status.wait_for(waits)).await.unwrap();
+    stop.send_replace(true);
+    assert!(is_stopped(answered(write).await.unwrap()));
+
+    focus.send_replace(true);
+    answered(send(&clients.api, "GET", "/version"))
+        .await
+        .unwrap();
+    focus.send_replace(false);
+    let (stop, run) = stoppable(&clients, &policy, &writes);
+    let write = sending(&run, "POST", "/401");
+    answered(status.wait_for(waits)).await.unwrap();
+    stop.send_replace(true);
+    assert!(is_stopped(answered(write).await.unwrap()));
+
+    focus.send_replace(true);
+    send(&clients.api, "GET", "/version").await.unwrap();
+    assert_eq!(server.seen(), ["GET /version", "POST /401", "GET /version"]);
+}
+
+#[tokio::test]
+async fn a_stop_whose_sender_is_gone_stops_nothing_and_holds_nothing_up() {
+    let server = Server::default();
+    let policy = Policy::open();
+    let clients = server.clients(ONE_STREAM, policy.gate("c", Actor::Ui));
+    let (stop, run) = stoppable(&clients, &policy, &[("POST", CONFIGMAPS)]);
+    let holder = sending(&clients, "GET", "/hold");
+    server.reached("GET /hold").await;
+    let mut write = pin!(send(&run.api, "POST", CONFIGMAPS));
+    driven(write.as_mut(), queued(&clients)).await;
+    drop(stop);
+    assert!(poll!(write.as_mut()).is_pending());
+    server.release.notify_one();
+    holder.await.unwrap().unwrap();
+    answered(write).await.unwrap();
+    send(&run.api, "GET", "/version").await.unwrap();
+    assert_eq!(server.seen().len(), 3);
+}
+
+#[tokio::test]
+async fn a_stop_ends_the_write_that_dials_and_those_that_wait_for_its_connection() {
+    let server = Server::default();
+    let policy = Policy::open();
+    let connected = Arc::new(Notify::new());
+    let connections = Connections::default();
+    let connector = {
+        let (connected, pipe) = (Arc::clone(&connected), server.pipe());
+        tower::service_fn(move |uri: http::Uri| {
+            let (connected, pipe) = (Arc::clone(&connected), pipe.clone());
+            async move {
+                connected.notified().await;
+                pipe.oneshot(uri).await
+            }
+        })
+    };
+    let clients = Clients::stack(
+        Config::new(http::Uri::from_static("https://fake.invalid")),
+        policy.gate("c", Actor::Ui),
+        Options::default(),
+        connections.clone(),
+        Arc::new(Identity::new(connections.clone())),
+        connector,
+        server.pipe().http1(),
+    )
+    .unwrap();
+    let (stop, run) = stoppable(&clients, &policy, &[("POST", CONFIGMAPS)]);
+    let writes = [0; 3].map(|_| sending(&run, "POST", CONFIGMAPS));
+    let mut usage = clients.usage();
+    answered(usage.wait_for(|usage| usage.requests.held == 3))
+        .await
+        .unwrap();
+    answered(async {
+        while connections.dialled() == 0 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await;
+
+    stop.send_replace(true);
+    for write in writes {
+        assert!(is_stopped(answered(write).await.unwrap()));
+    }
+    connected.notify_one();
+    send(&clients.api, "GET", "/version").await.unwrap();
+    assert_eq!(server.seen(), ["GET /version"]);
+}
+
+#[tokio::test]
+async fn a_write_that_goes_out_in_the_poll_that_hears_the_stop_is_waited_for() {
+    let server = Server::default();
+    let policy = Policy::open();
+    let (stop, stopping) = watch::channel(false);
+    let pipe = server.pipe().dialling(move || {
+        stop.send_replace(true);
+        Ok(())
+    });
+    let clients = over(pipe, policy.gate("c", Actor::Ui), Options::default());
+    let run = planned(&clients, &policy, &[("POST", CONFIGMAPS)]).until(stopping);
+    let answer = answered(send(&run.api, "POST", CONFIGMAPS)).await;
+    assert_eq!(answer.unwrap(), "{}");
+    assert_eq!(server.seen(), [format!("POST {CONFIGMAPS}")]);
 }

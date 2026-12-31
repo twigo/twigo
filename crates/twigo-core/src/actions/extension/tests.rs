@@ -1745,3 +1745,51 @@ fn an_object_is_as_new_as_a_write_by_number_and_else_only_as_the_same_word() {
     assert!(is_since("a1", "a1"));
     assert!(!is_since("a2", "a1"));
 }
+
+#[tokio::test]
+async fn a_stop_keeps_back_the_writes_that_wait_for_a_stream() {
+    const STREAMS: usize = 28;
+    let (kit, names, plan) = planned_over_many(json!({})).await;
+    let slow = ["slow".to_owned()];
+    let reads = || -> usize {
+        let paths = names.iter().map(|name| format!("{WIDGETS}/{name}"));
+        paths.map(|path| kit.server.fake.count(&path)).sum()
+    };
+    let before = reads();
+    kit.server.hold("GET", &[&names[..], &slow[..]].concat());
+    let mut events = kit.start(&plan).await;
+    kit.server.until_waiting(AT_ONCE).await;
+    let clients = kit.core.clients("kind-a").await.unwrap();
+    let usage = clients.usage();
+    let others = [0; STREAMS].map(|_| {
+        let clients = Arc::clone(&clients);
+        tokio::spawn(async move {
+            let path = "/apis/example.com/v1/namespaces/shop/gadgets/slow";
+            let request = Request::get(path).body(Vec::new()).unwrap();
+            let _ = clients.api.request_text(request).await;
+        })
+    });
+    until("other requests wait behind the run's reads", || {
+        usage.borrow().requests.queued == AT_ONCE
+    })
+    .await;
+    kit.server.hold("GET", &slow);
+    until("the run's writes wait behind the other requests", || {
+        reads() == before + AT_ONCE
+            && kit.server.held.receiver_count() == STREAMS
+            && usage.borrow().requests.queued == AT_ONCE
+    })
+    .await;
+
+    kit.core.command_cancel(&kit.window, plan.id);
+    assert_eq!(
+        stopped(&mut events).await,
+        "Act: stopped; it changed 0 of 24 widgets"
+    );
+    kit.server.hold("GET", &[]);
+    for other in others {
+        other.await.unwrap();
+    }
+    assert_eq!(kit.server.sent(), []);
+    assert_eq!(reads(), before + AT_ONCE);
+}

@@ -2953,7 +2953,8 @@ interface Command extends CommandDescriptor {
     A drain therefore evicts no pod that came on its node after its plan: one still running stops it, the node cordoned, with the pods named and the way on, a drain planned again, and one that has finished it leaves and names in its result, as it holds nothing on the node.
     The one exception is a dry run that the gate takes for a write, of an apply's preview or of an extension's action as it is planned (6.4).
     A delete or a drain that waits for its objects to go says that it cannot watch them once the context reaches another cluster, since what that one holds says nothing of them.
-  - `command_cancel` drops a plan, or stops a run where stopping leaves what it sent standing: between two objects, or in the wait for a deleted object to go.
+  - `command_cancel` drops a plan, or stops a run where stopping leaves what it sent standing: what has not gone out never does, what the server has is waited for, and the wait for what was sent to take effect ends.
+    The gate holds back a drain's evictions, the whole of a recreate and the writes of an extension's action (6.4); a delete sends all it has at once, so a stop only ends its wait; any other run goes on to its end, since its writes belong together.
   - Args are resource references (`ResourceRef`), never full objects.
     What a command still needs is asked in quick access, as VS Code's input box: scale's replicas, prefilled with what the row says.
 - **A command says what it needs and what it sends**, beside its enablement:
@@ -3444,6 +3445,7 @@ Twigo therefore owns credentials, and follows client-go's rules where the plugin
 
 - The policy check is a tower layer at the top of every actor's kube clients (3.2), above their credential and the stream counter, so a request it stops runs no plugin and takes no stream.
   A second check sits just above the socket, below all a request waits for: a mode can change meanwhile, and a relock has to reach a request already waiting.
+  Both ask a run's stop too, where the run gives it to its clients (`Clients::until`, 5.1): once it comes, a request that has not gone out ends at once as `action.stopped`, whether it waits for a stream, a credential, a connection or another try, with no line in the audit log; a read that went out ends too, and anything else that did is waited for.
   The UI and the MCP server have no other way to reach a cluster, so they cannot get around it.
 - `authorize(context, attributes, actor)` runs before the request leaves the process.
   The attributes are a verb, resource, subresource, namespace, name and class, read from a request as the API server reads it ([`NewRequestInfo`](https://github.com/kubernetes/kubernetes/blob/v1.37.0/staging/src/k8s.io/apiserver/pkg/endpoints/request/requestinfo.go#L127-L274)), `%2F` decoded, or from what a command says it will do.

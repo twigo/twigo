@@ -435,6 +435,9 @@ impl Run {
         let target = &self.target;
         let name = &target.name;
         let total = evicted.len();
+        if total == 0 {
+            return Ok(Finished::Done(format!("Drained node {name}")));
+        }
         // Listed while the evictions go, so none that goes is missed.
         let mut followed = self
             .hub
@@ -457,10 +460,11 @@ impl Run {
         // As kubectl's evictPods: one pod's failure stops none of the others,
         // and the failures are told once the rest have gone. A stop sends no
         // more and lets those in flight answer, so it knows what went.
+        let evicting = &progress.until_stopped(clients);
         let results = join_all(evicted.iter().map(|(pod, paths)| async move {
             (
                 pod.metadata.uid.clone(),
-                evict(clients, pod, paths, progress).await,
+                evict(evicting, pod, paths, progress).await,
             )
         }))
         .await;
@@ -582,7 +586,8 @@ fn eviction(namespace: Option<&str>, name: &str) -> Result<(String, String), Ipc
 
 /// Evicts a pod as kubectl does, by the paths that evict it and its own,
 /// asking again while a budget holds it back: whether it went, a pod gone
-/// already among them, or the drain stopped first.
+/// already among them, or the drain stopped first. `clients` are those of
+/// [`Progress::until_stopped`].
 async fn evict(
     clients: &Clients,
     pod: &Pod,
@@ -599,9 +604,6 @@ async fn evict(
     });
     let terminating = pod.metadata.deletion_timestamp.is_some();
     loop {
-        if progress.stopping() {
-            return Ok(false);
-        }
         let waiting = match clients
             .api
             .request_text(write(Method::POST, path, "application/json", &eviction))
@@ -626,6 +628,9 @@ async fn evict(
             }
             Err(error) => {
                 let error = twigo_kube::errors::request(&error);
+                if error.code == ErrorCode::ActionStopped {
+                    return Ok(false);
+                }
                 return Err(IpcError::new(
                     error.code,
                     format!("evicting pod {namespace}/{name} failed: {}", error.message),

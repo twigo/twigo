@@ -20,6 +20,8 @@ Decided 2026-11-07 with the command bus (ARCHITECTURE 5.1, 6.4).
   It sends the plan's own bytes, as of that read, only where the object has the plan's uid, the action still holds, the two writes are the same, with the author's `note` and `destructive`, and what stands at each path the patch writes is what stood there at the plan.
   Else it ends with `action.object-changed`; a status that moved on meanwhile costs another try.
 - A stop keeps what a run has not sent from being sent, and lets what is under way answer, so the run ends with exactly what it did (decided 2026-12-31).
+  The gate holds it, in the clients the run sends with (`Progress::until_stopped`), and no run asks before it sends.
+  A run whose writes belong together, as an apply with the patch after it, a rollback or a debug, takes no such clients and goes on to its end.
   An object it did not come to is no failure and is not named, and a refusal from before the stop is told as a failure, which waits to be read.
   Each event of a run says whether a stop still keeps something back or only ends the wait for what was sent, and the button's words follow it.
 - Scale, cordon and suspend end with what reverts them: for 30 s the space's last action can be put back, from its toast or ⌘Z, refused once anyone else changed the object (decided 2026-11-08).
@@ -51,6 +53,7 @@ So the run holds what the patch replaces as well, a parent that was not there to
 It holds the values and not the lines of the diff, which come from the whole object drawn as text, while the values are read off the patch's own paths.
 
 A request that is cut short leaves unknown whether the server took it, so a stop waits for the answers under way, eight at most of an extension's action.
+Between a run and the socket a request waits for a stream, a credential, a connection or another try, so a run that asked before each send would send after the stop whatever waited there, 32 of a drain's 60 evictions where 28 have a stream.
 One word for every run would promise a person who stops a delete's wait that the objects stay, while the server goes on deleting them.
 
 An undo cannot hold to the resourceVersion its own write left: status moves it within a second (a scale's went 873 to 888 on kind 1.37, 2026-11-08).

@@ -351,6 +351,12 @@ impl Progress {
         (self.send.lock().unwrap_or_else(PoisonError::into_inner))(event);
     }
 
+    /// These `clients` for requests that a stop keeps from going out, wherever
+    /// they wait: each ends with `action.stopped` ([`Clients::until`]).
+    pub(crate) fn until_stopped(&self, clients: &Clients) -> Clients {
+        clients.until(self.stop.clone())
+    }
+
     /// Whether it was asked to stop.
     pub(crate) fn stopping(&self) -> bool {
         *self.stop.borrow()

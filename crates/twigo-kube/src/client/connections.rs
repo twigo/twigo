@@ -26,7 +26,7 @@
 //! has failed.
 
 use std::collections::HashMap;
-use std::future::Future;
+use std::future::{Future, pending};
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, UdpSocket};
 use std::pin::Pin;
@@ -41,6 +41,7 @@ use hyper_util::client::legacy::connect::{
 use tokio::sync::{OwnedMutexGuard, watch};
 use tokio::time::Instant;
 use tower::{BoxError, Layer, Service, ServiceExt};
+use twigo_policy::{Stopped, Stopping};
 
 use super::watches::watched;
 use crate::errors::find;
@@ -585,23 +586,34 @@ where
         if watched(&request) {
             return Box::pin(async move { inner.oneshot(request).await.map_err(Into::into) });
         }
+        let stop = request.extensions().get::<Stopping>().cloned();
         Box::pin(async move {
             let capture = capture_connection(&mut request);
             let mut gate = connections.gate().await;
             let response = inner.oneshot(request);
-            tokio::pin!(response);
+            let stopped = async {
+                match stop {
+                    Some(stop) => stop.heard().await,
+                    None => pending().await,
+                }
+            };
+            tokio::pin!(response, stopped);
             // The connection is noted as soon as the request has one, so
             // that retiring reaches it while its first response is due.
             let mut connected = capture.clone();
             let mut noted = false;
             let result = loop {
                 tokio::select! {
+                    // hyper sends the request in the poll that gives it its
+                    // connection, so the response goes first and a stop last.
+                    biased;
                     result = &mut response => break result,
                     () = async { connected.wait_for_connection_metadata().await; }, if !noted => {
                         noted = true;
                         connections.used(capture.clone(), false);
                         gate.take();
                     }
+                    () = &mut stopped, if !noted => return Err(Stopped.into()),
                 }
             }
             .map_err(Into::into);

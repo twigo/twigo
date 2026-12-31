@@ -368,6 +368,9 @@ error_codes! {
     /// What an extension's action started ended badly, as the extension reads
     /// it on the object it follows.
     ActionEndedBadly = "action.ended-badly", Unavailable;
+    /// The command was stopped before this request of it went out, which its
+    /// run turns into its own end.
+    ActionStopped = "action.stopped", Conflict;
     ApplyInvalidEdit = "apply.invalid-edit", InvalidInput;
     ApplyMaskedValue = "apply.masked-value", InvalidInput;
     ApplyWrongTarget = "apply.wrong-target", InvalidInput;

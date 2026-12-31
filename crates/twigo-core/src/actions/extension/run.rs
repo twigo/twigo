@@ -2,9 +2,9 @@
 //! until the extension says how it ended.
 
 use std::collections::{BTreeMap, HashMap};
+use std::convert::Infallible;
 use std::future::ready;
 use std::iter;
-use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use futures::StreamExt;
@@ -60,7 +60,8 @@ enum State {
 impl Run {
     pub(super) async fn run(self, cx: RunCx) -> Result<Finished, IpcError> {
         let clients = cx.clients(self.goes.nothing()).await?;
-        let (taken, mut failed) = self.send_all(&clients, &cx.progress).await;
+        let sending = cx.progress.until_stopped(&clients);
+        let (taken, mut failed) = self.send_all(&sending, &cx.progress).await;
         let wrote = self.wrote(taken.len(), taken.first());
         if taken.len() + failed.len() < self.each.len() {
             return Ok(self.stopped(&format!("; it {wrote}"), &failed));
@@ -186,8 +187,8 @@ impl Run {
 
     /// Sends the plan's writes, and of several tells after each answer how far
     /// it has come: those the server took, and those that failed, both in the
-    /// plan's order. A stop keeps back what has not gone out, which is in
-    /// neither, and lets the rest answer, so the run knows what stands.
+    /// plan's order. What a stop kept from going out is in neither. `clients`
+    /// are those of [`Progress::until_stopped`].
     async fn send_all<'a>(
         &'a self,
         clients: &Clients,
@@ -196,11 +197,14 @@ impl Run {
         let mut rest = self.each.iter().enumerate();
         let sends = iter::from_fn(|| {
             let (at, each) = rest.next().filter(|_| !progress.stopping())?;
-            Some(async move { Some((at, self.send(clients, progress, each).await?)) })
+            Some(async move { (at, self.send(clients, each).await) })
         });
         let mut answers = stream::iter(sends)
             .buffer_unordered(AT_ONCE)
-            .filter_map(ready);
+            .filter(|(_, sent)| {
+                let kept = |error: &IpcError| error.code == ErrorCode::ActionStopped;
+                ready(!sent.as_ref().err().is_some_and(kept))
+            });
         let (mut taken, mut failed) = (BTreeMap::new(), BTreeMap::new());
         while taken.len() + failed.len() < self.each.len() {
             if self.each.len() > 1 {
@@ -227,73 +231,37 @@ impl Run {
         )
     }
 
-    /// Sends the plan's write for one object; none where a stop kept it from
-    /// going out, whatever came of its read.
-    async fn send<'a>(
-        &self,
-        clients: &Clients,
-        progress: &Progress,
-        each: &'a Each,
-    ) -> Option<Result<Sent<'a>, IpcError>> {
-        let went = AtomicBool::new(false);
-        let goes = || {
-            let goes = !progress.stopping();
-            went.fetch_or(goes, Relaxed);
-            goes
-        };
-        match self.write(clients, each, goes).await {
-            Err(_) if progress.stopping() && !went.load(Relaxed) => None,
-            sent => sent.transpose(),
-        }
-    }
-
-    /// Writes one object as of a read of it that comes to the plan's write;
-    /// none where `goes`, asked right before each try, holds it back.
-    async fn write<'a>(
-        &self,
-        clients: &Clients,
-        each: &'a Each,
-        goes: impl Fn() -> bool,
-    ) -> Result<Option<Sent<'a>>, IpcError> {
+    /// Sends the plan's write for one object, as of a read of it that comes to
+    /// that write.
+    async fn send<'a>(&self, clients: &Clients, each: &'a Each) -> Result<Sent<'a>, IpcError> {
         let (answer, object) = match self.goes {
             Goes::Patch { .. } => {
                 let path = strictly(&each.path, false);
-                let written = write_as_of(
+                let written = write_as_of::<_, Infallible, _>(
                     clients,
                     &each.target.path,
                     &path,
                     super::MERGE_PATCH,
                     &each.body,
-                    async |object| {
-                        let object = self.held(each, object).await?;
-                        Ok(match goes() {
-                            true => Check::Write(object),
-                            false => Check::End(()),
-                        })
-                    },
+                    async |object| Ok(Check::Write(self.held(each, object).await?)),
                     kept_changing(&each.what),
                 );
-                match written.await? {
-                    AsOf::Written { answer, kept } => (answer, kept),
-                    AsOf::Ended(()) => return Ok(None),
-                }
+                let AsOf::Written { answer, kept } = written.await?;
+                (answer, kept)
             }
             Goes::Create(_) => {
                 let object = self.held(each, get(clients, &each.target.path).await?);
                 let object = object.await?;
-                if !goes() {
-                    return Ok(None);
-                }
                 let answer = clients.api.request(each.request(false, &each.body)).await;
                 let refused = |error| not_taken(self.act.title(), &error);
                 (answer.map_err(refused)?, object)
             }
         };
-        Ok(Some(Sent {
+        Ok(Sent {
             each,
             object,
             answer: Arc::new(answer),
-        }))
+        })
     }
 
     /// The object as the run read it, refused where it is not the plan's, or
