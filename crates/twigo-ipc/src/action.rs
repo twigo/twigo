@@ -151,7 +151,8 @@ pub struct Plan {
     pub question: String,
     /// What the confirming button says: `Delete pod`.
     pub confirm: String,
-    /// Whether it takes something away for good, which its button shows.
+    /// Whether it takes something away for good, grants rights or registers a
+    /// server, which its button shows.
     pub destructive: bool,
     /// What follows, a sentence each.
     pub consequences: Vec<String>,

@@ -179,16 +179,25 @@ impl Target {
     }
 }
 
-/// ` in default`, ` in 3 namespaces`, or nothing for cluster-scoped objects.
+/// [`within`] the namespaces of `targets`.
 pub(crate) fn place(targets: &[Target]) -> String {
-    let namespaces: HashSet<_> = targets
-        .iter()
-        .filter_map(|target| target.namespace.as_deref())
-        .collect();
-    match namespaces.len() {
-        0 => String::new(),
-        1 => targets[0].place(),
-        count => format!(" in {count} namespaces"),
+    within(
+        targets
+            .iter()
+            .filter_map(|target| target.namespace.as_deref()),
+    )
+}
+
+/// ` in default`, ` in 3 namespaces`, or nothing where there is none, as for
+/// cluster-scoped objects.
+pub(crate) fn within<'a>(namespaces: impl Iterator<Item = &'a str>) -> String {
+    let mut namespaces: Vec<&str> = namespaces.collect();
+    namespaces.sort_unstable();
+    namespaces.dedup();
+    match namespaces[..] {
+        [] => String::new(),
+        [only] => format!(" in {only}"),
+        _ => format!(" in {} namespaces", namespaces.len()),
     }
 }
 

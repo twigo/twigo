@@ -2420,7 +2420,8 @@ question: string,
  */
 confirm: string, 
 /**
- * Whether it takes something away for good, which its button shows.
+ * Whether it takes something away for good, grants rights or registers a
+ * server, which its button shows.
  */
 destructive: boolean, 
 /**

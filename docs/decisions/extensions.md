@@ -28,9 +28,11 @@ Those are facts to compute from objects the core has read already.
 - **What a person can do is declared too** (`actions`, 2026-12-31): one write, computed by expressions, a merge patch of the object or one new object of a kind written out in the file.
   The core plans it with the API server's dry run, asks, sends and follows it.
   - Every action asks in a dialog that shows what the dry run changes, and `destructive` only adds a name to type.
+  - One that writes to `rbac.authorization.k8s.io`, `admissionregistration.k8s.io` or `apiregistration.k8s.io` takes a typed name whatever its author says of it.
   - What the dialog showed is what goes out, or nothing does ([decision](command-bus.md)).
   - A patch holds no `apiVersion` or `kind`, of `metadata` only labels, annotations and finalizers, and `status` alone or not at all.
-  - None touches a Secret or a ConfigMap that Helm keeps a release in.
+  - Whatever it writes stands in the dialog: a new object's `metadata` holds only what an author writes there and not what is the server's to set.
+  - None touches a Secret, or a ConfigMap that Helm keeps a release in before the write or after it, since Twigo shows a release only by its size.
   - None has an undo or a key binding from its file, and an agent gets none.
 - **A file is used whole or not at all**: whatever can be checked without an object is checked as it is read, each expression and each name in it.
   What fails on an object fails in its place and says so there.
@@ -53,6 +55,9 @@ Those are facts to compute from objects the core has read already.
   One write has one dry run to show and one end to follow; two would need an answer for the first having gone out and the second not.
 - **It always asks because its words are an author's.**
   Twigo knows what its own scale or restart does and can let it go at once with an undo; of an extension's it knows only what the server makes of the write.
+- **A grant takes a typed name because its lines do not say what it opens.**
+  A role binding, a webhook or an API service is a few harmless lines, and what follows from it is what someone else may do, or which server sees and answers other requests, long after the action is done.
+  The three groups are Kubernetes' own, so the rule is the core's and speaks of no extension.
 - **`when` is asked of the object, not of a list's row**, which holds only what the server prints, so an object's page says which actions hold now, and a list offers each and the form says where one does not.
 - **CEL is Kubernetes's own expression language**, in CRD validation rules and admission policies, so an operator's author knows it already, and it always ends.
 - **Every place it says something is the core's already**: the health rule of a list, the needs and sections of a describer, the rows of the side bar.
@@ -65,7 +70,7 @@ Those are facts to compute from objects the core has read already.
 - `cel` 0.16.1 bounds an expression's time and iterations, not its memory: a page whose variables double a string 30 times was stopped at the 29th by the page's 100 ms, with a peak footprint of 1.08 GB (a release build, an Apple M4 Max, 2026-12-26).
   Such a file can slow Twigo down or end it while its object is open, and can do nothing else.
 - An action cannot call a product's API, write two objects, or ask for something to be looked up while the person types; and a file that is there can offer a person a write that is wrong for their cluster, which the dialog's dry run, the friction and the context's mode stand before.
-  What an action creates is any kind but a Secret, so a grant (`rbac.authorization.k8s.io`) can be one: the person's own rights and the dialog, which shows the object whole, are what hold it.
+  What an action creates is any kind but a Secret, so a grant (`rbac.authorization.k8s.io`) can be one: the person's own rights, the dialog, which shows the object whole, and the name they type are what hold it.
 - A follow trusts its author's `done`: one that is true too early ends the run too early, and one that is never true goes on until the person stops it.
 - The run holds the plan's lists as they were read, so it does not see another object that changed between the dialog and the write, and a follow, which would wait for one in vain, reads none.
 - A `note` that quotes a status its controller keeps writing costs the person a refusal, since what they confirmed has to hold as the write goes out.

@@ -24,7 +24,7 @@ use twigo_ipc::{
     ActionForm, ActionRef, ActionRequest, ActionWrites, Affected, DryRun, ErrorCode, IpcError,
     ObjectRef, PlanChange,
 };
-use twigo_kinds::{Resource, Scope, segment};
+use twigo_kinds::{Resource, Scope};
 use twigo_kube::client::Clients;
 use twigo_policy::Attributes;
 use twigo_policy::friction::Risk;
@@ -33,7 +33,7 @@ use twigo_redact::holds_helm_release;
 use super::apply::{has_status, patch_line, served_as, served_kind, strict_refusal, strictly};
 use super::{
     ATTEMPTS, MERGE_PATCH, Present, Target, counted, get, kind_words, lost, object_ref, piped,
-    place, present, send, sentence, shell_line, sides, uid, write,
+    place, present, send, sentence, shell_line, sides, uid, within, write,
 };
 use crate::bus::{self, Acts, OnContext, PlanCx, Planned};
 use crate::{Core, Pool, objects};
@@ -48,6 +48,14 @@ use run::Run;
 /// The most objects a plan gives kubectl lines for: more than these nobody
 /// pastes.
 const LINES: usize = 5;
+
+/// The groups whose objects grant rights, or have another server see and
+/// answer what the cluster is asked: a write to one takes a typed name.
+const GUARDED: [&str; 3] = [
+    "rbac.authorization.k8s.io",
+    "admissionregistration.k8s.io",
+    "apiregistration.k8s.io",
+];
 
 /// The lists an expression sees beside an object, by the names it reads them
 /// under.
@@ -143,9 +151,15 @@ fn by_name(lists: &Lists) -> HashMap<&str, &[Value]> {
         .collect()
 }
 
-/// The action `of` names on `resource`: that of the extension's entry written
-/// for the version it is read at, or of another, which then says nothing of it.
-fn find(core: &Core, of: &ActionRef, resource: &Resource) -> Result<(Arc<Kind>, usize), IpcError> {
+/// The action `of` names on `resource`, which has each input of `given`: that
+/// of the extension's entry written for the version it is read at, or of
+/// another, which then says nothing of it.
+fn find(
+    core: &Core,
+    of: &ActionRef,
+    resource: &Resource,
+    given: &Given,
+) -> Result<(Arc<Kind>, usize), IpcError> {
     let set = core.extensions.current();
     let found: Vec<(Arc<Kind>, usize)> = set
         .iter()
@@ -157,22 +171,25 @@ fn find(core: &Core, of: &ActionRef, resource: &Resource) -> Result<(Arc<Kind>, 
             Some((Arc::clone(kind), kind.actions.iter().position(named)?))
         })
         .collect();
-    found
+    let missing = |what: String| IpcError::new(ErrorCode::ExtensionsNotFound, what);
+    let (kind, at) = found
         .iter()
         .find(|(kind, _)| kind.speaks(&resource.version))
         .or(found.first())
         .cloned()
         .ok_or_else(|| {
-            IpcError::new(
-                ErrorCode::ExtensionsNotFound,
-                format!(
-                    "no extension {} in use has an action {} for {}",
-                    of.extension,
-                    of.name,
-                    resource.name()
-                ),
-            )
-        })
+            missing(format!(
+                "no extension {} in use has an action {} for {}",
+                of.extension,
+                of.name,
+                resource.name()
+            ))
+        })?;
+    let action = &kind.actions[at];
+    match action.unknown(given) {
+        Some(input) => Err(missing(format!("{} has no input {input}", action.title))),
+        None => Ok((kind, at)),
+    }
 }
 
 /// Why the action can be done with none of `targets`, whatever they hold.
@@ -356,7 +373,7 @@ pub(crate) async fn form(core: &Core, request: ActionRequest) -> Result<ActionFo
     } = request;
     let targets = Target::several(core, &space, targets, "change")?;
     let context = targets[0].context.clone();
-    let (kind, at) = find(core, &of, &targets[0].resource)?;
+    let (kind, at) = find(core, &of, &targets[0].resource, &inputs)?;
     let action = &kind.actions[at];
     let blank = |refused| ActionForm {
         title: action.title.clone(),
@@ -462,9 +479,6 @@ impl Goes {
                                 target.name
                             ),
                         )
-                    })?;
-                    segment(&namespace).map_err(|error| {
-                        IpcError::new(ErrorCode::ExtensionsFailed, error.message)
                     })?;
                     made["metadata"]["namespace"] = json!(namespace);
                     Scope::Namespace(namespace)
@@ -578,7 +592,7 @@ pub(crate) async fn extension(
     let targets = Target::several(core, &space, targets, "change")?;
     let context = targets[0].context.clone();
     let resource = targets[0].resource.clone();
-    let (kind, at) = find(core, &of, &resource)?;
+    let (kind, at) = find(core, &of, &resource, &inputs)?;
     let action = &kind.actions[at];
     if let Some(refused) = unsuited(&kind, action, &targets) {
         return Err(IpcError::new(ErrorCode::ActionNotOffered, refused));
@@ -690,6 +704,15 @@ pub(crate) async fn extension(
     let targets: Vec<Target> = each.iter().map(|each| each.target.clone()).collect();
     let (title, words) = (act.title().to_owned(), act.words());
     let (what, place) = (what(&targets, &words), place(&targets));
+    // Of the new objects that do not go where the objects they are for are.
+    let elsewhere = each.iter().filter_map(|each| {
+        let namespace = match goes {
+            Goes::Create(_) => each.body["metadata"]["namespace"].as_str(),
+            Goes::Patch { .. } => None,
+        };
+        namespace.filter(|namespace| each.target.namespace.as_deref() != Some(namespace))
+    });
+    let elsewhere = within(elsewhere);
     let mut consequences = notes(&each);
     if !gone.is_empty() {
         consequences.push(format!(
@@ -707,9 +730,20 @@ pub(crate) async fn extension(
         let lines = each.iter().map(|each| each.kubectl(&goes));
         Some(lines.collect::<Result<Vec<_>, _>>()?.join("; "))
     };
-    let destructive = each.iter().any(|each| each.write.destructive);
+    let written = match &action.writes {
+        ActionWrites::Object | ActionWrites::Status => &resource.group,
+        ActionWrites::Create { group, .. } => group,
+    };
+    let destructive =
+        GUARDED.contains(&written.as_str()) || each.iter().any(|each| each.write.destructive);
+    let made = match &action.writes {
+        ActionWrites::Create { kind, .. } if !elsewhere.is_empty() => {
+            format!(", a new {kind}{elsewhere}")
+        }
+        _ => String::new(),
+    };
     Ok(Planned {
-        question: format!("{title}: {what}{place} on {context}"),
+        question: format!("{title}: {what}{place}{made} on {context}"),
         confirm: title.clone(),
         doing: format!("{title}: {what}"),
         destructive,
@@ -725,7 +759,7 @@ pub(crate) async fn extension(
         command_line,
         command: command.into(),
         dry_run: Some(dry_run),
-        target: audited(&targets, &action.writes),
+        target: audited(&targets, &action.writes) + &elsewhere,
         acts: Acts::OnContext(Box::new(OnContext {
             writes: each.iter().map(Each::attributes).collect(),
             context: context.clone(),
@@ -804,12 +838,6 @@ async fn weigh(
         let write = act.write(&object, &lists).await;
         let write = write.map_err(|why| refused(act.unwritten(&what, &why)))?;
         let (method, path, body) = goes.request(&target, &write.body).map_err(refused)?;
-        if holds_helm_release(&object) || holds_helm_release(&body) {
-            return Err(refused(IpcError::new(
-                ErrorCode::ActionUnsupportedKind,
-                "Helm keeps a release in it, which Twigo shows only by its size, so no extension's action writes it",
-            )));
-        }
         let each = Each {
             what: what.clone(),
             uid: uid(&object, &target.name).map_err(refused)?,
@@ -836,6 +864,12 @@ async fn weigh(
             }
             Err(error) => return Err(refused(not_taken(act.title(), &error))),
         };
+        if holds_helm_release(&object) || holds_helm_release(&result) {
+            return Err(refused(IpcError::new(
+                ErrorCode::ActionUnsupportedKind,
+                "Twigo shows a Helm release only by its size, so no extension's action writes one",
+            )));
+        }
         let live = Arc::clone(&object);
         let (each, change) = twigo_panic::blocking(move || {
             let change = change(&each, patches.then_some(&*live), result);

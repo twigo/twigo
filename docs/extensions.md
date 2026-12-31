@@ -318,6 +318,8 @@ Each has a `name`, a `title` and one of `patch` and `create`; the rest is option
 A title that you write out, of an action, an input, an option or a table's row, has 60 characters at most, all of which show, and is not `Cancel`, which the dialog's other button says.
 A character that does not show, such as one that turns the direction of the text, reads as its escape, `\u{202e}`, in the words you compute and in what the dialog says would change.
 
+An action that writes to `rbac.authorization.k8s.io`, `admissionregistration.k8s.io` or `apiregistration.k8s.io` asks for a typed name as a `destructive` one does, whatever you say of it: it grants rights, or has another server see and answer what the cluster is asked.
+
 With `many` the person fills in one form and confirms once, and your expressions are computed for each object.
 One whose `when` is false is left out and named, and one whose write fails leaves the others sent.
 
@@ -369,7 +371,7 @@ A patch that can change nothing, such as an empty one, is a fault.
 A `create` has its `apiVersion` and `kind` written out, so that a person who reads the file knows what the extension makes.
 Its `metadata` has a `name` or a `generateName`, and besides them only `namespace`, `labels`, `annotations`, `finalizers` and `ownerReferences`; one expression can give it whole.
 A name or a namespace that comes out empty is left out.
-Without a `namespace` it is in the object's own.
+Without a `namespace` it is in the object's own; the question names the one it goes to where that is another.
 
 The API server is asked to refuse a field it does not know, so a misspelt one fails in the dry run and is not dropped.
 A number stays a number, and a value that is one `${…}` takes the expression's type.

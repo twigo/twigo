@@ -61,7 +61,7 @@ pub(super) fn changed(live: &Value, result: &Value) -> Vec<ChangedLine> {
         .filter(|line| line.shown)
         .map(|line| ChangedLine {
             mark: line.mark,
-            text: line.text.to_owned(),
+            text: twigo_extension::shown(line.text).into_owned(),
         })
         .collect()
 }
@@ -237,6 +237,22 @@ mod tests {
         assert_eq!(
             drawn(&Value::Null, &made),
             "+ kind: Note\n+ lit: \"true\"\n+ text: |\n+   one\n+ \n+   two\n"
+        );
+    }
+
+    #[test]
+    fn a_character_that_does_not_show_is_its_escape() {
+        let made = json!({ "a\u{200b}": "v1\u{202e}", "text": "one\tb\u{2066}\ntwo\n", "z": "\r\u{2028}" });
+        assert_eq!(
+            drawn(&Value::Null, &made),
+            [
+                "+ a\\u{200b}: v1\\u{202e}\n",
+                "+ text: |\n",
+                "+   one\tb\\u{2066}\n",
+                "+   two\n",
+                "+ z: \"\\r\\L\"\n",
+            ]
+            .concat()
         );
     }
 }

@@ -296,7 +296,7 @@ error_codes! {
     /// Its index did not come, or is none that this Twigo can read.
     ExtensionsUnreachable = "extensions.unreachable", Unavailable;
     /// The store offers no extension of that name, none was installed, or none
-    /// in use has the action asked for.
+    /// in use has the action asked for, or its action the input given.
     ExtensionsNotFound = "extensions.not-found", NotFound;
     /// An extension could not be installed or removed.
     ExtensionsUnsaved = "extensions.unsaved", Internal;

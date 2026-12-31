@@ -972,6 +972,184 @@ async fn a_list_from_before_the_write_does_not_end_its_follow() {
 }
 
 #[tokio::test]
+async fn a_write_of_a_helm_release_is_refused_and_one_of_an_applied_copy_is_shown() {
+    let kinds = |patch: Value| {
+        let kind = json!({
+            "group": "", "kind": "ConfigMap", "resource": "configmaps", "versions": ["v1"],
+            "actions": [{ "name": "act", "title": "Act", "patch": patch }],
+        });
+        format!("- {kind}")
+    };
+    let server = Server::new();
+    for (name, labels) in [
+        ("notes", json!({})),
+        ("release", json!({ "owner": "helm" })),
+    ] {
+        server.fake.put(
+            "",
+            "configmaps",
+            Some("shop"),
+            json!({
+                "apiVersion": "v1",
+                "kind": "ConfigMap",
+                "metadata": { "name": name, "uid": format!("uid-{name}"), "labels": labels },
+            }),
+        );
+    }
+    let ask = async |name: &str, patch: Value| {
+        let kit = Kit::of(server.clone(), Some(Environment::Local), &kinds(patch)).await;
+        let map = target("", "configmaps", Some("shop"), name);
+        kit.ask(kit.request_on("act", vec![map], json!({}))).await
+    };
+    for (name, owner) in [("notes", json!("helm")), ("release", json!(null))] {
+        let release = json!({
+            "metadata": { "labels": { "owner": owner } },
+            "data": { "release": "H4sIAAAA", "seen": "yes" },
+        });
+        let refused = code(ask(name, release).await);
+        assert_eq!(refused, ErrorCode::ActionUnsupportedKind, "{name}");
+    }
+
+    let copy = "kubectl.kubernetes.io/last-applied-configuration";
+    let annotated = json!({ "metadata": { "annotations": { copy: "all of it" } } });
+    let plan = ask("notes", annotated).await.unwrap();
+    let lines = drawn(&changes(&plan)[0]).join("\n");
+    assert!(lines.contains(&format!("{copy}: all of it")), "{lines}");
+}
+
+#[tokio::test]
+async fn a_new_object_is_named_as_its_metadata_says_or_not_at_all() {
+    let backup = |metadata: Value| {
+        json!({ "create": {
+            "apiVersion": "example.com/v1", "kind": "WidgetBackup", "metadata": metadata,
+        } })
+    };
+    for none in ["${''}", "${null}"] {
+        let named = json!({ "name": none, "generateName": "web-", "namespace": none });
+        let kit = Kit::acting(backup(named)).await;
+        let plan = kit.plan("act", &["web"], json!({})).await.unwrap();
+        let [change] = changes(&plan) else {
+            panic!("{:?}", plan.dry_run);
+        };
+        assert_eq!(change.object.name, "web-", "{none}");
+        let lines = drawn(change);
+        assert!(
+            !lines.iter().any(|line| line.contains(" name:")),
+            "{lines:?}"
+        );
+
+        let kit = Kit::acting(backup(json!({ "name": none }))).await;
+        assert_eq!(
+            code(kit.plan("act", &["web"], json!({})).await),
+            ErrorCode::ExtensionsFailed
+        );
+        assert_eq!(kit.server.taken(), []);
+    }
+}
+
+#[tokio::test]
+async fn a_new_object_elsewhere_says_where() {
+    let kit = Kit::acting(json!({ "many": true, "create": {
+        "apiVersion": "example.com/v1",
+        "kind": "WidgetBackup",
+        "metadata": {
+            "name": "${object.metadata.name}",
+            "namespace": "${object.spec.?vault.orValue(object.metadata.namespace)}",
+        },
+    } }))
+    .await;
+    let vault = |name: &str| json!({ "spec": { "vault": name } });
+    kit.server.widget("api", vault("vault"));
+    kit.server.widget("job", vault("attic"));
+    for (names, question, target) in [
+        (
+            &["web"][..],
+            "Act: widget web in shop on kind-a",
+            "widgets/web in shop, a new WidgetBackup",
+        ),
+        (
+            &["api"],
+            "Act: widget api in shop, a new WidgetBackup in vault on kind-a",
+            "widgets/api in shop, a new WidgetBackup in vault",
+        ),
+        (
+            &["web", "api", "job"],
+            "Act: 3 widgets in shop, a new WidgetBackup in 2 namespaces on kind-a",
+            "3 widgets in shop, a new WidgetBackup in 2 namespaces",
+        ),
+    ] {
+        let plan = kit.plan("act", names, json!({})).await.unwrap();
+        assert_eq!(plan.question, question);
+        kit.run(&plan).await.unwrap();
+        let lines = testing::audited(kit.data.path(), "confirmed");
+        assert_eq!(lines.last().unwrap()["target"], target);
+    }
+}
+
+#[tokio::test]
+async fn a_computed_namespace_is_one_that_a_server_can_have() {
+    for namespace in ["n".repeat(66_000), "a/b".to_owned(), "Shop".to_owned()] {
+        let kit = Kit::acting(json!({ "create": {
+            "apiVersion": "example.com/v1",
+            "kind": "WidgetBackup",
+            "metadata": { "name": "web", "namespace": "${object.spec.vault}" },
+        } }))
+        .await;
+        kit.server
+            .widget("web", json!({ "spec": { "vault": namespace } }));
+        assert_eq!(
+            code(kit.plan("act", &["web"], json!({})).await),
+            ErrorCode::ExtensionsFailed
+        );
+        assert_eq!(kit.server.taken(), []);
+    }
+}
+
+#[tokio::test]
+async fn a_grant_takes_a_typed_name_whatever_its_extension_says() {
+    let subjects = json!([{ "kind": "User", "name": "bob" }]);
+    let binding = json!({
+        "apiVersion": "rbac.authorization.k8s.io/v1",
+        "kind": "RoleBinding",
+        "metadata": { "name": "bob" },
+        "subjects": subjects,
+    });
+    let made = Kit::acting(json!({ "create": binding, "destructive": false })).await;
+    let plan = made.plan("act", &["web"], json!({})).await.unwrap();
+    let typed = |text: &str| Friction::Typed {
+        text: text.to_owned(),
+    };
+    assert_eq!((plan.friction, plan.destructive), (typed("web"), true));
+
+    let kind = json!({
+        "group": "rbac.authorization.k8s.io", "kind": "RoleBinding",
+        "resource": "rolebindings", "versions": ["v1"],
+        "actions": [{ "name": "act", "title": "Act", "patch": { "subjects": subjects } }],
+    });
+    let server = Server::new();
+    server.fake.put(
+        "rbac.authorization.k8s.io",
+        "rolebindings",
+        Some("shop"),
+        json!({
+            "apiVersion": "rbac.authorization.k8s.io/v1",
+            "kind": "RoleBinding",
+            "metadata": { "name": "admins", "uid": "uid-admins" },
+        }),
+    );
+    let changed = Kit::of(server, Some(Environment::Local), &format!("- {kind}")).await;
+    let admins = target(
+        "rbac.authorization.k8s.io",
+        "rolebindings",
+        Some("shop"),
+        "admins",
+    );
+    let asked = changed.request_on("act", vec![admins], json!({}));
+    let plan = changed.ask(asked).await.unwrap();
+    assert_eq!((plan.friction, plan.destructive), (typed("admins"), true));
+}
+
+#[tokio::test]
 async fn a_plan_that_cannot_be_is_refused_and_nothing_goes_out() {
     let kit = Kit::new().await;
     kit.server.widget("busy", json!({ "operation": {} }));
@@ -1037,6 +1215,10 @@ async fn a_plan_that_cannot_be_is_refused_and_nothing_goes_out() {
         ),
         (
             kit.request("none", &["web"], json!({})),
+            ErrorCode::ExtensionsNotFound,
+        ),
+        (
+            kit.request("sync", &["web"], json!({ "prune": true, "force": true })),
             ErrorCode::ExtensionsNotFound,
         ),
         (
@@ -1176,8 +1358,12 @@ async fn a_form_asks_with_each_objects_defaults_and_says_why_it_cannot_be() {
     newer.targets[0].gvr.version = "v2".to_owned();
     assert!(kit.form(newer).await.unwrap().refused.is_some());
 
-    let none = kit.request("none", &["web"], json!({}));
-    assert_eq!(code(kit.form(none).await), ErrorCode::ExtensionsNotFound);
+    for none in [
+        kit.request("none", &["web"], json!({})),
+        kit.request("sync", &["web"], json!({ "force": true })),
+    ] {
+        assert_eq!(code(kit.form(none).await), ErrorCode::ExtensionsNotFound);
+    }
     assert_eq!(kit.server.taken(), []);
 }
 
