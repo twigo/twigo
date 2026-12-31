@@ -76,7 +76,7 @@ impl Run {
             run: &self,
             progress: &cx.progress,
             states: Mutex::new(taken.iter().map(|_| State::Under(None)).collect()),
-            said: Mutex::new(format!("{}: {}", self.act.title(), self.what)),
+            said: Mutex::default(),
         };
         let following = taken.iter().enumerate().map(|(at, sent)| {
             let (run, told, clients) = (&self, &told, &clients);

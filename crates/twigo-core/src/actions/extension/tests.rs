@@ -479,17 +479,30 @@ fn widget(name: &str) -> ResourceRef {
     target("example.com", "widgets", Some("shop"), name)
 }
 
-async fn ended(events: &mut UnboundedReceiver<OperationEvent>) -> Result<String, IpcError> {
+async fn last(events: &mut UnboundedReceiver<OperationEvent>) -> OperationEvent {
     loop {
         match next(events).await {
             OperationEvent::Running { .. } => {}
-            OperationEvent::Done { text, undo_until } => {
-                assert_eq!(undo_until, None);
-                return Ok(text);
-            }
-            OperationEvent::Failed { error } => return Err(error),
-            other => panic!("{other:?}"),
+            last => return last,
         }
+    }
+}
+
+async fn ended(events: &mut UnboundedReceiver<OperationEvent>) -> Result<String, IpcError> {
+    match last(events).await {
+        OperationEvent::Done { text, undo_until } => {
+            assert_eq!(undo_until, None);
+            Ok(text)
+        }
+        OperationEvent::Failed { error } => Err(error),
+        other => panic!("{other:?}"),
+    }
+}
+
+async fn stopped(events: &mut UnboundedReceiver<OperationEvent>) -> String {
+    match last(events).await {
+        OperationEvent::Stopped { text } => text,
+        other => panic!("{other:?}"),
     }
 }
 
@@ -971,6 +984,23 @@ async fn an_object_that_goes_while_it_is_followed_ends_it_and_a_stop_leaves_what
     };
     assert_eq!(next(&mut events).await, stopped);
     assert_eq!(kit.server.web()["operation"]["by"], "ada");
+}
+
+#[tokio::test]
+async fn a_follow_whose_extension_says_nothing_of_how_it_goes_is_told_and_can_be_stopped() {
+    let kit = Kit::acting(json!({
+        "patch": { "spec": { "size": 2 } },
+        "follow": { "done": "${false}" },
+    }))
+    .await;
+    let plan = kit.plan("act", &["web"], json!({})).await.unwrap();
+    let mut events = kit.start(&plan).await;
+    assert_eq!(running(&mut events).await, "Act: widget web");
+    kit.core.command_cancel(&kit.window, plan.id);
+    assert_eq!(
+        stopped(&mut events).await,
+        "Act: stopped following widget web; what was sent stands"
+    );
 }
 
 #[tokio::test]

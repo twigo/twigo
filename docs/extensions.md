@@ -383,7 +383,7 @@ A number stays a number, and a value that is one `${…}` takes the expression's
 ### How it ends
 
 Without `follow` an action is done as the API server takes the write.
-With it Twigo follows the object, or the new one, until `done` is true or `failed` is not empty, and meanwhile says what `running` gives, after the action's title and the object, as it says `failed`.
+With it Twigo follows the object, or the new one, until `done` is true or `failed` is not empty, and meanwhile says the action's title and the object, and after them what `running` gives, as it says `failed`.
 It has no time limit, since only you know how long it takes; the person can stop following, which leaves what was sent.
 
 It sees no `lists`, which stay as they were when the dialog opened, so one that waited for a list to change would never end.
