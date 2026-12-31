@@ -43,6 +43,8 @@ import { DWELL_MS } from "../Details";
 import { PODS } from "../kinds";
 import { parseListUri } from "../uri";
 
+vi.mock("../edit/YamlEditor", () => ({ default: () => <div /> }));
+
 withScreenSize(1280);
 
 beforeEach(() => {
