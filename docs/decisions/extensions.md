@@ -30,7 +30,8 @@ Those are facts to compute from objects the core has read already.
   - Every action asks in a dialog that shows what the dry run changes, and `destructive` only adds a name to type.
   - One that writes to `rbac.authorization.k8s.io`, `admissionregistration.k8s.io` or `apiregistration.k8s.io` takes a typed name whatever its author says of it.
   - What the dialog showed is what goes out, or nothing does ([decision](command-bus.md)).
-  - A patch holds no `apiVersion` or `kind`, of `metadata` only labels, annotations and finalizers, and `status` alone or not at all.
+  - A patch holds no `apiVersion` or `kind`, of `metadata` only labels and annotations, and `status` alone or not at all.
+    Finalizers are left out because a patch that takes the last one off an object being deleted deletes it for good, which no line of the dialog says.
   - Whatever it writes stands in the dialog: a new object's `metadata` holds only what an author writes there and not what is the server's to set.
   - None touches a Secret, or a ConfigMap that Helm keeps a release in before the write or after it, since Twigo shows a release only by its size.
   - None has an undo or a key binding from its file, and an agent gets none.

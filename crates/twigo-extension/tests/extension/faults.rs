@@ -278,7 +278,7 @@ fn inputs(inputs: &str) -> String {
 #[test]
 fn a_fault_of_an_action_says_where_it_is_and_what_is_wrong() {
     const METADATA: &str =
-        "a patch holds `labels`, `annotations` and `finalizers` of `metadata`, and nothing else";
+        "a patch holds `labels` and `annotations` of `metadata`, and nothing else";
     let cases = [
         (
             action("").replace("name: act", "name: my-act"),
@@ -338,6 +338,11 @@ fn a_fault_of_an_action_says_where_it_is_and_what_is_wrong() {
         (
             action("patch: { metadata: { labels: {}, ownerReferences: [] } }"),
             "patch.metadata.ownerReferences",
+            METADATA,
+        ),
+        (
+            action("patch: { metadata: { finalizers: [] } }"),
+            "patch.metadata.finalizers",
             METADATA,
         ),
         (
@@ -494,7 +499,12 @@ fn a_title_is_a_few_words_that_all_show_and_not_the_dialogs_own() {
         ),
         ("Sync\nnow", "holds `\\n`, a character that does not show"),
         (&long, "is longer than 60 characters"),
+        (
+            "\u{2800}",
+            "holds `\\u{2800}`, a character that does not show",
+        ),
         ("Cancel", "is what the dialog's other button says"),
+        ("Cancel…", "is what the dialog's other button says"),
         ("CANCEL ", "is what the dialog's other button says"),
     ] {
         for (yaml, at) in says(title) {
@@ -555,7 +565,6 @@ fn a_patch_that_can_change_nothing_is_a_fault() {
     }
     for patch in [
         "{ spec: { auto: {} } }",
-        "{ metadata: { finalizers: [] } }",
         "{ metadata: { labels: { a: null } } }",
         "{ metadata: \"${object.next}\" }",
     ] {

@@ -941,7 +941,11 @@ pinned: boolean,
 /**
  * Several objects can be given it at once.
  */
-many: boolean, writes: ActionWrites, };
+many: boolean, 
+/**
+ * It has a form to fill in.
+ */
+asks: boolean, writes: ActionWrites, };
 
 /**
  * What an extension's file came to.

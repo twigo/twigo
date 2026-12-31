@@ -134,6 +134,10 @@ pub struct Form {
     pub given: Given,
 }
 
+/// What is wrong with an action that gives another write each time for the same object.
+pub const UNSORTED: &str =
+    "comes out another way each time; a list made from a map has to be sorted";
+
 /// The one write of an action for one object.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Write {
@@ -141,6 +145,13 @@ pub struct Write {
     pub note: Option<String>,
     pub destructive: bool,
     answers: Vec<Answer>,
+}
+
+impl Write {
+    /// Whether both write the same and say the same of it.
+    pub fn is_as(&self, other: &Self) -> bool {
+        self.body == other.body && self.note == other.note && self.destructive == other.destructive
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -348,6 +359,11 @@ impl Kind {
 }
 
 impl Action {
+    /// Whether it has a form to fill in.
+    pub fn asks(&self) -> bool {
+        !self.inputs.is_empty()
+    }
+
     /// Whether it says how what it wrote goes on.
     pub fn follows(&self) -> bool {
         self.follow.is_some()
@@ -722,11 +738,11 @@ fn unpatchable(patch: &Json) -> Option<(String, &'static str)> {
 }
 
 pub(crate) const METADATA: &str =
-    "a patch holds `labels`, `annotations` and `finalizers` of `metadata`, and nothing else";
+    "a patch holds `labels` and `annotations` of `metadata`, and nothing else";
 
 /// Whether a patch may hold this field of `metadata`.
 pub(crate) fn patches_metadata(key: &str) -> bool {
-    matches!(key, "labels" | "annotations" | "finalizers")
+    matches!(key, "labels" | "annotations")
 }
 
 /// [`unpatchable`], of a computed new object. A name and a namespace that came out empty are none

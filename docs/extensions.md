@@ -289,8 +289,9 @@ actions:
 An action is one write that you declare and a person asks for: a `patch` of the object, or a `create` of one new object.
 Twigo opens a dialog with what you ask, sends the write to the API server as a dry run, shows what would change, and writes it once the person confirms.
 It always asks, and what it sends is what it showed.
-It sends nothing, and says so, where the object has changed by then so that your expressions would write something else or say another `note`, so that a `patch` would replace another value than it showed, or so that `when` does not hold.
+It sends nothing, and says so, where the object has changed by then so that your expressions would write something else, say another `note` or be `destructive` where they were not, so that a `patch` would replace another value than it showed or be merged into a map that was not there, or so that `when` does not hold.
 Any other change of the object is no hindrance, so keep a status that its controller writes often out of a `note`.
+For the same reason sort (`.sort()`) what comes from a map: one that comes out in another order each time is never sent.
 
 A person finds it in the object's row of actions, in the menu of a row of a list, in the command palette, and with `many` over the rows they marked.
 The object's page offers it only while `when` holds; a list does not read the object, so it offers every action of the kind, and the dialog says why one cannot be done.
@@ -364,7 +365,7 @@ Write `text: "yes"` with the quotes, since YAML reads a bare `yes`, `no`, `on`, 
 ### What it writes
 
 A `patch` is a [JSON merge patch](https://www.rfc-editor.org/rfc/rfc7386), as `kubectl patch --type=merge` sends it: a field is set, `null` removes one, a map is merged and a list is replaced whole.
-It never holds `apiVersion` or `kind`, and of `metadata` only `labels`, `annotations` and `finalizers`.
+It never holds `apiVersion` or `kind`, and of `metadata` only `labels` and `annotations`.
 `status` stands in a patch alone, and goes to the `/status` subresource where the cluster serves one for the kind.
 A patch that can change nothing, such as an empty one, is a fault.
 
@@ -372,6 +373,7 @@ A `create` has its `apiVersion` and `kind` written out, so that a person who rea
 Its `metadata` has a `name` or a `generateName`, and besides them only `namespace`, `labels`, `annotations`, `finalizers` and `ownerReferences`; one expression can give it whole.
 A name or a namespace that comes out empty is left out.
 Without a `namespace` it is in the object's own; the question names the one it goes to where that is another.
+Of a cluster-scoped kind a `namespace` is left out.
 
 The API server is asked to refuse a field it does not know, so a misspelt one fails in the dry run and is not dropped.
 A number stays a number, and a value that is one `${…}` takes the expression's type.
@@ -426,7 +428,7 @@ curl -H 'Accept: application/json;as=Table;v=v1;g=meta.k8s.io' http://127.0.0.1:
 
 `cargo run -p twigo-extension -- check <folder>` evaluates the extension over each and compares what it says with `expected/<name>.yaml`; `--update` writes those files.
 Of each action that can be done with the object they hold what it asks and what it writes.
-It fails on a fault of the file, on an expression that fails, on a difference, on a kind with a `health` or an `overview` that no example is of, and on an action that can be done with no example's object.
+It fails on a fault of the file, on an expression that fails, on an action that comes out another way when it is evaluated again, on a difference, on a kind with a `health` or an `overview` that no example is of, and on an action that can be done with no example's object.
 It does not evaluate a `follow`, which needs the object as the controller leaves it.
 
 ## Offering it in the store

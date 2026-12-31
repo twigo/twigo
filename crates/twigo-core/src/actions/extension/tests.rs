@@ -1,6 +1,7 @@
 //! The actions of an extension over a core and an API server that keeps what
 //! it is sent.
 
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use bytes::Bytes;
@@ -134,6 +135,18 @@ impl Server {
             (
                 "rbac.authorization.k8s.io",
                 vec![("rolebindings", "RoleBinding", true)],
+            ),
+            (
+                "admissionregistration.k8s.io",
+                vec![(
+                    "validatingwebhookconfigurations",
+                    "ValidatingWebhookConfiguration",
+                    false,
+                )],
+            ),
+            (
+                "apiregistration.k8s.io",
+                vec![("apiservices", "APIService", false)],
             ),
         ] {
             state.served.insert(
@@ -628,12 +641,6 @@ async fn a_patch_goes_out_only_over_what_it_was_shown_to_change() {
     let parts = json!({ "spec": { "parts": ["a"] } });
     for (patch, held, now, goes) in [
         (
-            json!({ "metadata": { "finalizers": [] } }),
-            json!({ "metadata": { "finalizers": ["a"] } }),
-            json!({ "metadata": { "finalizers": ["a", "keep-the-volume"] } }),
-            false,
-        ),
-        (
             parts.clone(),
             json!({ "spec": { "parts": ["a", "b"] } }),
             json!({ "spec": { "parts": ["a", "b", "c", "d"] } }),
@@ -726,6 +733,22 @@ async fn a_write_and_what_is_said_of_it_hold_as_it_goes_out() {
         );
         assert_eq!(kit.server.sent(), [], "{case}");
     }
+}
+
+#[tokio::test]
+async fn a_write_that_never_comes_out_the_same_is_laid_to_its_extension() {
+    let tags: HashMap<String, usize> = (0..20).map(|tag| (format!("t{tag}"), tag)).collect();
+    let kit = Kit::acting(json!({
+        "patch": { "spec": { "paused": true } },
+        "note": "${object.spec.tags.map(tag, tag).join(', ')}",
+    }))
+    .await;
+    kit.server
+        .widget("web", json!({ "spec": { "tags": tags } }));
+    let plan = kit.plan("act", &["web"], json!({})).await.unwrap();
+    kit.server.taken();
+    assert_eq!(code(kit.run(&plan).await), ErrorCode::ExtensionsFailed);
+    assert_eq!(kit.server.sent(), []);
 }
 
 #[tokio::test]
@@ -1010,6 +1033,22 @@ async fn a_write_of_a_helm_release_is_refused_and_one_of_an_applied_copy_is_show
         assert_eq!(refused, ErrorCode::ActionUnsupportedKind, "{name}");
     }
 
+    let backup = json!({
+        "group": "", "kind": "ConfigMap", "resource": "configmaps", "versions": ["v1"],
+        "actions": [{ "name": "act", "title": "Act", "create": {
+            "apiVersion": "example.com/v1", "kind": "WidgetBackup", "metadata": { "name": "web" },
+        } }],
+    });
+    let kit = Kit::of(
+        server.clone(),
+        Some(Environment::Local),
+        &format!("- {backup}"),
+    )
+    .await;
+    let map = target("", "configmaps", Some("shop"), "release");
+    let asked = kit.request_on("act", vec![map], json!({}));
+    kit.ask(asked).await.unwrap();
+
     let copy = "kubectl.kubernetes.io/last-applied-configuration";
     let annotated = json!({ "metadata": { "annotations": { copy: "all of it" } } });
     let plan = ask("notes", annotated).await.unwrap();
@@ -1087,6 +1126,20 @@ async fn a_new_object_elsewhere_says_where() {
 }
 
 #[tokio::test]
+async fn a_new_object_that_is_in_no_namespace_names_none() {
+    let kit = Kit::acting(json!({ "create": {
+        "apiVersion": "example.com/v1",
+        "kind": "Fleet",
+        "metadata": { "name": "all", "namespace": "vault" },
+    } }))
+    .await;
+    let plan = kit.plan("act", &["web"], json!({})).await.unwrap();
+    assert_eq!(plan.question, "Act: widget web in shop on kind-a");
+    let body = &kit.server.taken()[0].body;
+    assert_eq!(body["metadata"], json!({ "name": "all" }));
+}
+
+#[tokio::test]
 async fn a_computed_namespace_is_one_that_a_server_can_have() {
     for namespace in ["n".repeat(66_000), "a/b".to_owned(), "Shop".to_owned()] {
         let kit = Kit::acting(json!({ "create": {
@@ -1107,20 +1160,30 @@ async fn a_computed_namespace_is_one_that_a_server_can_have() {
 
 #[tokio::test]
 async fn a_grant_takes_a_typed_name_whatever_its_extension_says() {
-    let subjects = json!([{ "kind": "User", "name": "bob" }]);
-    let binding = json!({
-        "apiVersion": "rbac.authorization.k8s.io/v1",
-        "kind": "RoleBinding",
-        "metadata": { "name": "bob" },
-        "subjects": subjects,
-    });
-    let made = Kit::acting(json!({ "create": binding, "destructive": false })).await;
-    let plan = made.plan("act", &["web"], json!({})).await.unwrap();
     let typed = |text: &str| Friction::Typed {
         text: text.to_owned(),
     };
-    assert_eq!((plan.friction, plan.destructive), (typed("web"), true));
+    for (group, kind) in [
+        ("rbac.authorization.k8s.io", "RoleBinding"),
+        (
+            "admissionregistration.k8s.io",
+            "ValidatingWebhookConfiguration",
+        ),
+        ("apiregistration.k8s.io", "APIService"),
+    ] {
+        let made = json!({
+            "apiVersion": format!("{group}/v1"), "kind": kind, "metadata": { "name": "bob" },
+        });
+        let kit = Kit::acting(json!({ "create": made, "destructive": false })).await;
+        let plan = kit.plan("act", &["web"], json!({})).await.unwrap();
+        assert_eq!(
+            (plan.friction, plan.destructive),
+            (typed("web"), true),
+            "{group}"
+        );
+    }
 
+    let subjects = json!([{ "kind": "User", "name": "bob" }]);
     let kind = json!({
         "group": "rbac.authorization.k8s.io", "kind": "RoleBinding",
         "resource": "rolebindings", "versions": ["v1"],

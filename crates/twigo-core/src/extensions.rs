@@ -428,6 +428,7 @@ fn about(extension: &Extension) -> ExtensionAbout {
                 icon: action.icon,
                 pinned: action.pinned,
                 many: action.many,
+                asks: action.asks(),
                 writes: action.writes.clone(),
             })
             .collect(),

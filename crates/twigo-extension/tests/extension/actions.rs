@@ -398,13 +398,17 @@ fn a_computed_patch_is_held_to_the_metadata_it_may_change() {
     let kind = widget(
         "actions:\n  - name: act\n    title: Act\n    patch: { metadata: \"${object.next}\" }",
     );
-    let labels = json!({"next": {"labels": {"a": "b"}, "annotations": null, "finalizers": []}});
+    let labels = json!({"next": {"labels": {"a": "b"}, "annotations": null}});
     assert_eq!(
         patch(&kind, &labels, &Given::new()),
         json!({"metadata": labels["next"]})
     );
     for (next, at) in [
         (json!({"name": "other"}), "actions[0].patch.metadata.name"),
+        (
+            json!({"finalizers": []}),
+            "actions[0].patch.metadata.finalizers",
+        ),
         (json!(null), "actions[0].patch.metadata"),
     ] {
         let unwritten = write(&kind, "act", &json!({"next": next}), &Given::new());

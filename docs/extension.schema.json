@@ -73,7 +73,7 @@
         },
         "patch": {
           "additionalProperties": true,
-          "description": "What changes in the object, as a merge patch: a field of it is set, `null` removes it, a\nmap is merged and a list replaced whole. Of `metadata` it holds `labels`, `annotations`\nand `finalizers` alone, and `status` stands in it alone or not at all. It changes\nsomething.",
+          "description": "What changes in the object, as a merge patch: a field of it is set, `null` removes it, a\nmap is merged and a list replaced whole. Of `metadata` it holds `labels` and `annotations`\nalone, and `status` stands in it alone or not at all. It changes something.",
           "type": ["object", "null"]
         },
         "pinned": {

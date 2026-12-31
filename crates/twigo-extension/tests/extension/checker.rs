@@ -143,6 +143,30 @@ fn what_an_example_gives_an_action_is_held_to_it() {
 }
 
 #[test]
+fn an_action_that_never_comes_out_the_same_fails_the_check() {
+    let folder = widgets();
+    let labels = (0..20).fold("    labels:\n".to_owned(), |labels, label| {
+        format!("{labels}      l{label}: x\n")
+    });
+    change(
+        folder.path(),
+        "examples/degraded.yaml",
+        "    labels:\n",
+        &labels,
+    );
+    change(
+        folder.path(),
+        "extension.yaml",
+        "The gadgets of zone ${inputs.zone} go one after the other.",
+        "${object.metadata.labels.map(l, l).join(', ')}",
+    );
+    assert_eq!(
+        check::folder(folder.path(), true)[0],
+        "examples/degraded.yaml: actions.repair: comes out another way each time; a list made from a map has to be sorted"
+    );
+}
+
+#[test]
 fn an_update_writes_what_then_holds() {
     let folder = widgets();
     fs::remove_dir_all(folder.path().join("expected")).unwrap();

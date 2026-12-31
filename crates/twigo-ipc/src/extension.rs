@@ -86,6 +86,8 @@ pub struct ExtensionAction {
     pub pinned: bool,
     /// Several objects can be given it at once.
     pub many: bool,
+    /// It has a form to fill in.
+    pub asks: bool,
     pub writes: ActionWrites,
 }
 

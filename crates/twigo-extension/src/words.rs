@@ -6,10 +6,11 @@ use std::sync::LazyLock;
 
 use regex::{Captures, Regex};
 
-/// A control, a break of the line, and what Unicode says shows as nothing or turns the order of
-/// what stands beside it: the bidirectional and the zero-width characters are among these.
+/// A control, a break of the line, the blank of Braille, and what Unicode says shows as nothing or
+/// turns the order of what stands beside it: the bidirectional and the zero-width characters are
+/// among these.
 static HIDDEN: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]")
+    Regex::new(r"[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\x{2800}]")
         .expect("a class of characters")
 });
 
@@ -29,7 +30,8 @@ pub(crate) fn title(title: &str) -> Result<(), String> {
     if title.chars().count() > TITLE {
         return Err(format!("is longer than {TITLE} characters"));
     }
-    if words.eq_ignore_ascii_case("cancel") {
+    let bare = words.trim_end_matches(['.', '…']);
+    if bare.eq_ignore_ascii_case("cancel") {
         return Err("is what the dialog's other button says".to_owned());
     }
     Ok(())

@@ -120,9 +120,8 @@ pub(crate) struct Action {
     #[schemars(schema_with = "flag")]
     pub destructive: Option<Json>,
     /// What changes in the object, as a merge patch: a field of it is set, `null` removes it, a
-    /// map is merged and a list replaced whole. Of `metadata` it holds `labels`, `annotations`
-    /// and `finalizers` alone, and `status` stands in it alone or not at all. It changes
-    /// something.
+    /// map is merged and a list replaced whole. Of `metadata` it holds `labels` and `annotations`
+    /// alone, and `status` stands in it alone or not at all. It changes something.
     pub patch: Option<BTreeMap<String, Json>>,
     /// The new object, with its `apiVersion` and `kind` written out. Its `metadata` has a `name` or
     /// a `generateName`, and else only `namespace`, `labels`, `annotations`, `finalizers` and

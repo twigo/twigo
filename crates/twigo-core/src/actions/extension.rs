@@ -483,6 +483,9 @@ impl Goes {
                     made["metadata"]["namespace"] = json!(namespace);
                     Scope::Namespace(namespace)
                 } else {
+                    if let Some(metadata) = made["metadata"].as_object_mut() {
+                        metadata.remove("namespace");
+                    }
                     Scope::Cluster
                 };
                 Ok((Method::POST, resource.path(&scope), made))
@@ -499,6 +502,7 @@ struct Each {
     what: String,
     /// The object's, as planned.
     uid: String,
+    version: Value,
     lists: Arc<Lists>,
     write: Arc<Write>,
     method: Method,
@@ -841,6 +845,7 @@ async fn weigh(
         let each = Each {
             what: what.clone(),
             uid: uid(&object, &target.name).map_err(refused)?,
+            version: object["metadata"]["resourceVersion"].clone(),
             target: target.clone(),
             lists: Arc::clone(&lists),
             replaced: replaced(&object, &write.body),
@@ -864,7 +869,7 @@ async fn weigh(
             }
             Err(error) => return Err(refused(not_taken(act.title(), &error))),
         };
-        if holds_helm_release(&object) || holds_helm_release(&result) {
+        if (patches && holds_helm_release(&object)) || holds_helm_release(&result) {
             return Err(refused(IpcError::new(
                 ErrorCode::ActionUnsupportedKind,
                 "Twigo shows a Helm release only by its size, so no extension's action writes one",

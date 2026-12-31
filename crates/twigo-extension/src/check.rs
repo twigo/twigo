@@ -18,10 +18,16 @@ use twigo_kinds::split_api_version;
 use crate::action::Action;
 use crate::index::{Entry, Example, Index};
 use crate::read::version;
-use crate::{Extension, Given, Kind, Page, Reader, Sight, Unwritten, User, Written as Write};
+use crate::{
+    Extension, Given, Kind, Page, Reader, Sight, UNSORTED, Unwritten, User, Written as Write,
+};
 
 const FILE: &str = "extension.yaml";
 const ICON: &str = "icon.svg";
+
+/// How often an action is evaluated over an example: a map of two keys comes out in the same order
+/// each time once in 500 examples.
+const TRIES: usize = 10;
 
 /// An example as its file is written, where a key it does not have is a slip, which the index's
 /// reader passes over.
@@ -390,23 +396,25 @@ fn action(
             return Err(vec![format!("reads `{name}`, so the example needs one")]);
         }
     }
-    let write = kind
-        .write(action, sight, &form.given)
-        .map_err(|unwritten| match unwritten {
-            Unwritten::NotOffered => vec!["cannot be done with this object".to_owned()],
-            Unwritten::Unanswered { title, problem } => vec![format!(
-                "\"{title}\" {}",
-                problem
-                    .as_deref()
-                    .unwrap_or("has to be filled in, as the example's `actions` can")
-            )],
-            Unwritten::Faults(faults) => faults.iter().map(ToString::to_string).collect(),
-        })?;
+    let write = || kind.write(action, sight, &form.given);
+    let first = write().map_err(|unwritten| match unwritten {
+        Unwritten::NotOffered => vec!["cannot be done with this object".to_owned()],
+        Unwritten::Unanswered { title, problem } => vec![format!(
+            "\"{title}\" {}",
+            problem
+                .as_deref()
+                .unwrap_or("has to be filled in, as the example's `actions` can")
+        )],
+        Unwritten::Faults(faults) => faults.iter().map(ToString::to_string).collect(),
+    })?;
+    if !(1..TRIES).all(|_| write().is_ok_and(|again| again.is_as(&first))) {
+        return Err(vec![UNSORTED.to_owned()]);
+    }
     Ok(Some(SaidAction {
         form: form.inputs,
-        note: write.note,
-        destructive: write.destructive,
-        write: write.body,
+        note: first.note,
+        destructive: first.destructive,
+        write: first.body,
     }))
 }
 

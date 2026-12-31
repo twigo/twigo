@@ -25,7 +25,7 @@ mod words;
 
 use std::sync::Arc;
 
-pub use action::{Action, Form, Given, Progress, Sight, Unwritten, User, Write, Written};
+pub use action::{Action, Form, Given, Progress, Sight, UNSORTED, Unwritten, User, Write, Written};
 pub use fault::Fault;
 pub use kind::{HealthFault, HealthRule, Kind, Needs, Read, Reader};
 pub use page::{

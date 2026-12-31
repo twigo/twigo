@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use futures::future::join_all;
 use serde_json::Value;
 use twigo_cache::hub::Hub;
-use twigo_extension::{Fault, Progress as Going, Unwritten};
+use twigo_extension::{Fault, Progress as Going, UNSORTED, Unwritten};
 use twigo_ipc::{ActionWrites, ErrorCode, IpcError};
 use twigo_kube::client::Clients;
 
@@ -213,11 +213,17 @@ impl Run {
         let object = Arc::new(object);
         let planned = &each.write;
         let why = match self.act.write(&object, &each.lists).await {
-            Ok(write)
-                if write.body != planned.body
-                    || write.note != planned.note
-                    || write.destructive != planned.destructive =>
-            {
+            Ok(write) if !write.is_as(planned) => {
+                if object["metadata"]["resourceVersion"] == each.version {
+                    let title = &self.act.kind.extension_title;
+                    return Err(IpcError::new(
+                        ErrorCode::ExtensionsFailed,
+                        format!(
+                            "The {title} extension failed on {}, so Twigo {nothing}: what it writes {UNSORTED}",
+                            each.what
+                        ),
+                    ));
+                }
                 "the write would be another now".to_owned()
             }
             Ok(write) if replaced(&object, &write.body) != each.replaced => {
