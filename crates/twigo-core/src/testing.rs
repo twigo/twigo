@@ -4,8 +4,8 @@
 //! [`typed`], which reads what an agent's call answered as its type, and the
 //! arguments of an agent's `diff` and the apply of its draft, [`update`],
 //! [`create`] and [`applying`], with [`proposed`], which reads the drafts the
-//! audit log says a person applied, and [`until`] and [`next`], which wait
-//! for what a test follows.
+//! audit log says a person applied, [`drawn`], which writes the lines of a
+//! diff, and [`until`] and [`next`], which wait for what a test follows.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -23,7 +23,7 @@ use tokio::sync::{Notify, mpsc, watch};
 use twigo_cache::fake::{Fake, Group};
 use twigo_env::{ShellEnv, Status};
 use twigo_ipc::mcp::{DiffAction, DiffArgs};
-use twigo_ipc::{ApplyRequest, DraftId, DraftOpened, Environment, IpcError};
+use twigo_ipc::{ApplyRequest, ChangedLine, DraftId, DraftOpened, Environment, IpcError, LineMark};
 use twigo_keyboard::LayoutWatch;
 use twigo_kube::client::{Clients, Pipe};
 use twigo_policy::ClusterDigest;
@@ -706,6 +706,21 @@ pub fn audited(dir: &Path, event: &str) -> Vec<Value> {
         .lines()
         .map(|line| serde_json::from_str::<Value>(line).expect("a line of the audit log is JSON"))
         .filter(|line| line["event"] == event)
+        .collect()
+}
+
+/// Each of `lines` behind its mark: a space, `-` or `+`.
+pub fn drawn(lines: &[ChangedLine]) -> Vec<String> {
+    lines
+        .iter()
+        .map(|line| {
+            let mark = match line.mark {
+                LineMark::Kept => ' ',
+                LineMark::Removed => '-',
+                LineMark::Added => '+',
+            };
+            format!("{mark} {}", line.text)
+        })
         .collect()
 }
 

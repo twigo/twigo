@@ -9,10 +9,8 @@ use k8s_openapi::apiextensions_apiserver::pkg::apis::apiextensions::v1::CustomRe
 use kube::Api;
 use kube::api::{DeleteParams, PostParams};
 use serde_json::{Value, json};
-use twigo_core::{Core, Window};
-use twigo_ipc::{
-    ActionRef, ActionRequest, ErrorCode, IpcError, LineMark, OperationEvent, Plan, PlanRequest,
-};
+use twigo_core::{Core, Window, testing};
+use twigo_ipc::{ActionRef, ActionRequest, ErrorCode, IpcError, OperationEvent, Plan, PlanRequest};
 use twigo_kube::testing::unique;
 
 use super::apply::{merge_patch, post, read};
@@ -145,18 +143,7 @@ fn install(dir: &Path, group: &str) {
 
 fn drawn(plan: &Plan) -> Vec<String> {
     let changes = &plan.dry_run.as_ref().expect("a dry run").changes;
-    changes[0]
-        .lines
-        .iter()
-        .map(|line| {
-            let mark = match line.mark {
-                LineMark::Kept => ' ',
-                LineMark::Removed => '-',
-                LineMark::Added => '+',
-            };
-            format!("{mark} {}", line.text)
-        })
-        .collect()
+    testing::drawn(&changes[0].lines)
 }
 
 fn done(text: &str) -> OperationEvent {

@@ -12,7 +12,7 @@ use tokio::sync::mpsc::UnboundedReceiver;
 use twigo_cache::fake::{Fake, Group};
 use twigo_ipc::{
     ActionForm, ActionRef, ActionRequest, Environment, ErrorCode, Execute, FormField, Friction,
-    Gvr, IpcError, LineMark, OperationEvent, Plan, PlanChange, PlanRequest, ResourceRef,
+    Gvr, IpcError, OperationEvent, Plan, PlanChange, PlanRequest, ResourceRef,
 };
 use twigo_kube::client::Pipe;
 
@@ -482,18 +482,7 @@ fn changes(plan: &Plan) -> &[PlanChange] {
 }
 
 fn drawn(change: &PlanChange) -> Vec<String> {
-    change
-        .lines
-        .iter()
-        .map(|line| {
-            let mark = match line.mark {
-                LineMark::Kept => ' ',
-                LineMark::Removed => '-',
-                LineMark::Added => '+',
-            };
-            format!("{mark} {}", line.text)
-        })
-        .collect()
+    testing::drawn(&change.lines)
 }
 
 fn code<T: std::fmt::Debug>(result: Result<T, IpcError>) -> ErrorCode {

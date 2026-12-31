@@ -163,17 +163,8 @@ mod tests {
     use super::*;
 
     fn drawn(live: &Value, result: &Value) -> String {
-        changed(live, result)
-            .iter()
-            .map(|line| {
-                let mark = match line.mark {
-                    LineMark::Kept => ' ',
-                    LineMark::Removed => '-',
-                    LineMark::Added => '+',
-                };
-                format!("{mark} {}\n", line.text)
-            })
-            .collect()
+        let lines = crate::testing::drawn(&changed(live, result));
+        lines.iter().map(|line| format!("{line}\n")).collect()
     }
 
     #[test]
