@@ -28,7 +28,7 @@ Those are facts to compute from objects the core has read already.
 - **What a person can do is declared too** (`actions`, 2026-12-31): one write, computed by expressions, a merge patch of the object or one new object of a kind written out in the file.
   The core plans it with the API server's dry run, asks, sends and follows it.
   - Every action asks in a dialog that shows what the dry run changes, and `destructive` only adds a name to type.
-  - One that writes to `rbac.authorization.k8s.io`, `admissionregistration.k8s.io` or `apiregistration.k8s.io` takes a typed name whatever its author says of it.
+  - One that writes to `rbac.authorization.k8s.io`, `admissionregistration.k8s.io`, `apiextensions.k8s.io` or `apiregistration.k8s.io` takes a typed name whatever its author says of it.
   - What the dialog showed is what goes out, or nothing does ([decision](command-bus.md)).
   - A patch holds no `apiVersion` or `kind`, of `metadata` only labels and annotations, and `status` alone or not at all.
     Finalizers are left out because a patch that takes the last one off an object being deleted deletes it for good, which no line of the dialog says.
@@ -57,8 +57,8 @@ Those are facts to compute from objects the core has read already.
 - **It always asks because its words are an author's.**
   Twigo knows what its own scale or restart does and can let it go at once with an undo; of an extension's it knows only what the server makes of the write.
 - **A grant takes a typed name because its lines do not say what it opens.**
-  A role binding, a webhook or an API service is a few harmless lines, and what follows from it is what someone else may do, or which server sees and answers other requests, long after the action is done.
-  The three groups are Kubernetes' own, so the rule is the core's and speaks of no extension.
+  A role binding, a webhook, a kind with a conversion of its own or an API service is a few harmless lines, and what follows from it is what someone else may do, or which server sees and answers other requests, long after the action is done.
+  The groups are Kubernetes' own, so the rule is the core's and speaks of no extension.
 - **`when` is asked of the object, not of a list's row**, which holds only what the server prints, so an object's page says which actions hold now, and a list offers each and the form says where one does not.
 - **CEL is Kubernetes's own expression language**, in CRD validation rules and admission policies, so an operator's author knows it already, and it always ends.
 - **Every place it says something is the core's already**: the health rule of a list, the needs and sections of a describer, the rows of the side bar.
@@ -68,9 +68,12 @@ Those are facts to compute from objects the core has read already.
 
 - An author cannot do what the core has no contribution for: a tool's own API, a relation that no owner reference says, a drawing that is none of the page's blocks.
   A second key beside `kinds` could still bring code later without changing any extension written before.
-- `cel` 0.16.1 bounds an expression's time and iterations, not its memory: a page whose variables double a string 30 times was stopped at the 29th by the page's 100 ms, with a peak footprint of 1.08 GB (a release build, an Apple M4 Max, 2026-12-26).
+- `cel` 0.16.1 bounds an expression's time and iterations, not its memory, and nothing stops an expression with no iteration once it runs: a page whose variables each hold the one before four times was stopped at the tenth by the page's 100 ms, after 0.4 s and with 4.66 GB resident (a test build, an Apple M4 Max, 2026-12-31).
   Such a file can slow Twigo down or end it while its object is open, and can do nothing else.
+  What an action computes takes turns, one object after another, so marked rows do not add to it.
 - An action cannot call a product's API, write two objects, or ask for something to be looked up while the person types; and a file that is there can offer a person a write that is wrong for their cluster, which the dialog's dry run, the friction and the context's mode stand before.
+- A title can say another thing than the action does, or look like `Cancel` in letters of another alphabet: the rule on that word only keeps an honest author's from saying what the dialog's other button says.
+  What stands before such a file is the store's review, and the lines of the write in the dialog.
 - A follow trusts its author's `done`: one that is true too early ends the run too early, and one that is never true goes on until the person stops it.
 - The run holds the plan's lists as they were read, so it does not see another object that changed between the dialog and the write, and a follow, which would wait for one in vain, reads none.
 - A `note` that quotes a status its controller keeps writing costs the person a refusal, since what they confirmed has to hold as the write goes out.

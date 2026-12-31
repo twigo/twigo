@@ -2,9 +2,12 @@
 //! it is sent.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use bytes::Bytes;
+use futures::future::join_all;
 use http::{Method, Request, Response, StatusCode};
 use http_body_util::{BodyExt, Full};
 use serde_json::{Value, json};
@@ -16,6 +19,7 @@ use twigo_ipc::{
 };
 use twigo_kube::client::Pipe;
 
+use super::computed;
 use super::run::is_since;
 use crate::Started;
 use crate::testing::{self, TestCore, next, until};
@@ -141,6 +145,14 @@ impl Server {
                 vec![(
                     "validatingwebhookconfigurations",
                     "ValidatingWebhookConfiguration",
+                    false,
+                )],
+            ),
+            (
+                "apiextensions.k8s.io",
+                vec![(
+                    "customresourcedefinitions",
+                    "CustomResourceDefinition",
                     false,
                 )],
             ),
@@ -1179,6 +1191,21 @@ async fn a_computed_namespace_is_one_that_a_server_can_have() {
 }
 
 #[tokio::test]
+async fn what_an_action_computes_is_computed_one_object_at_a_time() {
+    let (at_once, most) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+    join_all((0..8).map(|_| {
+        let (at_once, most) = (Arc::clone(&at_once), Arc::clone(&most));
+        computed(move || {
+            most.fetch_max(at_once.fetch_add(1, SeqCst) + 1, SeqCst);
+            std::thread::sleep(Duration::from_millis(5));
+            at_once.fetch_sub(1, SeqCst);
+        })
+    }))
+    .await;
+    assert_eq!(most.load(SeqCst), 1);
+}
+
+#[tokio::test]
 async fn a_grant_takes_a_typed_name_whatever_its_extension_says() {
     let typed = |text: &str| Friction::Typed {
         text: text.to_owned(),
@@ -1189,6 +1216,7 @@ async fn a_grant_takes_a_typed_name_whatever_its_extension_says() {
             "admissionregistration.k8s.io",
             "ValidatingWebhookConfiguration",
         ),
+        ("apiextensions.k8s.io", "CustomResourceDefinition"),
         ("apiregistration.k8s.io", "APIService"),
     ] {
         let made = json!({

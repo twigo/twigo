@@ -20,8 +20,7 @@ const TITLE: usize = 60;
 
 /// Holds a title that the file writes out to what a button can say.
 pub(crate) fn title(title: &str) -> Result<(), String> {
-    let words = title.trim();
-    if words.is_empty() {
+    if title.trim().is_empty() {
         return Err("is empty".to_owned());
     }
     if let Some(hidden) = HIDDEN.find(title) {
@@ -31,8 +30,8 @@ pub(crate) fn title(title: &str) -> Result<(), String> {
     if title.chars().count() > TITLE {
         return Err(format!("is longer than {TITLE} characters"));
     }
-    let bare = words.trim_end_matches(['.', '…', ' ']);
-    if bare.eq_ignore_ascii_case("cancel") {
+    let letters: String = title.chars().filter(|c| c.is_alphanumeric()).collect();
+    if letters.eq_ignore_ascii_case("cancel") {
         return Err("is what the dialog's other button says".to_owned());
     }
     Ok(())

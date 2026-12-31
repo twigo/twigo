@@ -20,6 +20,7 @@ use k8s_openapi::api::authentication::v1::SelfSubjectReview;
 use kube::Api;
 use kube::api::PostParams;
 use serde_json::{Value, json};
+use tokio::sync::Semaphore;
 use twigo_apply::apply::FIELD_MANAGER;
 use twigo_describe::Need;
 use twigo_extension::{Action, Fault, Given, Kind, Needs, Sight, Unwritten, User, Write, Written};
@@ -56,11 +57,26 @@ const LINES: usize = 5;
 
 /// The groups whose objects grant rights, or have another server see and
 /// answer what the cluster is asked: a write to one takes a typed name.
-const GUARDED: [&str; 3] = [
+const GUARDED: [&str; 4] = [
     "rbac.authorization.k8s.io",
     "admissionregistration.k8s.io",
+    "apiextensions.k8s.io",
     "apiregistration.k8s.io",
 ];
+
+/// Taken for each computation of an action, since nothing bounds the memory
+/// that one holds and an action can be of any number of objects.
+static TURN: Semaphore = Semaphore::const_new(1);
+
+/// What `job` computes by an action's expressions, off the async workers.
+async fn computed<T: Send + 'static>(job: impl FnOnce() -> T + Send + 'static) -> T {
+    let turn = TURN.acquire().await.expect("nothing closes it");
+    twigo_panic::blocking(move || {
+        let _turn = turn;
+        job()
+    })
+    .await
+}
 
 /// The lists an expression sees beside an object, by the names it reads them
 /// under.
@@ -101,14 +117,14 @@ impl Act {
         }
     }
 
-    /// What it writes for `object`, off the async workers.
+    /// What it writes for `object`.
     async fn write(
         self: &Arc<Self>,
         object: &Arc<Value>,
         lists: &Arc<Lists>,
     ) -> Result<Write, Unwritten> {
         let (act, object, lists) = (Arc::clone(self), Arc::clone(object), Arc::clone(lists));
-        twigo_panic::blocking(move || {
+        computed(move || {
             let lists = by_name(&lists);
             let sight = act.sight(&object, &lists);
             act.kind.write(act.action(), &sight, &act.given)
@@ -262,9 +278,9 @@ impl Seen {
         })
     }
 
-    /// What the action asks for them, off the async workers.
+    /// What the action asks for them.
     async fn form(self) -> (Self, twigo_extension::Form) {
-        twigo_panic::blocking(move || {
+        computed(move || {
             let form = {
                 let lists: Vec<_> = self.lists.iter().map(|lists| by_name(lists)).collect();
                 let sights: Vec<Sight<'_>> = self

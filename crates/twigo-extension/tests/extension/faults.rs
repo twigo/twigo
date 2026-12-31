@@ -499,9 +499,8 @@ fn a_title_is_a_few_words_that_all_show_and_not_the_dialogs_own() {
             "holds `\\u{2800}`, a character that does not show",
         ),
         ("Cancel", "is what the dialog's other button says"),
-        ("Cancel…", "is what the dialog's other button says"),
-        ("Cancel …", "is what the dialog's other button says"),
-        ("CANCEL ", "is what the dialog's other button says"),
+        ("CANCEL …", "is what the dialog's other button says"),
+        ("✕ Cancel\u{a0}!", "is what the dialog's other button says"),
     ] {
         for (yaml, at) in says(title) {
             let fault = read(&yaml).expect_err(&yaml);

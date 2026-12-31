@@ -320,7 +320,7 @@ Each has a `name`, a `title` and one of `patch` and `create`; the rest is option
 A title that you write out, of an action, an input, an option or a table's row, has 60 characters at most, all of which show, and is not `Cancel`, which the dialog's other button says.
 A character that does not show, such as one that turns the direction of the text, reads as its escape, `\u{202e}`, in the words you compute and in what the dialog says would change, and as JSON's own, `\u202e`, in the kubectl line.
 
-An action that writes to `rbac.authorization.k8s.io`, `admissionregistration.k8s.io` or `apiregistration.k8s.io` asks for a typed name as a `destructive` one does, whatever you say of it: it grants rights, or has another server see and answer what the cluster is asked.
+An action that writes to `rbac.authorization.k8s.io`, `admissionregistration.k8s.io`, `apiextensions.k8s.io` or `apiregistration.k8s.io` asks for a typed name as a `destructive` one does, whatever you say of it: it grants rights, or has another server see and answer what the cluster is asked.
 
 With `many` the person fills in one form and confirms once, and your expressions are computed for each object.
 One whose `when` is false is left out and named, and one whose write fails leaves the others sent.

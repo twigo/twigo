@@ -14,7 +14,7 @@ use twigo_kube::client::Clients;
 use super::super::{
     AsOf, Check, Found, Target, counted, find, get, kind_words, same, sentence, write_as_of,
 };
-use super::{Act, Each, Goes, kept_changing, not_taken, replaced, strictly};
+use super::{Act, Each, Goes, computed, kept_changing, not_taken, replaced, strictly};
 use crate::bus::{Finished, Progress, RunCx};
 
 pub(super) struct Run {
@@ -327,7 +327,7 @@ impl Run {
         let (act, object) = (Arc::clone(&self.act), Arc::clone(&sent.object));
         let write = Arc::clone(&sent.each.write);
         let creates = matches!(self.goes, Goes::Create(_));
-        let going = twigo_panic::blocking(move || {
+        let going = computed(move || {
             // No follow reads one, since they stay as the plan read them.
             let lists = HashMap::new();
             let (object, created) = if creates {
