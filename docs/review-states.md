@@ -1119,7 +1119,7 @@ Stop the browser mode's command and start it again as `TWIGO_DEVHOST_SEED=$TWIGO
 
 Open the cluster `$base`, click `My widgets` in the side bar and `anvil` in the list: its details have `Move…` before `More`.
 `Move…` asks what the context is, which a fresh host does not know: answer `Development`.
-The dialog says `Move: widget anvil in review-rbac on kind-twigo-review`, has `Address` and `Wipe` on the left, `Writes to Widget anvil` with `+ moving: true` and `+ wipe: false` on the right, and the kubectl command under them.
+The dialog says `Move: widget anvil in review-rbac on kind-twigo-review`, has `Address` and `Wipe` on the left, `Writes to Widget anvil 2 lines` with `+ moving: true` and `+ wipe: false` on the right, and the kubectl command under them.
 Turn `Wipe` on: `+ wipe: true`, `Its gadgets are lost.` and `Type anvil to confirm` come, and `Move` waits for the name.
 Press `Escape`, open `Addresses`, and from the `…` of its row `anvil:81` choose `Move Here…`: the same dialog with `Address` `anvil:81`, and `- address: anvil:80` and `+ address: anvil:81` among its lines.
 `Move` runs it: the bottom of the side bar says `Waiting for the controller` and `Move…` leaves the details, until `k patch widgets.review.example.com anvil -n review-rbac --type=merge -p '{"spec":{"moving":null}}'` brings the toast `Move: widget anvil finished` and the button back.

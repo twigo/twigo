@@ -103,6 +103,8 @@
   /* Hairlines in alpha tiers. */
   --border-subtle: oklch(0 0 0 / 4%);
   --canvas-dot: oklch(0 0 0 / 15%);
+  /* Lies at the edge of a scroller behind which there is more. */
+  --scroll-shade: oklch(0 0 0 / 20%);
 
   /* The shell carries the tab strips, the window's top row among them.
      The side bar and the panel share its tone; the editor is the one
@@ -240,6 +242,8 @@
 
   --border-subtle: oklch(1 0 0 / 5%);
   --canvas-dot: oklch(1 0 0 / 13%);
+  /* A dark shade does not show on the editor. */
+  --scroll-shade: oklch(1 0 0 / 18%);
 
   --sidebar: oklch(0.218 0.008 250);
   --sidebar-border: oklch(1 0 0 / 8%);

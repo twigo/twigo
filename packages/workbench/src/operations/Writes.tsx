@@ -9,6 +9,8 @@ import { canUnlock, UNLOCK } from "./unlock";
 const SLOW_MS = 300;
 /** How many of several objects show their lines open. */
 const OPEN = 3;
+/** How deep a line's own indent still sets where it goes on, in characters: the box keeps room for its text. */
+const DEEPEST = 24;
 
 const SIGN: Readonly<Record<LineMark, string>> = {
   added: "+",
@@ -142,16 +144,25 @@ function Changes({
   warnings: readonly string[];
 }) {
   const title = useId();
+  const count = changes
+    .flatMap(({ lines }) => lines)
+    .filter(({ mark }) => mark !== "kept").length;
   return (
     <section aria-labelledby={title} className="grid min-w-0 gap-1">
-      <h3 id={title} className="text-2xs font-semibold text-support">
-        {heading(changes)}
+      <h3
+        id={title}
+        className="text-2xs font-semibold text-support wrap-anywhere"
+      >
+        {heading(changes)}{" "}
+        <span className="font-normal tabular-nums text-quiet">
+          {count === 1 ? "1 line" : `${count.toLocaleString("en")} lines`}
+        </span>
       </h3>
       <div
         tabIndex={0}
         role="group"
         aria-labelledby={title}
-        className="max-h-[330px] overflow-auto rounded-lg bg-editor py-1 shadow-[inset_0_0_0_1px_var(--border)] outline-none focus-visible:shadow-[inset_var(--focus-ring)]"
+        className="max-h-[min(330px,30vh)] scroll-shade overflow-x-hidden overflow-y-auto rounded-lg bg-editor py-1 [--scroll-surface:var(--editor)] shadow-[inset_0_0_0_1px_var(--border)] outline-none focus-visible:shadow-[inset_var(--focus-ring)]"
       >
         {changes.length === 1
           ? changes.map((change) => <Lines key="only" change={change} />)
@@ -188,19 +199,33 @@ function Changes({
   );
 }
 
-/** A change's lines, whose sign says what colour says too. */
+/**
+ * A change's lines, whose sign says what colour says too. A line too long for
+ * the box goes on under its own text, past the sign, so it does not read as two.
+ */
 function Lines({ change }: { change: PlanChange }) {
   return (
-    <div className="w-max min-w-full font-mono text-2xs leading-[18px]">
-      {change.lines.map(({ mark, text }, at) => (
-        <div
-          key={at}
-          data-mark={mark}
-          className={cn("px-2 whitespace-pre select-text", TINT[mark])}
-        >
-          {`${SIGN[mark]} ${text}`}
-        </div>
-      ))}
+    <div className="font-mono text-2xs leading-[18px]">
+      {change.lines.map(({ mark, text }, at) => {
+        const indent = Math.min(text.search(/[^ ]|$/), DEEPEST);
+        const hang = `${String(2 + indent)}ch`;
+        return (
+          <div
+            key={at}
+            data-mark={mark}
+            className={cn(
+              "pr-2 wrap-anywhere whitespace-pre-wrap select-text",
+              TINT[mark],
+            )}
+            style={{
+              paddingLeft: `calc(0.5rem + ${hang})`,
+              textIndent: `-${hang}`,
+            }}
+          >
+            {`${SIGN[mark]} ${text}`}
+          </div>
+        );
+      })}
     </div>
   );
 }

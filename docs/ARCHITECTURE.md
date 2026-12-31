@@ -2938,6 +2938,8 @@ interface Command extends CommandDescriptor {
     The dialog (`packages/workbench/src/operations`) opens at once under the action's title, asks for the form, and while the form is `ready` for the plan, anew after each change, and after a key in a field once typing rests for 300 ms.
     Only what was asked last counts, whatever order the answers come in, and a plan that is replaced or left is cancelled.
     Its button, and Enter, run only the plan on screen that was made for the values on screen: while a newer one is on its way the old lines stay, dimmed, and the button waits.
+    A name is typed for one plan, and the next one asks for it again.
+    What does not fit is seen to be more: a line too long for its box goes on under its own text, the heading counts the lines that change, and the box shades the edge behind which there is more, as the body of every confirm dialog does (`scroll-shade` in `packages/ui`).
     A refusal stands where the lines would, beside the form, `unmarked` asks what the context is and `read-only` offers the unlock, as elsewhere (6.4).
     The run reads each object again and computes the write again, with the inputs, the lists, the person and the time of the plan; it sends the plan's own bytes, as of that read, only where the two writes are the same, with the author's `note` and `destructive`, what stands at each path the patch writes is what stood there at the plan, the action still holds and the object has the plan's uid, and else ends with `action.object-changed`.
     So a status that moves on costs another try, and nothing goes out that the dialog did not show.

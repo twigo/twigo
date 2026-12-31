@@ -181,7 +181,8 @@ export function ConfirmDialog({
       <DialogContent
         ref={content}
         className={cn(
-          "flex max-h-[calc(82%-24px)] flex-col overflow-hidden",
+          // Opaque, or the covers of its body's shades would show on it.
+          "flex max-h-[calc(82%-24px)] flex-col overflow-hidden bg-popover",
           width === undefined
             ? "max-w-[480px]"
             : width === "form"
@@ -228,7 +229,7 @@ export function ConfirmDialog({
               event.preventDefault();
           }}
         >
-          <div className="grid min-h-0 grid-cols-[minmax(0,1fr)] gap-3 overflow-y-auto px-[18px] pt-4 pb-1">
+          <div className="grid min-h-0 grid-cols-[minmax(0,1fr)] gap-3 scroll-shade overflow-y-auto px-[18px] pt-4 pb-1">
             {badge && <div className="flex items-center gap-2">{badge}</div>}
             <DialogTitle
               className={cn(

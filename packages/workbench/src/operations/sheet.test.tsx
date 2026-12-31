@@ -479,7 +479,7 @@ test("several objects have their own titles, the values that differ are kept, an
     }),
   );
   expect(
-    screen.getByRole("heading", { name: "Writes to 2 objects" }),
+    screen.getByRole("heading", { name: "Writes to 2 objects 1 line" }),
   ).toBeTruthy();
   expect(dialog().querySelectorAll("summary")).toHaveLength(2);
   expect(dialog().querySelectorAll("details[open]")).toHaveLength(2);
@@ -490,6 +490,26 @@ test("several objects have their own titles, the values that differ are kept, an
   fireEvent.click(confirm());
   await expect(outcome).resolves.toEqual({ state: "done" });
   expect(executed(fake)).toEqual([{ plan: 1, typed: "dev" }]);
+});
+
+test("the heading counts the lines that change, and a long line goes on under its own text", async () => {
+  const { forms, plans } = await opened();
+  await forms.answer(0, form([]));
+  const changed = change("web", [
+    ["kept", "spec:"],
+    ["removed", "  size: 1"],
+    ["added", "  size: 2"],
+    ["added", `${" ".repeat(200)}far`],
+  ]);
+  const dryRun = { changes: [changed], warnings: [] };
+  await plans.answer(0, planned(1, "", { dryRun }));
+  const box = screen.getByRole("group", {
+    name: "Writes to Widget web 3 lines",
+  });
+  const hangs = [...box.querySelectorAll<HTMLElement>("[data-mark]")].map(
+    ({ style }) => style.textIndent,
+  );
+  expect(hangs).toEqual(["-2ch", "-4ch", "-4ch", "-26ch"]);
 });
 
 test("past the first few, an object's lines stand folded", async () => {
