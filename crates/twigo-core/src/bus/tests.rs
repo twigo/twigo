@@ -2042,16 +2042,16 @@ async fn a_replace_that_is_stopped_sends_nothing_more_and_says_how_far_it_came()
             "spec": { "containers": [{ "name": "app", "image": image }] },
         })
     };
-    let running = |text: &str, sending| OperationEvent::Running {
+    let sending = |text: &str| OperationEvent::Running {
         text: text.to_owned(),
-        sending,
+        sending: true,
     };
     let stopped = |text: &str| OperationEvent::Stopped {
         text: text.to_owned(),
         done: Vec::new(),
     };
-    let waiting = running("Waiting for pod m to go", true);
-    let creating = running("Creating pod m", false);
+    let waiting = sending("Waiting for pod m to go");
+    let creating = sending("Creating pod m");
     let done = OperationEvent::Done {
         text: "Recreated pod m".to_owned(),
         undo_until: None,

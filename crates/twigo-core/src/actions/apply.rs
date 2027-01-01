@@ -2278,7 +2278,7 @@ impl Recreate {
                 () = tokio::time::sleep(Duration::from_millis(500)) => {}
             }
         }
-        progress.running(format!("Creating {what}"));
+        progress.sending(format!("Creating {what}"));
         let request = create_request(target, &step.body, false);
         match clients.api.request_text(request).await {
             Ok(_) => Ok(Finished::Done(format!("Recreated {what}"))),
