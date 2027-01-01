@@ -1914,7 +1914,7 @@ A resolver maps a kind to an editor pane by priority, as VS Code's editor resolv
   A command on rows acts on the list its lookup names, `list.uri` (5.1), whichever editor is active, and on nothing where it names none.
 - Marks: X marks the row under the cursor, ⇧↓ and ⇧↑ mark as they move, a click on a row's box marks it; Space shows the details (4.3).
   Marked rows get a bar at the bottom with the commands of `resource/marked`, under which the list keeps free room so that its last rows come clear of it; Esc clears them.
-  Once a command on them ends, a mark stays only on a row that there is still something to do for: done, it takes every mark off; stopped or failed, those of the objects it names as done; cancelled or refused, none.
+  A command that is done takes every mark off, one that is stopped or fails takes off those of the objects it names as done, so that asked again it does nothing twice, and one that is cancelled or refused takes off none.
   As the list narrows the bar's keys go first, then its commands into a More menu from the last one back, the pinned ones after the others: Delete, Clear Marks and what an extension pins.
   A grid that grows shorter, as when the panel opens or that bar comes, keeps the row under the cursor in sight.
   A change of the list's text, health or, for a namespaced kind, namespaces clears them too, as a new search clears a selection, so no command acts on rows the list no longer shows.
@@ -3446,7 +3446,8 @@ Twigo therefore owns credentials, and follows client-go's rules where the plugin
 
 - The policy check is a tower layer at the top of every actor's kube clients (3.2), above their credential and the stream counter, so a request it stops runs no plugin and takes no stream.
   A second check sits just above the socket, below all a request waits for: a mode can change meanwhile, and a relock has to reach a request already waiting.
-  Both ask a run's stop too, where the run gives it to its clients (`Clients::until`, 5.1): once it comes, a request that has not gone out ends at once as `action.stopped`, whether it waits for a stream, a credential, a connection or another try, with no line in the audit log; a read that went out ends too, and anything else that did is waited for.
+  Both ask a run's stop too, where the run gives it to its clients (`Clients::until`, 5.1): once it comes, a request that has not gone out ends at once as `action.stopped`, whether it waits for a stream, a credential, a connection or another try; a read that went out ends too, and anything else that did is waited for.
+  A write that a stop ended before the second check has no line in the audit log, and one that it ended after it, as it dialled or waited for another try, keeps the line of the try that passed.
   The UI and the MCP server have no other way to reach a cluster, so they cannot get around it.
 - `authorize(context, attributes, actor)` runs before the request leaves the process.
   The attributes are a verb, resource, subresource, namespace, name and class, read from a request as the API server reads it ([`NewRequestInfo`](https://github.com/kubernetes/kubernetes/blob/v1.37.0/staging/src/k8s.io/apiserver/pkg/endpoints/request/requestinfo.go#L127-L274)), `%2F` decoded, or from what a command says it will do.

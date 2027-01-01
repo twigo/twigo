@@ -24,7 +24,7 @@ Decided 2026-11-07 with the command bus (ARCHITECTURE 5.1, 6.4).
   A run whose writes belong together, as an apply with the patch after it, a rollback or a debug, takes no such clients and goes on to its end.
   An object it did not come to is no failure and is not named, and a refusal from before the stop is told as a failure, which waits to be read.
   Each event of a run says whether a stop still keeps something back or only ends the wait for what was sent, and the button's words follow it.
-- Once a run ends, a mark stays only on an object that there is still something to do for: a run that was stopped or partly failed names the objects it is done with, and only those lose theirs (decided 2027-01-01).
+- A mark goes only from an object that a run is done with: a run that was stopped or partly failed names those, and the rest keep theirs, so that the command asked again does nothing twice (decided 2027-01-01).
 - Scale, cordon and suspend end with what reverts them: for 30 s the space's last action can be put back, from its toast or ⌘Z, refused once anyone else changed the object (decided 2026-11-08).
   So does a rollback to a revision: its undo rolls back to the revision the workload ran at the preview, by that revision's object, and is refused where that revision is gone (decided 2026-12-07).
   That undo runs as the rollback does, at once in `read-write`, only while it leaves a Deployment the annotations the rollback's preview read; where it brings back, removes or changes one it names the keys and asks as a lasting change does (decided 2026-12-07).
