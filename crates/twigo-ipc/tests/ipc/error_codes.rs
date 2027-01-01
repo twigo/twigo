@@ -216,6 +216,7 @@ const PINNED: &[(ErrorCode, &str, ErrorKind)] = &[
     (ActionNotOffered, "action.not-offered", InvalidInput),
     (ActionUnanswered, "action.unanswered", InvalidInput),
     (ActionEndedBadly, "action.ended-badly", Unavailable),
+    (ActionStopped, "action.stopped", Conflict),
     (ApplyInvalidEdit, "apply.invalid-edit", InvalidInput),
     (ApplyMaskedValue, "apply.masked-value", InvalidInput),
     (ApplyWrongTarget, "apply.wrong-target", InvalidInput),

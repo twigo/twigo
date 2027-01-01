@@ -243,8 +243,8 @@ impl Command for CommandExecute {
 }
 
 /// Drops a plan that has not run, or stops one that runs at its next point
-/// where stopping leaves what it sent standing, as a wait; nothing for a
-/// plan already ended.
+/// where stopping leaves what it sent standing, as between two objects or in
+/// a wait; nothing for a plan already ended.
 pub struct CommandCancel;
 
 impl Command for CommandCancel {

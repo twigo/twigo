@@ -1203,7 +1203,7 @@ Every view renders these states, and the cluster's card those that are its conne
 A blank table is never an error state.
 
 Every failure that reaches the window is an `IpcError` with a code, but for the few that stay in words (below): a view's `error`, a cause, a refused command, a session's end, a forward's `failure`, `reconnecting` and `failed`, a plugin's failure, the login shell's environment, a dry run the server refused, a kubeconfig file's failure, a context's `problem`, the problems of Twigo's own files (4.10) and an object's unavailable events.
-What stays in words is the answers of an edit's preview (`stale` and `immutable`, the server's `409` and `422` refusals of the dry run), a stopped command's text, which tells the failures of its requests after Twigo's own sentence, the reason an unreadable policy file gives as the source of a mode, which sits beside the `policy.file-unreadable` that refuses a command (4.10), the runtime's words of a container with no shell, and the kubelet's `reason` for a container that ended or waits.
+What stays in words is the answers of an edit's preview (`stale` and `immutable`, the server's `409` and `422` refusals of the dry run), the text of a command that ended with some of its requests failed, which tells their failures after Twigo's own sentence, the reason an unreadable policy file gives as the source of a mode, which sits beside the `policy.file-unreadable` that refuses a command (4.10), the runtime's words of a container with no shell, and the kubelet's `reason` for a container that ended or waits.
 The code names the condition (`connect.refused`, `server.forbidden`), its kind is the webview's coarse word for it, and the API server's own `reason` and `causes` travel beside it as `server`, never as a code ([decision](decisions/error-codes.md)).
 The core's retries, sign-ins and refusals branch on the `Class` that `twigo_kube::errors::classify` gives a failed request instead, told once where the failure is: `Gone` (a 410), `NotFound`, `Forbidden`, `Credential`, `Blocked` (the gate), `Transient` (a connection that failed or ran out of time, a 408, a 429 and the 5xx) and `Refused`; a context's clients that cannot be had carry theirs beside their error.
 
@@ -1309,9 +1309,9 @@ It holds, each a row:
 
 - the sessions of the space while the panel is hidden, `2 sessions`, and a click shows the panel (below) and gives the session the focus;
 - what waits, which is data: a feature registers a source (`waits.register`, `packages/workbench/src/waits/service.ts`), and the row says the first thing in its own words and counts the rest, `Claude Code asks for prod-eu +1`.
-  In their order they are the active context's credentials while they need the person and no line over a view says so (6.2), whose click opens the cluster's home, the login shell's environment while it is missing or loads again (6.1), the asks of agents, the changes agents propose, the port-forwards that failed while the side bar, whose row of them says so, is hidden (4.6), what an agent opened while the person worked, and each command that waits, as for a deleted object to go (4.7).
+  In their order they are the active context's credentials while they need the person and no line over a view says so (6.2), whose click opens the cluster's home, the login shell's environment while it is missing or loads again (6.1), the asks of agents, the changes agents propose, the port-forwards that failed while the side bar, whose row of them says so, is hidden (4.6), what an agent opened while the person worked, and each command that says how it goes, as one that waits for a deleted object to go (4.7).
   A click on what waits alone does what there is to do about it.
-  Where more wait, where one has more to read than its words, or where its action ends something, as Stop waiting does, the click opens a menu with a row for each, its words whole and its actions beside them.
+  Where more wait, where one has more to read than its words, or where its action ends something, as a command's Stop does, the click opens a menu with a row for each, its words whole and its actions beside them.
   It is one button either way, so it keeps the focus as more comes to wait and goes, and the editor takes the focus once there is nothing to do.
   A source that throws is reported (4.10) and says nothing until it changes, and the others go on.
 
@@ -1914,6 +1914,7 @@ A resolver maps a kind to an editor pane by priority, as VS Code's editor resolv
   A command on rows acts on the list its lookup names, `list.uri` (5.1), whichever editor is active, and on nothing where it names none.
 - Marks: X marks the row under the cursor, ⇧↓ and ⇧↑ mark as they move, a click on a row's box marks it; Space shows the details (4.3).
   Marked rows get a bar at the bottom with the commands of `resource/marked`, under which the list keeps free room so that its last rows come clear of it; Esc clears them.
+  A command that is done takes every mark off, one that is stopped or fails takes off those of the objects it names as done, so that asked again it does nothing twice, and one that is cancelled or refused takes off none.
   As the list narrows the bar's keys go first, then its commands into a More menu from the last one back, the pinned ones after the others: Delete, Clear Marks and what an extension pins.
   A grid that grows shorter, as when the panel opens or that bar comes, keeps the row under the cursor in sight.
   A change of the list's text, health or, for a namespaced kind, namespaces clears them too, as a new search clears a selection, so no command acts on rows the list no longer shows.
@@ -2488,7 +2489,8 @@ A toast about a space or a context leads with that space's tile, which `notify` 
 The toasts exist; the centre does not yet.
 Every long operation reports progress from Rust: drain, apply, Helm.
 A command's run tells how it goes over the channel of `command_execute` (5.1).
-A run that waits, as for a deleted namespace to go, is said among what waits until it ends, and Stop waiting in its menu stops the wait (4.1); a toast says how it ended, and an error waits to be read.
+One that takes a while, as it waits for a deleted namespace to go or changes many objects, `Grow: changed 16 of 36 widgets; 1 failed`, is said among what waits until it ends (4.1); a toast says how it ended, and an error waits to be read.
+Its button in the menu reads Stop while a stop keeps something from being sent, and Stop waiting where that only ends the wait for what was sent (`OperationEvent::Running`, [decision](decisions/command-bus.md)).
 An action with an undo ends in a toast that offers it for as long as it lasts, a bar running down under it, and ⌘Z in the list does the same (6.4).
 A toast has one button beside Dismiss, and `more` after it where a message comes with several ways to go on, as a problem of Twigo's own files does (4.10); `notify.dismiss(key)` takes a toast away by its key, as a kubeconfig file's warning goes when the file reads well again.
 An agent's ask for a context it has no grant on (6.6) raises no toast and no dialog, as an agent asks while the person works on something else: it waits quietly at the side bar's foot (4.1), `Claude Code asks for prod-eu`, `Claude Code asks for 2 contexts` or `2 agents ask`, each ask and its time in the tooltip.
@@ -2951,7 +2953,9 @@ interface Command extends CommandDescriptor {
     A drain therefore evicts no pod that came on its node after its plan: one still running stops it, the node cordoned, with the pods named and the way on, a drain planned again, and one that has finished it leaves and names in its result, as it holds nothing on the node.
     The one exception is a dry run that the gate takes for a write, of an apply's preview or of an extension's action as it is planned (6.4).
     A delete or a drain that waits for its objects to go says that it cannot watch them once the context reaches another cluster, since what that one holds says nothing of them.
-  - `command_cancel` drops a plan, or stops a run where stopping leaves what it sent standing, as the wait for a deleted object to go.
+  - `command_cancel` drops a plan, or stops a run where stopping leaves what it sent standing: what has not gone out never does, what the server has is waited for, and the wait for what was sent to take effect ends.
+    The gate holds back a drain's evictions, the whole of a recreate and the writes of an extension's action (6.4); a delete sends all it has at once, so a stop only ends its wait; any other run goes on to its end, since its writes belong together.
+    A run that was stopped, or some of whose requests failed, names the objects that nothing is left to do for (`done`): those whose write the server took, but one whose follow ended badly, and of a delete those that were gone or replaced since the question.
   - Args are resource references (`ResourceRef`), never full objects.
     What a command still needs is asked in quick access, as VS Code's input box: scale's replicas, prefilled with what the row says.
 - **A command says what it needs and what it sends**, beside its enablement:
@@ -3442,6 +3446,8 @@ Twigo therefore owns credentials, and follows client-go's rules where the plugin
 
 - The policy check is a tower layer at the top of every actor's kube clients (3.2), above their credential and the stream counter, so a request it stops runs no plugin and takes no stream.
   A second check sits just above the socket, below all a request waits for: a mode can change meanwhile, and a relock has to reach a request already waiting.
+  Both ask a run's stop too, where the run gives it to its clients (`Clients::until`, 5.1): once it comes, a request that has not gone out ends at once as `action.stopped`, whether it waits for a stream, a credential, a connection or another try; a read that went out ends too, and anything else that did is waited for.
+  A write that a stop ended before the second check has no line in the audit log, and one that it ended after it, as it dialled or waited for another try, keeps the line of the try that passed.
   The UI and the MCP server have no other way to reach a cluster, so they cannot get around it.
 - `authorize(context, attributes, actor)` runs before the request leaves the process.
   The attributes are a verb, resource, subresource, namespace, name and class, read from a request as the API server reads it ([`NewRequestInfo`](https://github.com/kubernetes/kubernetes/blob/v1.37.0/staging/src/k8s.io/apiserver/pkg/endpoints/request/requestinfo.go#L127-L274)), `%2F` decoded, or from what a command says it will do.
@@ -3646,7 +3652,7 @@ Twigo therefore owns credentials, and follows client-go's rules where the plugin
     The policy proxy notes, as the gate would, a request it stops itself on the policy's word before the request meets the gate: one its mode refuses or no answer can allow, one the person denied or no page could ask about (`noApproval`, or `unmarked` where the ask was what its context is, beside the ask's `approval` line), and one whose context names another cluster now (`read-only`, `mode`).
     A request whose unmarked ask a type answered meets the gate anew: the gate notes it as it goes, the proxy as the new mode refuses it, and an ask that `guarded` raises for it ends as any other.
     A request the proxy lets on meets the gate, which notes it, and one it refuses for another reason, a token, a `Host`, a path or a body's size, is no request the policy stopped and has no line.
-  - `confirmed` and `ended`: a command a person confirmed through the command bus, through which friction, and how it ended: `done` or `stopped` with Twigo's own sentence as `message`, `failed` with the `codes` of the error and no message, since the server's message for a failed request can quote a value the person typed; a `stopped` command that had failed requests carries their `codes` too, and the window is told their words after the sentence.
+  - `confirmed` and `ended`: a command a person confirmed through the command bus, through which friction, and how it ended, `done`, `stopped` or `failed`, with Twigo's own sentence as `message` and the `codes` of the requests that failed; their words go to the window alone, after the sentence, since the server's message for a failed request can quote a value the person typed, and a command that failed whole has no `message`.
     A `confirmed` gets at most one `ended`: what records `confirmed` writes it as the run ends, or `failed` with no code where the run goes without an ending, as when its task is dropped or a panic goes past what contains it; a run still going when the process ends leaves none.
     A command that applies an agent's draft (6.5) names it in `proposed`: the client's id, its label cut to 253 characters as a name is in an `mcp` line, the draft's id, and `changed`, whether the person changed the draft's object before applying it.
   - `refused`: a command of a person's that the policy refused before anything was sent, at `command_plan` or at `command_execute`, or a port-forward's start or resume: its context, the command and target as `confirmed` names them, the mode and source the policy read, and why; a start over, which acts on no context, has its command, `startOver`, its target, the protection file, and why alone.

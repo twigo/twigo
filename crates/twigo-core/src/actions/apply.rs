@@ -2193,8 +2193,14 @@ impl Recreate {
     async fn run(self, cx: RunCx) -> Result<Finished, IpcError> {
         let clients = cx.clients("deleted nothing").await?;
         let progress = &cx.progress;
+        let clients = progress.until_stopped(&clients);
         let (target, what, step) = (&self.target, &self.what, &self.step);
+        let undeleted =
+            || Finished::stopped(format!("Stopped recreating {what}, and deleted nothing"));
         if let Err(refused) = can_create(&clients, target, &step.body).await {
+            if refused.code == ErrorCode::ActionStopped {
+                return Ok(undeleted());
+            }
             return Err(IpcError::new(
                 refused.code,
                 format!(
@@ -2230,12 +2236,20 @@ impl Recreate {
                     ),
                 ));
             }
-            Err(error) => return Err(errors::request(&error)),
+            Err(error) => {
+                let failed = errors::request(&error);
+                return match failed.code {
+                    ErrorCode::ActionStopped => Ok(undeleted()),
+                    _ => Err(failed),
+                };
+            }
         }
-        progress.running(format!("Waiting for {what} to go"));
+        progress.sending(format!("Waiting for {what} to go"));
+        let mut lingers = false;
         loop {
             match find(&clients, &target.path).await {
                 Ok(Found::Missing(_)) => break,
+                Err(error) if error.code == ErrorCode::ActionStopped => {}
                 Err(error) => {
                     return Err(IpcError::new(
                         error.code,
@@ -2250,23 +2264,31 @@ impl Recreate {
                 {
                     break;
                 }
-                Ok(Found::Object(_)) => {}
+                Ok(Found::Object(_)) => lingers = true,
             }
             tokio::select! {
                 () = progress.stopped() => {
-                    return Ok(Finished::stopped(format!(
-                        "Stopped waiting for {what}, which is still being deleted, and created nothing"
-                    )));
+                    return Ok(Finished::stopped(match lingers {
+                        true => format!(
+                            "Stopped waiting for {what}, which is still being deleted, and created nothing"
+                        ),
+                        false => format!("Stopped once {what} was deleted, and created nothing"),
+                    }));
                 }
                 () = tokio::time::sleep(Duration::from_millis(500)) => {}
             }
         }
-        progress.running(format!("Creating {what}"));
+        progress.sending(format!("Creating {what}"));
         let request = create_request(target, &step.body, false);
         match clients.api.request_text(request).await {
             Ok(_) => Ok(Finished::Done(format!("Recreated {what}"))),
             Err(error) => {
                 let failed = errors::request(&error);
+                if failed.code == ErrorCode::ActionStopped {
+                    return Ok(Finished::stopped(format!(
+                        "Stopped once {what} was gone, and created nothing"
+                    )));
+                }
                 Err(IpcError::new(
                     failed.code,
                     format!(

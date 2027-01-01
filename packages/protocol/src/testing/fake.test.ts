@@ -456,7 +456,7 @@ test("an action answers its plan under a new id each time, and running an id it 
     (request) => request.action === "scale",
   );
   fake.action(plan({ id: 3 }), [
-    { state: "running", text: "Deleting" },
+    { state: "running", text: "Deleting", sending: false },
     { state: "done", text: "Deleted", undoUntil: null },
   ]);
   const deleting: PlanRequest = {

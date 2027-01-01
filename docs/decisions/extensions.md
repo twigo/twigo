@@ -38,6 +38,7 @@ Those are facts to compute from objects the core has read already.
 - **A file is used whole or not at all**: whatever can be checked without an object is checked as it is read, each expression and each name in it.
   What fails on an object fails in its place and says so there.
 - **An extension's words are its author's, its failures are shown as such**, so a wrong rule is never taken for the cluster's state.
+  An action's `note` stands in the dialog among what Twigo itself says of the plan, so it is signed: `Widgets extension: …`.
 - **The example in this repository is Cluster API's**, evaluated in the crate's tests over objects recorded from a live cluster.
 
 ## Why

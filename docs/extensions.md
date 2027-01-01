@@ -309,7 +309,7 @@ That is the command for one object; an action with `many` has another for the ma
 | `many`        | Several objects marked in a list can be given it at once                                                          |
 | `when`        | It can be done with the object only where this is true                                                            |
 | `inputs`      | What the person is asked ([Inputs](#inputs))                                                                      |
-| `note`        | What the person should know before they confirm, and what the dry run does not show                               |
+| `note`        | What the person should know and the dry run does not show, signed with your extension's title                     |
 | `destructive` | It takes something away for good, so the person types the object's name; `true`, or an expression                 |
 | `patch`       | What changes in the object ([What it writes](#what-it-writes))                                                    |
 | `create`      | The new object ([What it writes](#what-it-writes))                                                                |
@@ -317,13 +317,16 @@ That is the command for one object; an action with `many` has another for the ma
 
 Each has a `name`, a `title` and one of `patch` and `create`; the rest is optional.
 
-A title that you write out, of an action, an input, an option or a table's row, has 60 characters at most, all of which show, and is not `Cancel`, which the dialog's other button says.
+A title that you write out, of the extension, an action, an input, an option or a table's row, has 60 characters at most, all of which show, and is not `Cancel`, which the dialog's other button says.
 A character that does not show, such as one that turns the direction of the text, reads as its escape, `\u{202e}`, in the words you compute and in what the dialog says would change, and as JSON's own, `\u202e`, in the kubectl line.
 
 An action that writes to `rbac.authorization.k8s.io`, `admissionregistration.k8s.io`, `apiextensions.k8s.io` or `apiregistration.k8s.io` asks for a typed name as a `destructive` one does, whatever you say of it: it grants rights, or has another server see and answer what the cluster is asked.
 
 With `many` the person fills in one form and confirms once, and your expressions are computed for each object.
 One whose `when` is false is left out and named, and one whose write fails leaves the others sent.
+A `note` that is not the same for all is said of each object by its name.
+While Twigo sends, it says how many it has changed, and the person can stop it: what the API server has is waited for, the rest is never sent, and nothing is followed.
+Where it was stopped or one of them failed, the rows it is not done with stay marked: those it left out or did not come to, and those whose write or whose follow failed.
 
 Actions are for a person: an agent's answer has none of them.
 
@@ -382,7 +385,7 @@ A number stays a number, and a value that is one `${…}` takes the expression's
 ### How it ends
 
 Without `follow` an action is done as the API server takes the write.
-With it Twigo follows the object, or the new one, until `done` is true or `failed` is not empty, and meanwhile says what `running` gives, after the action's title and the object, as it says `failed`.
+With it Twigo follows the object, or the new one, until `done` is true or `failed` is not empty, and meanwhile says the action's title and the object, and after them what `running` gives, as it says `failed`.
 It has no time limit, since only you know how long it takes; the person can stop following, which leaves what was sent.
 
 It sees no `lists`, which stay as they were when the dialog opened, so one that waited for a list to change would never end.

@@ -418,7 +418,7 @@ test("⇧S asks for the replicas in quick access and scales to what is typed", a
   );
 });
 
-test("⌘⌫ with marked rows deletes those rows", async () => {
+test("⌘⌫ with marked rows deletes those rows, which stay marked until that is done", async () => {
   const workbench = await openInStaging(
     cluster(),
     "twigo://staging/list/v1/pods",
@@ -443,34 +443,23 @@ test("⌘⌫ with marked rows deletes those rows", async () => {
   expect(request?.action === "delete" && request.targets).toHaveLength(2);
   expect(workbench.keys.lookup(main)("listMarked")).toBe(false);
 
-  run.mockResolvedValueOnce({ state: "cancelled" });
   fireEvent.keyDown(main, { code: "KeyX", key: "x" });
   await settle(2);
-  fireEvent.keyDown(main, {
-    code: "Backspace",
-    key: "Backspace",
-    metaKey: true,
-  });
-  await settle(2);
-  expect(workbench.keys.lookup(main)("listMarked")).toBe(true);
-
-  run.mockResolvedValueOnce({ state: "failed" });
-  fireEvent.keyDown(main, {
-    code: "Backspace",
-    key: "Backspace",
-    metaKey: true,
-  });
-  await settle(2);
-  expect(workbench.keys.lookup(main)("listMarked")).toBe(true);
-
-  run.mockResolvedValueOnce({ state: "stopped" });
-  fireEvent.keyDown(main, {
-    code: "Backspace",
-    key: "Backspace",
-    metaKey: true,
-  });
-  await settle(2);
-  expect(workbench.keys.lookup(main)("listMarked")).toBe(false);
+  for (const outcome of [
+    { state: "cancelled" },
+    { state: "failed", done: [] },
+    { state: "stopped", done: [] },
+  ] as const) {
+    run.mockResolvedValueOnce(outcome);
+    fireEvent.keyDown(main, {
+      code: "Backspace",
+      key: "Backspace",
+      metaKey: true,
+    });
+    await settle(2);
+    expect(workbench.keys.lookup(main)("listMarked"), outcome.state).toBe(true);
+  }
+  expect(run).toHaveBeenCalledTimes(4);
 });
 
 const INITIAL_REPEAT_MS = 500;

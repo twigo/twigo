@@ -283,14 +283,14 @@ async fn a_reveal_of_a_revision_the_release_no_longer_shows_is_refused() {
         })
         .await;
     let told = over.run(&plan).await;
-    let [OperationEvent::Failed { error }] = told.as_slice() else {
+    let [OperationEvent::Failed { error, .. }] = told.as_slice() else {
         panic!("the run went on: {told:?}");
     };
     assert_eq!(error.code, ErrorCode::ActionObjectChanged);
 }
 
 fn refused(told: &[OperationEvent]) -> ErrorCode {
-    let [OperationEvent::Failed { error }] = told else {
+    let [OperationEvent::Failed { error, .. }] = told else {
         panic!("the run went on: {told:?}");
     };
     error.code

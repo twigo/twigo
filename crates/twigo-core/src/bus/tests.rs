@@ -448,7 +448,7 @@ async fn a_run_whose_context_reaches_another_cluster_than_its_plan_asks_nothing(
 
     until("the run ends", || !told.lock().unwrap().is_empty()).await;
     let told = told.lock().unwrap();
-    let [OperationEvent::Failed { error }] = told.as_slice() else {
+    let [OperationEvent::Failed { error, .. }] = told.as_slice() else {
         panic!("the run failed: {told:?}");
     };
     assert_eq!(error.code, ErrorCode::ActionClusterChanged);
@@ -622,10 +622,12 @@ async fn a_reload_drops_the_window_s_plans_and_stops_its_runs() {
         *events.lock().unwrap(),
         [
             OperationEvent::Running {
-                text: "Waiting for config map m to go".to_owned()
+                text: "Waiting for config map m to go".to_owned(),
+                sending: false,
             },
             OperationEvent::Stopped {
-                text: "stopped".to_owned()
+                text: "stopped".to_owned(),
+                done: Vec::new(),
             },
         ]
     );
@@ -662,13 +664,26 @@ async fn the_lines_of_what_a_person_confirmed_and_how_it_ended_keep_their_bytes(
     let kit = Kit::new();
     let window = kit.page();
     let runs = Runs::default();
-    let endings: [fn() -> Result<Finished, IpcError>; 3] = [
+    let endings: [fn() -> Result<Finished, IpcError>; 4] = [
         || Ok(Finished::Done("Deleted config map m".to_owned())),
         || {
             Ok(Finished::Stopped {
                 text: "Stopped waiting for config map m".to_owned(),
                 failed: vec![IpcError::new(ErrorCode::ServerForbidden, "forbidden")],
+                done: vec![configmap("m")],
             })
+        },
+        || {
+            let failed = [
+                ErrorCode::ServerForbidden,
+                ErrorCode::ServerInvalid,
+                ErrorCode::ServerForbidden,
+            ];
+            Ok(Finished::ended(
+                "Deleted 1 of 4 config maps".to_owned(),
+                failed.map(|code| IpcError::new(code, "refused")).to_vec(),
+                vec![configmap("m")],
+            ))
         },
         || Err(IpcError::new(ErrorCode::ServerInvalid, "invalid")),
     ];
@@ -698,6 +713,10 @@ async fn the_lines_of_what_a_person_confirmed_and_how_it_ended_keep_their_bytes(
             confirmed.to_owned(),
             ended(
                 r#""outcome":"stopped","message":"Stopped waiting for config map m","codes":["server.forbidden"]"#
+            ),
+            confirmed.to_owned(),
+            ended(
+                r#""outcome":"failed","message":"Deleted 1 of 4 config maps","codes":["server.forbidden","server.invalid"]"#
             ),
             confirmed.to_owned(),
             ended(r#""outcome":"failed","codes":["server.invalid"]"#),
@@ -977,7 +996,7 @@ async fn a_plan_whose_run_panics_ends_failed_with_its_line_and_is_not_kept() {
     until("the run's end is logged", || kit.audit().len() == 2).await;
     {
         let told = told.lock().unwrap();
-        let Some(OperationEvent::Failed { error }) = told.last() else {
+        let Some(OperationEvent::Failed { error, .. }) = told.last() else {
             panic!("the run failed: {told:?}");
         };
         assert_eq!(error.code, ErrorCode::InternalPanic);
@@ -1324,7 +1343,7 @@ async fn a_drain_evicts_no_pod_that_came_on_its_node_after_the_plan() {
     let plan = core.command_plan(&window, request).await.unwrap();
     let told = ran(&core, &window, plan.id).await;
 
-    let [OperationEvent::Failed { error }] = told.as_slice() else {
+    let [OperationEvent::Failed { error, .. }] = told.as_slice() else {
         panic!("the run failed: {told:?}");
     };
     assert_eq!(error.code, ErrorCode::ActionDrainRefused);
@@ -1392,6 +1411,246 @@ async fn a_drain_leaves_a_pod_that_came_on_its_node_after_the_plan_and_finished_
         .filter(|line| !line.starts_with("GET ") && !line.contains("selfsubjectaccessreviews"))
         .collect();
     assert_eq!(changed, [CORDON, EVICTION]);
+}
+
+#[tokio::test]
+async fn a_drain_that_a_budget_holds_back_can_be_stopped_and_says_what_was_refused_before() {
+    let server = Script::new(|line, _| match line {
+        NODE_READ | CORDON => (200, NODE.to_owned()),
+        _ if line.starts_with("GET /api/v1/pods?") => {
+            let pods =
+                ["web-1", "web-2", "web-3"].map(|name| drained_pod(name, "ReplicaSet", "Running"));
+            (
+                200,
+                format!(
+                    r#"{{"kind":"PodList","metadata":{{}},"items":[{}]}}"#,
+                    pods.join(",")
+                ),
+            )
+        }
+        _ if line.ends_with("/pods/web-1/eviction") => (201, r#"{"kind":"Status"}"#.to_owned()),
+        _ if line.ends_with("/pods/web-2/eviction") => (
+            429,
+            r#"{"kind":"Status","apiVersion":"v1","code":429}"#.to_owned(),
+        ),
+        _ if line.ends_with("/pods/web-3/eviction") => (
+            403,
+            r#"{"kind":"Status","apiVersion":"v1","code":403,"message":"no"}"#.to_owned(),
+        ),
+        _ if line.ends_with("/pods/web-2") => (200, drained_pod("web-2", "ReplicaSet", "Running")),
+        _ => (404, NOT_FOUND.to_owned()),
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let (core, window, space) = scripted_core(&server, dir.path()).await;
+    let request = PlanRequest::Drain {
+        space,
+        node: "n".to_owned(),
+    };
+    let plan = core.command_plan(&window, request).await.unwrap();
+    let (told, send) = events();
+    let execute = Execute {
+        plan: plan.id,
+        typed: None,
+    };
+    core.command_execute(&window, execute, send).await.unwrap();
+    until("one is refused and the budget holds one back", || {
+        told.lock().unwrap().len() == 2
+            && server
+                .lines()
+                .iter()
+                .any(|line| line.ends_with("/web-3/eviction"))
+    })
+    .await;
+    core.command_cancel(&window, plan.id);
+    until("the run ends", || run_end(&told).is_some()).await;
+    let sending = |text: &str| OperationEvent::Running {
+        text: text.to_owned(),
+        sending: true,
+    };
+    assert_eq!(
+        *told.lock().unwrap(),
+        [
+            sending("Evicting 3 pods from node n"),
+            sending("A disruption budget holds pod a/web-2 back; asking again in 5 s"),
+            OperationEvent::Failed {
+                error: IpcError::new(
+                    ErrorCode::ServerForbidden,
+                    "Stopped draining node n, which stays cordoned; it evicted 1 of 3 pods; evicting pod a/web-3 failed: no",
+                ),
+                done: Vec::new(),
+            },
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_drain_that_is_stopped_sends_no_eviction_that_waits_for_a_stream() {
+    const PODS: usize = 60;
+    const STREAMS: usize = 28;
+    let server = Script::holding(
+        |line, _| match line {
+            NODE_READ | CORDON => (200, NODE.to_owned()),
+            _ if line.ends_with("/eviction") => (201, r#"{"kind":"Status"}"#.to_owned()),
+            _ if line.starts_with("GET /api/v1/pods?") => {
+                let pods: Vec<String> = (0..PODS)
+                    .map(|n| drained_pod(&format!("web-{n}"), "ReplicaSet", "Running"))
+                    .collect();
+                (
+                    200,
+                    format!(
+                        r#"{{"kind":"PodList","metadata":{{}},"items":[{}]}}"#,
+                        pods.join(",")
+                    ),
+                )
+            }
+            _ => (404, NOT_FOUND.to_owned()),
+        },
+        |line| line.ends_with("/eviction"),
+    );
+    let evictions = || {
+        let lines = server.lines();
+        lines
+            .iter()
+            .filter(|line| line.ends_with("/eviction"))
+            .count()
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let (core, window, space) = scripted_core(&server, dir.path()).await;
+    let request = PlanRequest::Drain {
+        space,
+        node: "n".to_owned(),
+    };
+    let plan = core.command_plan(&window, request).await.unwrap();
+    let (told, send) = events();
+    let execute = Execute {
+        plan: plan.id,
+        typed: None,
+    };
+    core.command_execute(&window, execute, send).await.unwrap();
+    let usage = core.clients("kind-a").await.unwrap().usage();
+    until("the evictions take every stream", || {
+        let requests = usage.borrow().requests;
+        evictions() == STREAMS && requests.queued >= PODS - STREAMS
+    })
+    .await;
+    core.command_cancel(&window, plan.id);
+    until("nothing but the pods' list waits", || {
+        usage.borrow().requests.queued <= 1
+    })
+    .await;
+    assert_eq!(run_end(&told), None);
+    until("the run ends", || {
+        server.release();
+        run_end(&told).is_some()
+    })
+    .await;
+    assert_eq!(evictions(), STREAMS);
+    assert_eq!(
+        run_end(&told),
+        Some(OperationEvent::Stopped {
+            text: "Stopped draining node n, which stays cordoned; it evicted 28 of 60 pods"
+                .to_owned(),
+            done: Vec::new(),
+        })
+    );
+}
+
+#[tokio::test]
+async fn a_drain_with_nothing_to_wait_for_tells_of_no_wait() {
+    const FORBIDDEN: &str = r#"{"kind":"Status","apiVersion":"v1","status":"Failure","reason":"Forbidden","code":403,"message":"no"}"#;
+    let evicting = OperationEvent::Running {
+        text: "Evicting 1 pod from node n".to_owned(),
+        sending: true,
+    };
+    for (pods, tells) in [
+        (String::new(), vec![]),
+        (
+            drained_pod("web-1", "ReplicaSet", "Running"),
+            vec![evicting],
+        ),
+    ] {
+        let refused = !pods.is_empty();
+        let server = Script::holding(
+            move |line, _| match line {
+                NODE_READ | CORDON => (200, NODE.to_owned()),
+                _ if line.ends_with("/eviction") => (403, FORBIDDEN.to_owned()),
+                _ if line.contains("sendInitialEvents=true") => (
+                    400,
+                    r#"{"kind":"Status","apiVersion":"v1","code":400}"#.to_owned(),
+                ),
+                _ if line.starts_with("GET /api/v1/pods?") => (
+                    200,
+                    format!(
+                        r#"{{"kind":"PodList","metadata":{{"resourceVersion":"1"}},"items":[{pods}]}}"#
+                    ),
+                ),
+                _ => (404, NOT_FOUND.to_owned()),
+            },
+            |line| line.contains("watch=true") && !line.contains("sendInitialEvents=true"),
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let (core, window, space) = scripted_core(&server, dir.path()).await;
+        let request = PlanRequest::Drain {
+            space,
+            node: "n".to_owned(),
+        };
+        let plan = core.command_plan(&window, request).await.unwrap();
+        let mut told = ran(&core, &window, plan.id).await;
+        match told.pop().unwrap() {
+            OperationEvent::Failed { error, .. } if refused => {
+                assert_eq!(error.code, ErrorCode::ServerForbidden);
+            }
+            OperationEvent::Done { text, .. } if !refused => assert_eq!(text, "Drained node n"),
+            other => panic!("the run ended otherwise: {other:?}"),
+        }
+        assert_eq!(told, tells);
+    }
+}
+
+#[tokio::test]
+async fn a_drain_whose_every_eviction_was_answered_says_that_it_only_waits() {
+    let server = Script::holding(
+        |line, _| match line {
+            NODE_READ | CORDON => (200, NODE.to_owned()),
+            _ if line.ends_with("/eviction") => (201, r#"{"kind":"Status"}"#.to_owned()),
+            _ if line.starts_with("GET /api/v1/pods?") => {
+                let pod = drained_pod("web-1", "ReplicaSet", "Running");
+                (
+                    200,
+                    format!(r#"{{"kind":"PodList","metadata":{{}},"items":[{pod}]}}"#),
+                )
+            }
+            _ => (404, NOT_FOUND.to_owned()),
+        },
+        |line| line.contains("watch=true"),
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let (core, window, space) = scripted_core(&server, dir.path()).await;
+    let request = PlanRequest::Drain {
+        space,
+        node: "n".to_owned(),
+    };
+    let plan = core.command_plan(&window, request).await.unwrap();
+    let (told, send) = events();
+    let execute = Execute {
+        plan: plan.id,
+        typed: None,
+    };
+    core.command_execute(&window, execute, send).await.unwrap();
+    let waiting = OperationEvent::Running {
+        text: "Waiting for 1 of 1 pod to leave node n".to_owned(),
+        sending: false,
+    };
+    until("it waits, with the pods' list still to come", || {
+        told.lock().unwrap().contains(&waiting)
+    })
+    .await;
+    core.command_cancel(&window, plan.id);
+    until("the run ends", || run_end(&told).is_some()).await;
+    assert!(matches!(
+        run_end(&told),
+        Some(OperationEvent::Stopped { .. })
+    ));
 }
 
 #[tokio::test]
@@ -1474,14 +1733,19 @@ async fn a_wait_for_objects_to_go_says_it_cannot_watch_them_once_the_context_nam
         let (told, send) = events();
         core.command_execute(&window, execute, send).await.unwrap();
         until("the run has come so far", || {
+            let lines = server.lines();
+            let listed = !drains || lines.iter().any(|line| watches(line));
             if writing {
-                let lines = server.lines();
-                lines.iter().filter(|line| writes(line)).count() == PODS.len()
-                    && (!drains || lines.iter().any(|line| watches(line)))
+                lines.iter().filter(|line| writes(line)).count() == PODS.len() && listed
             } else {
-                told.lock().unwrap().iter().any(|event| {
-                    matches!(event, OperationEvent::Running { text } if text.starts_with("Waiting for 2 of 2 pods"))
-                })
+                let waits = |event: &OperationEvent| {
+                    matches!(
+                        event,
+                        OperationEvent::Running { text, sending: false }
+                            if text.starts_with("Waiting for 2 of 2 pods")
+                    )
+                };
+                told.lock().unwrap().iter().any(waits) && listed
             }
         })
         .await;
@@ -1601,7 +1865,7 @@ async fn a_job_that_ended_since_its_plan_is_neither_suspended_nor_put_back() {
         .await
         .unwrap();
     let told = ran(&core, &window, plan.id).await;
-    let [OperationEvent::Failed { error }] = told.as_slice() else {
+    let [OperationEvent::Failed { error, .. }] = told.as_slice() else {
         panic!("{told:?}");
     };
     assert_eq!(error.code, ErrorCode::ActionNoChange);
@@ -1762,6 +2026,197 @@ fn manifest(space: &str, api_version: &str, kind: &str) -> twigo_ipc::ApplyReque
         force: false,
         drop: Vec::new(),
         draft: None,
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Stops {
+    AsItStarts,
+    AsItAsksWhetherTheNewOneCanBeMade,
+    AsItFirstReadsTheOldOne,
+    AsItReadsTheOldOneAgain,
+    AsItCreates,
+    Never,
+}
+
+#[tokio::test]
+async fn a_replace_that_is_stopped_sends_nothing_more_and_says_how_far_it_came() {
+    const READ: &str = "GET /api/v1/namespaces/a/pods/m";
+    const DELETE: &str = "DELETE /api/v1/namespaces/a/pods/m";
+    const CREATE: &str = "POST /api/v1/namespaces/a/pods";
+    const REFUSED: &str = r#"{"kind":"Status","apiVersion":"v1","status":"Failure","reason":"Invalid","code":422,"message":"spec: Forbidden","details":{"causes":[{"reason":"FieldValueForbidden","field":"spec","message":"field is immutable"}]}}"#;
+    let pod = |image: &str| {
+        json!({
+            "apiVersion": "v1",
+            "kind": "Pod",
+            "metadata": { "name": "m", "namespace": "a", "uid": "u-m", "resourceVersion": "1" },
+            "spec": { "containers": [{ "name": "app", "image": image }] },
+        })
+    };
+    let sending = |text: &str| OperationEvent::Running {
+        text: text.to_owned(),
+        sending: true,
+    };
+    let stopped = |text: &str| OperationEvent::Stopped {
+        text: text.to_owned(),
+        done: Vec::new(),
+    };
+    let waiting = sending("Waiting for pod m to go");
+    let creating = sending("Creating pod m");
+    let done = OperationEvent::Done {
+        text: "Recreated pod m".to_owned(),
+        undo_until: None,
+    };
+    let table = [
+        (
+            Stops::AsItStarts,
+            vec![stopped("Stopped recreating pod m, and deleted nothing")],
+            vec![],
+        ),
+        (
+            Stops::AsItAsksWhetherTheNewOneCanBeMade,
+            vec![stopped("Stopped recreating pod m, and deleted nothing")],
+            vec![],
+        ),
+        (
+            Stops::AsItFirstReadsTheOldOne,
+            vec![
+                waiting.clone(),
+                stopped("Stopped once pod m was deleted, and created nothing"),
+            ],
+            vec![DELETE],
+        ),
+        (
+            Stops::AsItReadsTheOldOneAgain,
+            vec![
+                waiting.clone(),
+                stopped(
+                    "Stopped waiting for pod m, which is still being deleted, and created nothing",
+                ),
+            ],
+            vec![DELETE],
+        ),
+        (
+            Stops::AsItCreates,
+            vec![
+                waiting.clone(),
+                creating.clone(),
+                stopped("Stopped once pod m was gone, and created nothing"),
+            ],
+            vec![DELETE],
+        ),
+        (
+            Stops::Never,
+            vec![waiting, creating.clone(), done],
+            vec![DELETE, CREATE],
+        ),
+    ];
+    for (stops, ended, writes) in table {
+        let ran = Arc::new(AtomicBool::new(false));
+        let deleted = Arc::new(AtomicBool::new(false));
+        let reads = AtomicUsize::new(0);
+        let held = Arc::new(AtomicBool::new(false));
+        let live = pod("one").to_string();
+        let server = Script::holding(
+            {
+                let deleted = Arc::clone(&deleted);
+                let lingers = stops == Stops::AsItReadsTheOldOneAgain;
+                move |line, _| match line {
+                    CORE => (
+                        200,
+                        SERVES_CONFIG_MAPS
+                            .replace("configmaps", "pods")
+                            .replace("ConfigMap", "Pod"),
+                    ),
+                    GROUPS => (200, SERVES_NO_GROUP.to_owned()),
+                    READ if !lingers && deleted.load(Ordering::SeqCst) => {
+                        (404, NOT_FOUND.to_owned())
+                    }
+                    READ => (200, live.clone()),
+                    DELETE => {
+                        deleted.store(true, Ordering::SeqCst);
+                        (200, live.clone())
+                    }
+                    _ if line.starts_with("PATCH ") => (422, REFUSED.to_owned()),
+                    _ if line.starts_with(CREATE) => (201, live.clone()),
+                    _ => (404, NOT_FOUND.to_owned()),
+                }
+            },
+            {
+                let (ran, held) = (Arc::clone(&ran), Arc::clone(&held));
+                move |line| {
+                    let again = line == READ && deleted.load(Ordering::SeqCst);
+                    let read = again.then(|| reads.fetch_add(1, Ordering::SeqCst));
+                    let holds = match stops {
+                        Stops::AsItAsksWhetherTheNewOneCanBeMade => {
+                            ran.load(Ordering::SeqCst) && line.starts_with(CREATE)
+                        }
+                        Stops::AsItFirstReadsTheOldOne => read == Some(0),
+                        Stops::AsItReadsTheOldOneAgain => read == Some(1),
+                        Stops::AsItStarts | Stops::AsItCreates | Stops::Never => false,
+                    };
+                    held.fetch_or(holds, Ordering::SeqCst);
+                    holds
+                }
+            },
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let (core, window, space) = scripted_core(&server, dir.path()).await;
+        let request = twigo_ipc::ApplyRequest {
+            edited: pod("two"),
+            ..manifest(&space, "v1", "Pod")
+        };
+        let previewed = core.apply_preview(&window, request).await.unwrap();
+        let twigo_ipc::ApplyPreviewed::Immutable {
+            recreate: Some(preview),
+            ..
+        } = previewed
+        else {
+            panic!("{previewed:?}");
+        };
+        let request = PlanRequest::Apply { space, preview };
+        let plan = core.command_plan(&window, request).await.unwrap();
+        let typed = match plan.friction {
+            Friction::Typed { text } => Some(text),
+            _ => None,
+        };
+        let (told, mut tell) = events();
+        let send = {
+            let (core, window) = (Arc::clone(&core), Arc::clone(&window));
+            let creating = (stops == Stops::AsItCreates).then(|| creating.clone());
+            move |event| {
+                if creating.as_ref() == Some(&event) {
+                    core.command_cancel(&window, plan.id);
+                }
+                tell(event)
+            }
+        };
+        let execute = Execute {
+            plan: plan.id,
+            typed,
+        };
+        let before = server.lines().len();
+        ran.store(true, Ordering::SeqCst);
+        core.command_execute(&window, execute, send).await.unwrap();
+        match stops {
+            Stops::AsItStarts => core.command_cancel(&window, plan.id),
+            Stops::AsItCreates | Stops::Never => {}
+            _ => {
+                until("the server holds a request", || held.load(Ordering::SeqCst)).await;
+                core.command_cancel(&window, plan.id);
+            }
+        }
+        if stops == Stops::AsItAsksWhetherTheNewOneCanBeMade {
+            server.release();
+        }
+        until("the run ends", || run_end(&told).is_some()).await;
+        assert_eq!(*told.lock().unwrap(), ended, "{stops:?}");
+        let mut wrote = server.lines().split_off(before);
+        wrote.retain(|line| !line.starts_with("GET ") && !line.contains("dryRun=All"));
+        assert_eq!(wrote.len(), writes.len(), "{stops:?}: {wrote:?}");
+        for (wrote, write) in wrote.iter().zip(writes) {
+            assert!(wrote.starts_with(write), "{stops:?}: {wrote}");
+        }
     }
 }
 
@@ -2949,7 +3404,7 @@ async fn a_pod_replaced_since_the_plan_gets_no_debug_container() {
     core.command_execute(&window, request, send).await.unwrap();
     until("it fails", || {
         told.lock().unwrap().iter().any(|event| {
-            matches!(event, OperationEvent::Failed { error } if error.code == ErrorCode::ActionObjectChanged)
+            matches!(event, OperationEvent::Failed { error, .. } if error.code == ErrorCode::ActionObjectChanged)
         })
     })
     .await;
@@ -2975,7 +3430,7 @@ async fn a_debug_container_is_added_only_with_a_place_for_its_session_which_goes
     core.command_execute(&window, request, send).await.unwrap();
     until("it fails", || {
         told.lock().unwrap().iter().any(|event| {
-            matches!(event, OperationEvent::Failed { error } if error.code == ErrorCode::SessionNoPlace)
+            matches!(event, OperationEvent::Failed { error, .. } if error.code == ErrorCode::SessionNoPlace)
         })
     })
     .await;
@@ -3066,7 +3521,7 @@ async fn a_stopped_delete_s_ended_line_holds_its_sentence_and_the_failed_codes_a
     core.command_execute(&window, execute, send).await.unwrap();
     until("it waits for the second to go", || {
         told.lock().unwrap().iter().any(|event| {
-            matches!(event, OperationEvent::Running { text } if text.starts_with("Waiting for 1 of"))
+            matches!(event, OperationEvent::Running { text, .. } if text.starts_with("Waiting for 1 of"))
         })
     })
     .await;
@@ -3080,12 +3535,12 @@ async fn a_stopped_delete_s_ended_line_holds_its_sentence_and_the_failed_codes_a
     .await;
 
     let told = told.lock().unwrap();
-    let Some(OperationEvent::Stopped { text }) = told.last() else {
-        panic!("the run stopped: {told:?}");
+    let Some(OperationEvent::Failed { error, .. }) = told.last() else {
+        panic!("a stop hides no failure: {told:?}");
     };
     assert!(
-        text.contains("hunter2"),
-        "the window keeps what the server said: {text}"
+        error.message.contains("hunter2"),
+        "the window keeps what the server said: {error:?}"
     );
     let file = std::fs::read_to_string(dir.path().join("audit.jsonl")).unwrap();
     let ended = audit(dir.path())
@@ -3110,6 +3565,144 @@ async fn a_stopped_delete_s_ended_line_holds_its_sentence_and_the_failed_codes_a
     assert_eq!(event["fields"]["code"], "server.forbidden");
     assert_eq!(event["fields"]["outcome"], "stopped");
     assert!(!event.to_string().contains("hunter2"), "{event}");
+}
+
+#[tokio::test]
+async fn a_delete_that_ends_short_names_the_objects_that_nothing_is_left_to_do_for() {
+    const REPLACED: &str = "config map replaced was replaced since you confirmed, so Twigo left it";
+    let all = ["taken", "gone", "replaced", "refused", "missing"];
+    let table = [
+        (
+            &all[..],
+            true,
+            Some(ErrorCode::ServerForbidden),
+            format!(
+                "Stopped waiting for 1 config map, which is still being deleted; 1 was already gone; {REPLACED}; config map refused: no"
+            ),
+            &["missing", "taken", "gone", "replaced"][..],
+        ),
+        (
+            &all[..],
+            false,
+            Some(ErrorCode::ServerForbidden),
+            format!(
+                "Deleted 1 of 4 config maps; 1 was already gone; {REPLACED}; config map refused: no"
+            ),
+            &["missing", "taken", "gone", "replaced"][..],
+        ),
+        (
+            &["taken", "gone"][..],
+            true,
+            None,
+            "Stopped waiting for 1 config map, which is still being deleted; 1 was already gone"
+                .to_owned(),
+            &["taken", "gone"][..],
+        ),
+        (
+            &["taken", "replaced"][..],
+            false,
+            None,
+            format!("Deleted 1 config map; {REPLACED}"),
+            &[][..],
+        ),
+        (
+            &["replaced"][..],
+            false,
+            Some(ErrorCode::ActionObjectChanged),
+            format!("Deleted nothing; {REPLACED}"),
+            &["replaced"][..],
+        ),
+        (
+            &["replaced", "gone"][..],
+            false,
+            Some(ErrorCode::ActionObjectChanged),
+            format!("Deleted 0 config maps; 1 was already gone; {REPLACED}"),
+            &["replaced", "gone"][..],
+        ),
+        (
+            &["refused"][..],
+            false,
+            Some(ErrorCode::ServerForbidden),
+            "no".to_owned(),
+            &[][..],
+        ),
+        (
+            &["refused", "missing"][..],
+            false,
+            Some(ErrorCode::ServerForbidden),
+            "Deleted nothing; config map refused: no".to_owned(),
+            &["missing"][..],
+        ),
+    ];
+    for (asked, stops, code, text, done) in table {
+        let server = Script::new(move |line, _| {
+            let status = |code: u16| {
+                (
+                    code,
+                    format!(
+                        r#"{{"kind":"Status","apiVersion":"v1","status":"Failure","message":"no","code":{code}}}"#
+                    ),
+                )
+            };
+            let object = |name: &str| {
+                format!(
+                    r#"{{"kind":"ConfigMap","apiVersion":"v1","metadata":{{"name":"{name}","namespace":"a","uid":"u-{name}","resourceVersion":"1"}}}}"#
+                )
+            };
+            if line.contains("/configmaps?") {
+                let left = if stops {
+                    object("taken")
+                } else {
+                    String::new()
+                };
+                let list = format!(
+                    r#"{{"kind":"ConfigMapList","apiVersion":"v1","metadata":{{"resourceVersion":"2"}},"items":[{left}]}}"#
+                );
+                return (200, list);
+            }
+            match line.rsplit_once('/') {
+                Some(("GET /api/v1/namespaces/a/configmaps", "missing")) => status(404),
+                Some(("GET /api/v1/namespaces/a/configmaps", name)) => (200, object(name)),
+                Some(("DELETE /api/v1/namespaces/a/configmaps", name)) => match name {
+                    "taken" => (200, object(name)),
+                    "gone" => status(404),
+                    "replaced" => status(409),
+                    _ => status(403),
+                },
+                _ => status(404),
+            }
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let (core, window, space) = scripted_core(&server, dir.path()).await;
+        let request = PlanRequest::Delete {
+            space,
+            targets: asked.iter().map(|name| configmap(name)).collect(),
+        };
+        let plan = core.command_plan(&window, request).await.unwrap();
+        let typed = match plan.friction {
+            Friction::Typed { text } => Some(text),
+            _ => None,
+        };
+        let (told, send) = events();
+        let execute = Execute {
+            plan: plan.id,
+            typed,
+        };
+        core.command_execute(&window, execute, send).await.unwrap();
+        if stops {
+            until("it waits", || !told.lock().unwrap().is_empty()).await;
+            core.command_cancel(&window, plan.id);
+        }
+        until("the run ends", || run_end(&told).is_some()).await;
+        let ended = match run_end(&told).unwrap() {
+            OperationEvent::Failed { error, done } => (Some(error.code), error.message, done),
+            OperationEvent::Stopped { text, done } => (None, text, done),
+            OperationEvent::Done { text, .. } => (None, text, Vec::new()),
+            other => panic!("the run ended otherwise: {other:?}"),
+        };
+        let done: Vec<_> = done.iter().map(|name| configmap(name)).collect();
+        assert_eq!(ended, (code, text, done), "{asked:?}");
+    }
 }
 
 #[test]

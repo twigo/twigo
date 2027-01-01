@@ -11,6 +11,7 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::future::Future;
+use std::iter;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -20,7 +21,7 @@ use tokio::sync::watch;
 use tokio::time::Instant;
 use twigo_ipc::{
     Affected, ContextAccess, DebugSession, DryRun, ErrorCode, Execute, Friction, IpcError,
-    Namespaces, OperationEvent, Plan, PlanContext, PlanId, PreviewId, SubscriptionId,
+    Namespaces, OperationEvent, Plan, PlanContext, PlanId, PreviewId, ResourceRef, SubscriptionId,
 };
 use twigo_kube::client::Clients;
 use twigo_policy::friction::{self, Risk, covers};
@@ -209,12 +210,20 @@ pub(crate) enum Finished {
         text: String,
         revert: Box<Revert>,
     },
-    /// Stopped by the person. `failed` holds the requests that failed
-    /// before: their messages quote the server, so the window is told them
-    /// after `text` and the audit log records their codes alone.
+    /// Stopped by the person, with the requests that failed before and the
+    /// targets that nothing is left to do for.
     Stopped {
         text: String,
         failed: Vec<IpcError>,
+        done: Vec<ResourceRef>,
+    },
+    /// Came to its end with at least one request that failed, as
+    /// [`Finished::ended`] makes it. One that failed whole is an [`IpcError`].
+    Failed {
+        text: String,
+        first: IpcError,
+        rest: Vec<IpcError>,
+        done: Vec<ResourceRef>,
     },
     Revealed {
         value: String,
@@ -234,6 +243,22 @@ impl Finished {
         Self::Stopped {
             text,
             failed: Vec::new(),
+            done: Vec::new(),
+        }
+    }
+
+    /// The end of a run that nobody stopped: `Done` where nothing `failed`,
+    /// else `Failed`, with the targets that nothing is left to do for.
+    pub(crate) fn ended(text: String, failed: Vec<IpcError>, done: Vec<ResourceRef>) -> Self {
+        let mut failed = failed.into_iter();
+        match failed.next() {
+            None => Self::Done(text),
+            Some(first) => Self::Failed {
+                text,
+                first,
+                rest: failed.collect(),
+                done,
+            },
         }
     }
 
@@ -262,22 +287,24 @@ impl Finished {
                 text,
                 Vec::new(),
             ),
-            Finished::Stopped { text, failed } => {
-                let mut codes = Vec::new();
-                for error in &failed {
-                    if !codes.contains(&error.code) {
-                        codes.push(error.code);
+            Finished::Stopped { text, failed, done } => {
+                let (event, codes) = match failed.split_first() {
+                    None => {
+                        let text = text.clone();
+                        (OperationEvent::Stopped { text, done }, Vec::new())
                     }
-                }
-                let told = failed.iter().fold(text.clone(), |told, error| {
-                    format!("{told}; {}", error.message)
-                });
-                (
-                    OperationEvent::Stopped { text: told },
-                    "stopped",
-                    text,
-                    codes,
-                )
+                    Some((first, rest)) => failure(&text, first, rest, done),
+                };
+                (event, "stopped", text, codes)
+            }
+            Finished::Failed {
+                text,
+                first,
+                rest,
+                done,
+            } => {
+                let (event, codes) = failure(&text, &first, &rest, done);
+                (event, "failed", text, codes)
             }
             Finished::Revealed { value, binary } => (
                 OperationEvent::Revealed { value, binary },
@@ -305,6 +332,26 @@ impl Finished {
     }
 }
 
+/// The end of a run some of whose requests failed, told as a failure, which
+/// waits to be read, and their codes. Their messages quote the server, so they
+/// stand after `text` for the window alone.
+fn failure(
+    text: &str,
+    first: &IpcError,
+    rest: &[IpcError],
+    done: Vec<ResourceRef>,
+) -> (OperationEvent, Vec<ErrorCode>) {
+    let (mut told, mut codes) = (text.to_owned(), Vec::new());
+    for error in iter::once(first).chain(rest) {
+        told = format!("{told}; {}", error.message);
+        if !codes.contains(&error.code) {
+            codes.push(error.code);
+        }
+    }
+    let error = IpcError::new(first.code, told);
+    (OperationEvent::Failed { error, done }, codes)
+}
+
 type Sender = Box<dyn FnMut(OperationEvent) -> bool + Send>;
 
 /// What a run tells the webview while it goes, and how it hears to stop.
@@ -324,14 +371,33 @@ impl Progress {
         (progress, Stop(stop))
     }
 
+    /// Tells how a run goes where a stop keeps nothing from being sent: at
+    /// most it ends the wait for what was sent.
     pub(crate) fn running(&self, text: impl Into<String>) {
-        self.tell(OperationEvent::Running { text: text.into() });
+        self.tell(OperationEvent::Running {
+            text: text.into(),
+            sending: false,
+        });
+    }
+
+    /// Tells how a run goes where a stop keeps something from being sent.
+    pub(crate) fn sending(&self, text: impl Into<String>) {
+        self.tell(OperationEvent::Running {
+            text: text.into(),
+            sending: true,
+        });
     }
 
     pub(crate) fn tell(&self, event: OperationEvent) {
         // A panic in the webview's closure, the only code that runs under
         // this lock, leaves nothing the next event cannot be sent through.
         (self.send.lock().unwrap_or_else(PoisonError::into_inner))(event);
+    }
+
+    /// These `clients` for requests that a stop keeps from going out, wherever
+    /// they wait: each ends with `action.stopped` ([`Clients::until`]).
+    pub(crate) fn until_stopped(&self, clients: &Clients) -> Clients {
+        clients.until(self.stop.clone())
     }
 
     /// Whether it was asked to stop.
@@ -745,7 +811,9 @@ impl Bus {
                 }
                 Err(error) => {
                     let code = error.code;
-                    (OperationEvent::Failed { error }, "failed", None, vec![code])
+                    let done = Vec::new();
+                    let event = OperationEvent::Failed { error, done };
+                    (event, "failed", None, vec![code])
                 }
             };
             if let Some(code) = codes.first() {

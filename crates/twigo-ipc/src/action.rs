@@ -261,6 +261,9 @@ pub enum OperationEvent {
     /// Under way, as it says: `Waiting for pod web-1 to go`.
     Running {
         text: String,
+        /// Whether a stop keeps something from being sent, where otherwise it
+        /// only ends the wait for what was sent.
+        sending: bool,
     },
     /// Done, as it says: `Deleted pod web-1`; `undo_until` is when its undo
     /// ends, in milliseconds since the epoch, for an action that has one.
@@ -268,16 +271,16 @@ pub enum OperationEvent {
         text: String,
         undo_until: Option<i64>,
     },
-    /// Stopped on request, as it says, with what it sent standing.
+    /// Stopped on request, as it says, with what it sent standing and no
+    /// request of it failed.
     Stopped {
         text: String,
+        /// The targets it was asked for that nothing is left to do for.
+        done: Vec<ResourceRef>,
     },
     /// A Secret's value, or a part of a Helm release as its [`HelmPart`]
     /// says, shown until the Reveal ends; base64 when it is not UTF-8.
-    Revealed {
-        value: String,
-        binary: bool,
-    },
+    Revealed { value: String, binary: bool },
     /// A shell's session, which starts once `shell_open` names it.
     Session {
         id: SubscriptionId,
@@ -290,5 +293,7 @@ pub enum OperationEvent {
     },
     Failed {
         error: IpcError,
+        /// As of `stopped`: some may be done where others failed.
+        done: Vec<ResourceRef>,
     },
 }

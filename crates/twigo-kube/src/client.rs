@@ -463,6 +463,12 @@ impl Clients {
         self.gated(steward.planned(&self.gate, writes))
     }
 
+    /// These clients for what `stop` holds back: once it says so they send
+    /// nothing more, and what has not gone out ends at once ([`Gate::until`]).
+    pub fn until(&self, stop: watch::Receiver<bool>) -> Self {
+        self.stacked(self.gate.until(stop), self.getting)
+    }
+
     /// These clients, an MCP client's, for a read of Secrets the core makes
     /// for it and masks, which let through that `read` and no other read of
     /// Secrets ([`Steward::masked`]).

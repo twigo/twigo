@@ -520,7 +520,7 @@ async fn a_rollback_plans_from_its_preview_and_says_who_puts_it_back() {
 
 fn failed(told: &[OperationEvent]) -> ErrorCode {
     match told.last() {
-        Some(OperationEvent::Failed { error }) => error.code,
+        Some(OperationEvent::Failed { error, .. }) => error.code,
         other => panic!("{other:?}"),
     }
 }

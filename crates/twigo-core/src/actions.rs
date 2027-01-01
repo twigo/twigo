@@ -49,7 +49,7 @@ pub(crate) use trigger::trigger;
 use twigo_cache::hub::Subscription;
 use twigo_cache::table::Row;
 use twigo_extension::shown_json;
-use twigo_ipc::{ErrorCode, IpcError, ObjectRef, ResourceRef};
+use twigo_ipc::{ErrorCode, Gvr, IpcError, ObjectRef, ResourceRef};
 use twigo_kinds::Resource;
 use twigo_kube::client::{Clients, Cluster};
 use twigo_kube::errors::Class;
@@ -137,6 +137,26 @@ impl Target {
             name,
             path,
         })
+    }
+
+    /// The object as the webview named it.
+    pub(crate) fn reference(&self) -> ResourceRef {
+        let Resource {
+            group,
+            version,
+            resource,
+            namespaced,
+        } = self.resource.clone();
+        ResourceRef {
+            gvr: Gvr {
+                group,
+                version,
+                resource,
+            },
+            namespaced,
+            namespace: self.namespace.clone(),
+            name: self.name.clone(),
+        }
     }
 
     /// Whether it is of `group`'s `resources`.
@@ -256,8 +276,8 @@ pub(crate) struct Present {
     pub targets: Vec<Target>,
     /// Those of `targets`, in their order.
     pub objects: Vec<Value>,
-    /// The names of the others.
-    pub gone: Vec<String>,
+    /// The others.
+    pub gone: Vec<Target>,
 }
 
 /// Reads each of `targets`, and refuses with the server's `404` where none is
@@ -277,7 +297,7 @@ pub(crate) async fn present(clients: &Clients, targets: Vec<Target>) -> Result<P
                 present.objects.push(object);
             }
             Found::Missing(error) => {
-                present.gone.push(target.name);
+                present.gone.push(target);
                 missing.get_or_insert(error);
             }
         }
@@ -288,9 +308,10 @@ pub(crate) async fn present(clients: &Clients, targets: Vec<Target>) -> Result<P
     }
 }
 
-/// How a plan says that the objects of these names are not there any more.
-pub(crate) fn gone_already(gone: &[String]) -> Option<String> {
-    (!gone.is_empty()).then(|| format!("Gone already, so not in this: {}.", gone.join(", ")))
+/// How a plan says that these objects are not there any more.
+pub(crate) fn gone_already(gone: &[Target]) -> Option<String> {
+    let names: Vec<&str> = gone.iter().map(|target| target.name.as_str()).collect();
+    (!gone.is_empty()).then(|| format!("Gone already, so not in this: {}.", names.join(", ")))
 }
 
 /// Waits after the try `attempt` of a write that lost to another, longer
@@ -303,21 +324,21 @@ pub(crate) async fn lost(attempt: usize) {
 }
 
 /// What a run's check of the object it just read decides.
-pub(crate) enum Check<T> {
+pub(crate) enum Check<T, E = Finished> {
     /// Write as of that read, keeping what the check read beside it.
     Write(T),
-    /// End the run without writing, as it says.
-    End(Finished),
+    /// End without writing, as it says.
+    End(E),
 }
 
 /// How a write as of a read went.
-pub(crate) enum AsOf<T> {
+pub(crate) enum AsOf<T, E = Finished> {
     /// The server's answer to the write, and what the check kept.
     Written {
         answer: Value,
         kept: T,
     },
-    Ended(Finished),
+    Ended(E),
 }
 
 /// Reads the object at `read`, which `check` refuses, ends the run on or
@@ -325,7 +346,7 @@ pub(crate) enum AsOf<T> {
 /// resourceVersion, so a write in between makes it fail with a `409`
 /// instead of being lost to it. A write that lost reads again, up to
 /// [`ATTEMPTS`] times, before the run gives up with `changing`.
-pub(crate) async fn write_as_of<T, Checked>(
+pub(crate) async fn write_as_of<T, E, Checked>(
     clients: &Clients,
     read: &str,
     patched: &str,
@@ -333,9 +354,9 @@ pub(crate) async fn write_as_of<T, Checked>(
     patch: &Value,
     mut check: impl FnMut(Value) -> Checked,
     changing: IpcError,
-) -> Result<AsOf<T>, IpcError>
+) -> Result<AsOf<T, E>, IpcError>
 where
-    Checked: Future<Output = Result<Check<T>, IpcError>>,
+    Checked: Future<Output = Result<Check<T, E>, IpcError>>,
 {
     let mut patch = patch.clone();
     for attempt in 0..ATTEMPTS {

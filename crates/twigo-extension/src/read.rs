@@ -19,6 +19,7 @@ use crate::overview::{Body, Field, Finding, Overview, Row, Rows, Section, Vital}
 use crate::page;
 use crate::source;
 use crate::template::{self, Entry, Template};
+use crate::words;
 
 mod actions;
 
@@ -43,6 +44,7 @@ impl Extension {
         let file: source::File =
             parse(yaml).map_err(|fault| newer(yaml, &twigo).unwrap_or(fault))?;
         requirement(&file.twigo, &twigo)?;
+        words::title(&file.title).map_err(|message| Fault::new("title", message))?;
         let version = semver(&file.version)?;
         // Nothing else opens from Twigo.
         if let Some(homepage) = &file.homepage

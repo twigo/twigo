@@ -1,7 +1,9 @@
 //! Sends the writes that a plan showed, and follows what they were written to
 //! until the extension says how it ended.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
+use std::convert::Infallible;
+use std::future::ready;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use futures::StreamExt;
@@ -11,7 +13,7 @@ use serde_json::Value;
 use tokio::sync::Semaphore;
 use twigo_cache::hub::Hub;
 use twigo_extension::{Progress as Going, UNSORTED, Unwritten};
-use twigo_ipc::{ActionWrites, ErrorCode, IpcError};
+use twigo_ipc::{ActionWrites, ErrorCode, IpcError, ResourceRef};
 use twigo_kube::client::Clients;
 
 use super::super::{
@@ -57,26 +59,20 @@ enum State {
 impl Run {
     pub(super) async fn run(self, cx: RunCx) -> Result<Finished, IpcError> {
         let clients = cx.clients(self.goes.nothing()).await?;
-        let sending: Vec<_> = (self.each.iter())
-            .map(|each| self.send(&clients, each))
-            .collect();
-        let sent: Vec<_> = stream::iter(sending).buffered(AT_ONCE).collect().await;
-        let (mut taken, mut failed) = (Vec::new(), Vec::new());
-        for (each, sent) in self.each.iter().zip(sent) {
-            match sent {
-                Ok(sent) => taken.push(sent),
-                Err(error) => failed.push((each, error)),
-            }
+        let sending = cx.progress.until_stopped(&clients);
+        let (taken, mut failed) = self.send_all(&sending, &cx.progress).await;
+        let wrote = self.wrote(taken.len(), taken.first());
+        if taken.len() + failed.len() < self.each.len() {
+            return Ok(self.stopped(&format!("; it {wrote}"), &failed, done(&taken)));
         }
         if taken.is_empty() || !self.act.action().follows() {
-            let told = format!("{} {}", self.sent(), self.named(taken.len(), taken.first()));
-            return self.finished(told, &failed);
+            return self.finished(wrote, &failed, done(&taken));
         }
         let told = Told {
             run: &self,
             progress: &cx.progress,
             states: Mutex::new(taken.iter().map(|_| State::Under(None)).collect()),
-            said: Mutex::new(format!("{}: {}", self.act.title(), self.what)),
+            said: Mutex::default(),
         };
         let following = taken.iter().enumerate().map(|(at, sent)| {
             let (run, told, clients) = (&self, &told, &clients);
@@ -94,27 +90,27 @@ impl Run {
             .into_inner()
             .unwrap_or_else(PoisonError::into_inner);
         let (mut finished, mut unseen, mut left) = (0, 0, 0);
+        let mut stands = Vec::new();
         for (sent, state) in taken.iter().zip(states) {
             match state {
+                State::Badly(error) => {
+                    failed.push((sent.each, error));
+                    continue;
+                }
                 State::Finished => finished += 1,
                 State::Unseen => unseen += 1,
-                State::Badly(error) => failed.push((sent.each, error)),
                 State::Under(_) | State::Untold(_) => left += 1,
             }
+            stands.push(sent);
         }
-        let title = self.act.title();
+        let done = done(stands);
         if stopped {
             let left = match self.each.len() {
                 1 => self.named(1, taken.first()),
                 _ => counted(left, &self.noun()),
             };
-            return Ok(Finished::Stopped {
-                text: format!("{title}: stopped following {left}; what was sent stands"),
-                failed: failed
-                    .iter()
-                    .map(|(each, error)| named(each, error))
-                    .collect(),
-            });
+            let told = format!(" following {left}; what was sent stands");
+            return Ok(self.stopped(&told, &failed, done));
         }
         let only = taken.first();
         let text = match (self.each.len(), unseen) {
@@ -130,7 +126,7 @@ impl Run {
                 self.sent()
             ),
         };
-        self.finished(text, &failed)
+        self.finished(text, &failed, done)
     }
 
     /// `changed`.
@@ -139,6 +135,12 @@ impl Run {
             Goes::Patch { .. } => "changed",
             Goes::Create(_) => "created",
         }
+    }
+
+    /// What the server took, as [`Run::named`] names it: `changed 2 of 3
+    /// widgets`.
+    fn wrote(&self, count: usize, only: Option<&Sent<'_>>) -> String {
+        format!("{} {}", self.sent(), self.named(count, only))
     }
 
     /// The words of the kind it writes: `widget`.
@@ -163,41 +165,99 @@ impl Run {
         }
     }
 
-    /// The end of the run, which `told` says, with each failure where there
-    /// are several objects, and the failure alone where there is one.
-    fn finished(&self, told: String, failed: &[(&Each, IpcError)]) -> Result<Finished, IpcError> {
-        let told = format!("{}: {told}", self.act.title());
-        match failed {
-            [] => Ok(Finished::Done(told)),
-            [(_, error)] if self.each.len() == 1 => Err(error.clone()),
-            [(_, first), ..] => Err(IpcError::new(
-                first.code,
-                failed.iter().fold(told, |told, (each, error)| {
-                    format!("{told}; {}", named(each, error).message)
-                }),
-            )),
+    /// The end of a run that was stopped, which `told` goes on to say.
+    fn stopped(
+        &self,
+        told: &str,
+        failed: &[(&Each, IpcError)],
+        done: Vec<ResourceRef>,
+    ) -> Finished {
+        Finished::Stopped {
+            text: format!("{}: stopped{told}", self.act.title()),
+            failed: failed.iter().map(named).collect(),
+            done,
         }
     }
 
+    /// The end of the run, which `told` says, or the failure alone where it was
+    /// for one object.
+    fn finished(
+        &self,
+        told: String,
+        failed: &[(&Each, IpcError)],
+        done: Vec<ResourceRef>,
+    ) -> Result<Finished, IpcError> {
+        if let ([(_, error)], 1) = (failed, self.each.len()) {
+            return Err(error.clone());
+        }
+        let text = format!("{}: {told}", self.act.title());
+        Ok(Finished::ended(
+            text,
+            failed.iter().map(named).collect(),
+            done,
+        ))
+    }
+
+    /// Sends the plan's writes, and of several tells after each answer how far
+    /// it has come: those the server took, and those that failed, both in the
+    /// plan's order. What a stop kept from going out is in neither. `clients`
+    /// are those of [`Progress::until_stopped`].
+    async fn send_all<'a>(
+        &'a self,
+        clients: &Clients,
+        progress: &Progress,
+    ) -> (Vec<Sent<'a>>, Vec<(&'a Each, IpcError)>) {
+        let sends = (0..self.each.len())
+            .map(|at| async move { (at, self.send(clients, &self.each[at]).await) });
+        let mut answers = stream::iter(sends)
+            .buffer_unordered(AT_ONCE)
+            .filter(|(_, sent)| {
+                let kept = |error: &IpcError| error.code == ErrorCode::ActionStopped;
+                ready(!sent.as_ref().err().is_some_and(kept))
+            });
+        let (mut taken, mut failed) = (BTreeMap::new(), BTreeMap::new());
+        while taken.len() + failed.len() < self.each.len() {
+            if self.each.len() > 1 {
+                let title = self.act.title();
+                let wrote = self.wrote(taken.len(), None);
+                progress.sending(match failed.len() {
+                    0 => format!("{title}: {wrote}"),
+                    failed => format!("{title}: {wrote}; {failed} failed"),
+                });
+            }
+            match answers.next().await {
+                Some((at, Ok(sent))) => {
+                    taken.insert(at, sent);
+                }
+                Some((at, Err(error))) => {
+                    failed.insert(at, (&self.each[at], error));
+                }
+                None => break,
+            }
+        }
+        (
+            taken.into_values().collect(),
+            failed.into_values().collect(),
+        )
+    }
+
     /// Sends the plan's write for one object, as of a read of it that comes to
-    /// the same write.
+    /// that write.
     async fn send<'a>(&self, clients: &Clients, each: &'a Each) -> Result<Sent<'a>, IpcError> {
         let (answer, object) = match self.goes {
             Goes::Patch { .. } => {
                 let path = strictly(&each.path, false);
-                let written = write_as_of(
+                let written = write_as_of::<_, Infallible, _>(
                     clients,
                     &each.target.path,
                     &path,
                     super::MERGE_PATCH,
                     &each.body,
-                    async |object| self.held(each, object).await.map(Check::Write),
+                    async |object| Ok(Check::Write(self.held(each, object).await?)),
                     kept_changing(&each.what),
                 );
-                match written.await? {
-                    AsOf::Written { answer, kept } => (answer, kept),
-                    AsOf::Ended(_) => unreachable!("the check never ends the run"),
-                }
+                let AsOf::Written { answer, kept } = written.await?;
+                (answer, kept)
             }
             Goes::Create(_) => {
                 let object = self.held(each, get(clients, &each.target.path).await?);
@@ -382,8 +442,14 @@ impl Run {
     }
 }
 
+/// The objects of these writes, which stand.
+fn done<'a>(stand: impl IntoIterator<Item = &'a Sent<'a>>) -> Vec<ResourceRef> {
+    let stand = stand.into_iter();
+    stand.map(|sent| sent.each.target.reference()).collect()
+}
+
 /// A failure that names its object, as one about the object itself does already.
-fn named(each: &Each, error: &IpcError) -> IpcError {
+fn named((each, error): &(&Each, IpcError)) -> IpcError {
     match error.code {
         ErrorCode::ActionObjectChanged | ErrorCode::ActionKeptChanging => error.clone(),
         code => IpcError::new(code, format!("{}: {}", each.what, error.message)),

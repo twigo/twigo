@@ -7,7 +7,7 @@ use std::convert::Infallible;
 use std::sync::{Arc, Mutex};
 
 use http::header::{ACCEPT, UPGRADE};
-use http::{Method, Request};
+use http::{Method, Request, Response};
 use jiff::{SignedDuration, Timestamp};
 use tower::{ServiceBuilder, ServiceExt};
 use twigo_ipc::{BlockReason, Mode, Namespaces, RequestClass};
@@ -982,7 +982,7 @@ pub(crate) async fn through(
         let reached = Arc::clone(&reached);
         tower::service_fn(move |_: Request<()>| {
             *reached.lock().unwrap() += 1;
-            async { Ok::<_, Infallible>(()) }
+            async { Ok::<_, Infallible>(Response::new(())) }
         })
     };
     let service = ServiceBuilder::new()
@@ -2370,7 +2370,7 @@ async fn a_relock_stops_an_approved_request_that_waited_below_the_gate() {
         let reached = Arc::clone(&reached);
         tower::service_fn(move |_: Request<()>| {
             *reached.lock().unwrap() += 1;
-            async { Ok::<_, Infallible>(()) }
+            async { Ok::<_, Infallible>(Response::new(())) }
         })
     };
     let service = ServiceBuilder::new()

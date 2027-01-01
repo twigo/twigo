@@ -94,7 +94,8 @@ export const reference = (subject: Subject): ResourceRef => ({
 
 /**
  * Asks `what` of the marked rows of the list a command was run from, as the
- * objects it acts on, and takes the marks off once that is done or stopped.
+ * objects it acts on, and takes the marks off those that nothing is left to do
+ * for once it ends.
  */
 export async function onMarked(
   selection: Selection,
@@ -107,20 +108,36 @@ export async function onMarked(
   if (uri === undefined || !list) return;
   // The list's, which a selected workload's keys do not say.
   const namespaced = statuses.get(uri)?.query?.namespaced === true;
-  const marked = [...selection.marks(uri)];
-  const targets = marked.map((id): ResourceRef => {
+  const marked = [...selection.marks(uri)].map((id) => {
     const { namespace, name } = objectOfRow(id, namespaced);
-    return {
+    const target: ResourceRef = {
       gvr: list.gvr,
       namespaced,
       namespace: namespace ?? null,
       name,
     };
+    return { id, target };
   });
-  const { state } = await what(list.space, targets);
-  if (state === "done" || state === "stopped")
-    selection.mark(uri, marked, false);
+  const targets = marked.map(({ target }) => target);
+  const outcome = await what(list.space, targets);
+  const done =
+    outcome.state === "done"
+      ? targets
+      : outcome.state === "stopped" || outcome.state === "failed"
+        ? outcome.done
+        : [];
+  const keys = new Set(done.map(keyOf));
+  const ended = marked.filter(({ target }) => keys.has(keyOf(target)));
+  selection.mark(
+    uri,
+    ended.map(({ id }) => id),
+    false,
+  );
 }
+
+/** Tells apart the objects of one resource. */
+const keyOf = ({ namespace, name }: ResourceRef): string =>
+  `${namespace ?? ""}/${name}`;
 
 /** A command on a list's selected row or on its marked rows, and the menus that place it. */
 export interface Verb {

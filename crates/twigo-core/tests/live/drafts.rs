@@ -664,7 +664,7 @@ async fn the_recreate_of_a_draft_names_it_and_ends_it_once_done_and_a_stopped_on
     let stopped = tokio::time::timeout(WAIT, async {
         loop {
             match events.recv().await.unwrap() {
-                OperationEvent::Running { text } if text.starts_with("Waiting") => {
+                OperationEvent::Running { text, .. } if text.starts_with("Waiting") => {
                     agent.core.command_cancel(&window, plan.id);
                 }
                 OperationEvent::Running { .. } => {}

@@ -8,6 +8,7 @@ import type {
   PlanId,
   PlanRequest,
   DebugSession,
+  ResourceRef,
   SubscriptionId,
 } from "@twigo/protocol";
 import { toIpcError } from "@twigo/protocol";
@@ -53,12 +54,14 @@ export interface Marking {
   readonly cancel: () => void;
 }
 
-/** A run under way that said it waits. */
+/** A run under way that said how it goes. */
 export interface Running {
   readonly id: number;
   /** Null for what acts on no context. */
   readonly context: string | null;
   readonly text: string;
+  /** Whether a stop keeps something from being sent, or only ends the wait. */
+  readonly sending: boolean;
   readonly stop: () => void;
 }
 
@@ -89,8 +92,11 @@ interface Undo {
  * there.
  */
 export type Outcome =
+  | { readonly state: "done" | "cancelled" | "refused" }
   | {
-      readonly state: "done" | "stopped" | "cancelled" | "failed" | "refused";
+      readonly state: "stopped" | "failed";
+      /** The targets it was asked for that nothing is left to do for. */
+      readonly done: readonly ResourceRef[];
     }
   | {
       readonly state: "revealed";
@@ -257,10 +263,9 @@ export class Operations {
               this.#tile(spaceOf(request), blocked?.context),
               unlockAction(this, error),
             );
-            return {
-              state:
-                toIpcError(error).blocked === undefined ? "failed" : "refused",
-            };
+            return blocked === undefined
+              ? { state: "failed", done: [] }
+              : { state: "refused" };
           }
           release ??= this.#hold();
           const marked = await this.#mark(blocked.context);
@@ -522,6 +527,7 @@ export class Operations {
               id: plan.id,
               context,
               text: event.text,
+              sending: event.sending,
               stop,
             });
             this.#changed();
@@ -531,7 +537,7 @@ export class Operations {
             return;
           case "stopped":
             notify.info(event.text, { tile });
-            end({ state: "stopped" });
+            end({ state: "stopped", done: event.done });
             return;
           case "revealed":
             end({
@@ -551,7 +557,7 @@ export class Operations {
             return;
           case "failed":
             this.#fail(event.error, tile);
-            end({ state: "failed" });
+            end({ state: "failed", done: event.done });
             return;
         }
       };
@@ -563,7 +569,7 @@ export class Operations {
         )
         .then(begin, (error: unknown) => {
           this.#fail(error, tile);
-          end({ state: "failed" });
+          end({ state: "failed", done: [] });
         });
     });
   }

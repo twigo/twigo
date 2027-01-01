@@ -1,16 +1,19 @@
 //! The gate in every actor's clients (ARCHITECTURE 6.4): a request the policy
 //! blocks ends at the top of the stack, before a credential plugin runs or a
 //! stream's permit is taken, and one that passed is checked again just above
-//! the socket, since a mode may change while it waits below.
+//! the socket, since a mode may change while it waits below. A run's stop is
+//! asked at both, so nothing that waits between them goes out after it.
 
-use std::future::{Future, ready};
-use std::pin::Pin;
+use std::future::{Future, pending, poll_fn, ready};
+use std::pin::{Pin, pin};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::task::{Context, Poll};
 
-use http::Request;
+use http::{Request, Response, StatusCode};
+use tokio::sync::watch;
 use tower::{BoxError, Layer, Service};
-use twigo_ipc::{Blocked, Mode};
+use twigo_ipc::{Blocked, Mode, RequestClass};
 
 use crate::{Actor, Approval, Attributes, ClusterDigest, Connection, Policy, Server};
 
@@ -30,7 +33,31 @@ pub struct Gate {
     /// approval a request carries: the writes of the plan they run, which
     /// the person confirmed ([`Steward::planned`](crate::Steward::planned)).
     approvals: Arc<[Approval]>,
+    /// The stop of the run its clients send for, where it holds back what
+    /// they send ([`Gate::until`]).
+    stop: Option<Stopping>,
 }
+
+/// How a run is told to stop: an extension of each request of
+/// [`Gate::until`], for what one still waits for below the second check.
+#[derive(Clone)]
+pub struct Stopping(watch::Receiver<bool>);
+
+impl Stopping {
+    /// Ends once the run is told to stop, which a sender that is gone never
+    /// does.
+    pub async fn heard(mut self) {
+        if self.0.wait_for(|stop| *stop).await.is_err() {
+            pending::<()>().await;
+        }
+    }
+}
+
+/// What a request of [`Gate::until`] ends with once the run is stopped: it
+/// never reached the server, or it is a read whose answer nobody waits for.
+#[derive(Debug, Clone, Copy, thiserror::Error)]
+#[error("Twigo was told to stop before it sent this")]
+pub struct Stopped;
 
 impl Gate {
     pub(crate) fn new(
@@ -46,6 +73,7 @@ impl Gate {
             context: context.into(),
             actor,
             approvals: Arc::new([]),
+            stop: None,
         }
     }
 
@@ -83,6 +111,21 @@ impl Gate {
             approvals: Arc::new([]),
             ..self.clone()
         }
+    }
+
+    /// The same gate, whose clients send nothing more once `stop` says so:
+    /// what has not gone out is given up at once with [`Stopped`], and so is
+    /// a read that went out; anything else that went out is waited for, as
+    /// only its answer says what the server did.
+    pub fn until(&self, stop: watch::Receiver<bool>) -> Self {
+        Self {
+            stop: Some(Stopping(stop)),
+            ..self.clone()
+        }
+    }
+
+    fn stopped(&self) -> bool {
+        (self.stop.as_ref()).is_some_and(|Stopping(stop)| *stop.borrow())
     }
 
     pub fn actor(&self) -> Actor {
@@ -179,13 +222,49 @@ impl Gate {
 /// What the top of the stack read of the request, for the check below, where
 /// its path has the server's prefix and it may have waited: its attributes
 /// and the approval it carries, which a relock meanwhile overrules.
-#[derive(Clone)]
 struct Read {
-    attributes: Arc<Attributes>,
+    attributes: Attributes,
     approval: Option<Approval>,
+    /// Whether it passed that check and the server may have taken it.
+    sent: AtomicBool,
+}
+
+impl Read {
+    /// Whether a stop has to wait for its answer.
+    fn is_due(&self) -> bool {
+        let reads = matches!(
+            self.attributes.class,
+            RequestClass::Read | RequestClass::SecretRead
+        );
+        !reads && self.sent.load(Relaxed)
+    }
 }
 
 type Answer<R> = Pin<Box<dyn Future<Output = Result<R, BoxError>> + Send>>;
+
+/// The `answer` to what `read` is of, or [`Stopped`] once `stop` is heard and
+/// its answer is not due. The layers between the two checks run as `answer` is
+/// polled, so what they did is known each time it is not ready.
+async fn until<R>(
+    answer: impl Future<Output = Result<R, BoxError>>,
+    read: Arc<Read>,
+    stop: Stopping,
+) -> Result<R, BoxError> {
+    let mut answer = pin!(answer);
+    let mut heard = pin!(stop.heard());
+    let mut stopped = false;
+    poll_fn(|cx| {
+        if let Poll::Ready(answer) = answer.as_mut().poll(cx) {
+            return Poll::Ready(answer);
+        }
+        stopped = stopped || heard.as_mut().poll(cx).is_ready();
+        if stopped && !read.is_due() {
+            return Poll::Ready(Err(Stopped.into()));
+        }
+        Poll::Pending
+    })
+    .await
+}
 
 /// Goes at the top of a client's stack, where the path starts at the API
 /// server's root.
@@ -225,16 +304,29 @@ where
     }
 
     fn call(&mut self, mut request: Request<B>) -> Self::Future {
-        let read = Read {
-            attributes: Arc::new(self.gate.attributes(&request)),
+        if self.gate.stopped() {
+            return Box::pin(ready(Err(Stopped.into())));
+        }
+        let read = Arc::new(Read {
+            attributes: self.gate.attributes(&request),
             approval: request.extensions().get::<Approval>().cloned(),
-        };
+            sent: AtomicBool::new(false),
+        });
         if let Err(blocked) = self.gate.check(&read, false) {
             return Box::pin(ready(Err(blocked)));
         }
-        request.extensions_mut().insert(read);
+        let stop = self.gate.stop.clone();
+        let extensions = request.extensions_mut();
+        extensions.insert(Arc::clone(&read));
+        if let Some(stop) = &stop {
+            extensions.insert(stop.clone());
+        }
         let answer = self.inner.call(request);
-        Box::pin(async move { answer.await.map_err(Into::into) })
+        let answer = async move { answer.await.map_err(Into::into) };
+        match stop {
+            Some(stop) => Box::pin(until(answer, read, stop)),
+            None => Box::pin(answer),
+        }
     }
 }
 
@@ -259,30 +351,43 @@ pub struct Rechecked<S> {
     inner: S,
 }
 
-impl<S, B> Service<Request<B>> for Rechecked<S>
+impl<S, B, R> Service<Request<B>> for Rechecked<S>
 where
-    S: Service<Request<B>>,
+    S: Service<Request<B>, Response = Response<R>>,
     S::Error: Into<BoxError>,
     S::Future: Send + 'static,
-    S::Response: Send + 'static,
+    R: Send + 'static,
 {
-    type Response = S::Response;
+    type Response = Response<R>;
     type Error = BoxError;
-    type Future = Answer<S::Response>;
+    type Future = Answer<Response<R>>;
 
     fn poll_ready(&mut self, cx: &mut Context<'_>) -> Poll<Result<(), BoxError>> {
         self.inner.poll_ready(cx).map_err(Into::into)
     }
 
     fn call(&mut self, request: Request<B>) -> Self::Future {
+        if self.gate.stopped() {
+            return Box::pin(ready(Err(Stopped.into())));
+        }
         let read = request
             .extensions()
-            .get::<Read>()
+            .get::<Arc<Read>>()
             .expect("the gate at the top of the stack read the request");
         if let Err(blocked) = self.gate.check(read, true) {
             return Box::pin(ready(Err(blocked)));
         }
+        let read = Arc::clone(read);
+        read.sent.store(true, Relaxed);
         let answer = self.inner.call(request);
-        Box::pin(async move { answer.await.map_err(Into::into) })
+        Box::pin(async move {
+            let answer = answer.await.map_err(Into::into)?;
+            // The server turned it away, and it may wait for another
+            // credential before it goes again.
+            if answer.status() == StatusCode::UNAUTHORIZED {
+                read.sent.store(false, Relaxed);
+            }
+            Ok(answer)
+        })
     }
 }

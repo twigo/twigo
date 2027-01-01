@@ -435,6 +435,9 @@ impl Run {
         let target = &self.target;
         let name = &target.name;
         let total = evicted.len();
+        if total == 0 {
+            return Ok(Finished::Done(format!("Drained node {name}")));
+        }
         // Listed while the evictions go, so none that goes is missed.
         let mut followed = self
             .hub
@@ -450,17 +453,18 @@ impl Run {
             })
             .await
             .map_err(|error| stays(name, error.message))?;
-        progress.running(format!(
+        progress.sending(format!(
             "Evicting {} from node {name}",
             counted(total, "pod")
         ));
         // As kubectl's evictPods: one pod's failure stops none of the others,
         // and the failures are told once the rest have gone. A stop sends no
         // more and lets those in flight answer, so it knows what went.
+        let evicting = &progress.until_stopped(clients);
         let results = join_all(evicted.iter().map(|(pod, paths)| async move {
             (
                 pod.metadata.uid.clone(),
-                evict(clients, pod, paths, progress).await,
+                evict(evicting, pod, paths, progress).await,
             )
         }))
         .await;
@@ -469,32 +473,29 @@ impl Run {
             .filter(|(_, evicted)| matches!(evicted, Ok(true)))
             .filter_map(|(uid, _)| uid.clone())
             .collect();
-        let failed: Vec<&IpcError> = results
-            .iter()
-            .filter_map(|(_, evicted)| evicted.as_ref().err())
+        let failed: Vec<IpcError> = results
+            .into_iter()
+            .filter_map(|(_, evicted)| evicted.err())
             .collect();
-        let failures = failed
-            .iter()
-            .map(|error| error.message.as_str())
-            .collect::<Vec<_>>()
-            .join("; ");
         let stopped = || Finished::Stopped {
             text: format!(
                 "Stopped draining node {name}, which stays cordoned; it evicted {} of {}",
                 uids.len(),
                 counted(total, "pod")
             ),
-            failed: failed.iter().copied().cloned().collect(),
+            failed: failed.clone(),
+            done: Vec::new(),
         };
         if progress.stopping() {
             return Ok(stopped());
         }
-        let finish = |done: String| match failed.first() {
-            None => Ok(Finished::Done(done)),
-            Some(first) => Err(IpcError::new(
-                first.code,
-                format!("Node {name} stays cordoned: {failures}"),
-            )),
+        let finish = |done: String| {
+            let text = if failed.is_empty() {
+                done
+            } else {
+                format!("Node {name} stays cordoned")
+            };
+            Ok(Finished::ended(text, failed.clone(), Vec::new()))
         };
         let unseen = || {
             finish(format!(
@@ -502,20 +503,8 @@ impl Run {
                 counted(uids.len(), "pod")
             ))
         };
-        tokio::select! {
-            whole = followed.whole() => if whole.is_err() {
-                return unseen();
-            },
-            () = progress.stopped() => return Ok(stopped()),
-        }
         let mut told = None;
-        loop {
-            let Some(left) = left(&followed, clients.cluster(), &uids) else {
-                return unseen();
-            };
-            if left == 0 {
-                return finish(format!("Drained node {name}"));
-            }
+        let mut wait = |left: usize| {
             if told != Some(left) {
                 progress.running(format!(
                     "Waiting for {left} of {} to leave node {name}",
@@ -523,6 +512,25 @@ impl Run {
                 ));
                 told = Some(left);
             }
+        };
+        // The list may take its time, and by now a stop keeps no eviction back.
+        if !uids.is_empty() {
+            wait(uids.len());
+        }
+        tokio::select! {
+            whole = followed.whole() => if whole.is_err() {
+                return unseen();
+            },
+            () = progress.stopped() => return Ok(stopped()),
+        }
+        loop {
+            let Some(left) = left(&followed, clients.cluster(), &uids) else {
+                return unseen();
+            };
+            if left == 0 {
+                return finish(format!("Drained node {name}"));
+            }
+            wait(left);
             tokio::select! {
                 () = followed.changed() => {}
                 () = progress.stopped() => return Ok(stopped()),
@@ -535,7 +543,9 @@ impl Run {
 /// the plan and finished, which it left.
 fn tell_left(ended: &mut Result<Finished, IpcError>, left: &[String]) {
     if !left.is_empty()
-        && let Ok(Finished::Done(text) | Finished::Stopped { text, .. })
+        && let Ok(
+            Finished::Done(text) | Finished::Stopped { text, .. } | Finished::Failed { text, .. },
+        )
         | Err(IpcError { message: text, .. }) = ended
     {
         text.push_str(&format!(
@@ -575,7 +585,8 @@ fn eviction(namespace: Option<&str>, name: &str) -> Result<(String, String), Ipc
 
 /// Evicts a pod as kubectl does, by the paths that evict it and its own,
 /// asking again while a budget holds it back: whether it went, a pod gone
-/// already among them, or the drain stopped first.
+/// already among them, or the drain stopped first. `clients` are those of
+/// [`Progress::until_stopped`].
 async fn evict(
     clients: &Clients,
     pod: &Pod,
@@ -592,9 +603,6 @@ async fn evict(
     });
     let terminating = pod.metadata.deletion_timestamp.is_some();
     loop {
-        if progress.stopping() {
-            return Ok(false);
-        }
         let waiting = match clients
             .api
             .request_text(write(Method::POST, path, "application/json", &eviction))
@@ -619,6 +627,9 @@ async fn evict(
             }
             Err(error) => {
                 let error = twigo_kube::errors::request(&error);
+                if error.code == ErrorCode::ActionStopped {
+                    return Ok(false);
+                }
                 return Err(IpcError::new(
                     error.code,
                     format!("evicting pod {namespace}/{name} failed: {}", error.message),
@@ -630,7 +641,7 @@ async fn evict(
         if went(clients, object, pod).await {
             return Ok(true);
         }
-        progress.running(format!("{waiting}; asking again in {} s", RETRY.as_secs()));
+        progress.sending(format!("{waiting}; asking again in {} s", RETRY.as_secs()));
         tokio::select! {
             () = tokio::time::sleep(RETRY) => {}
             () = progress.stopped() => return Ok(false),
@@ -695,16 +706,25 @@ mod tests {
         let mut stopped = Ok(Finished::Stopped {
             text: "Stopped draining node n".to_owned(),
             failed: Vec::new(),
+            done: Vec::new(),
         });
         tell_left(&mut stopped, &left);
         assert!(matches!(
             stopped,
             Ok(Finished::Stopped { text, .. }) if text == format!("Stopped draining node n{told}")
         ));
-        let mut failed = Err(IpcError::new(
-            ErrorCode::ActionDrainRefused,
-            "Node n stays cordoned",
+        let refused = IpcError::new(ErrorCode::ActionDrainRefused, "Node n stays cordoned");
+        let mut short = Ok(Finished::ended(
+            "Node n stays cordoned".to_owned(),
+            vec![refused.clone()],
+            Vec::new(),
         ));
+        tell_left(&mut short, &left);
+        assert!(matches!(
+            short,
+            Ok(Finished::Failed { text, .. }) if text == format!("Node n stays cordoned{told}")
+        ));
+        let mut failed = Err(refused);
         tell_left(&mut failed, &left);
         assert!(
             matches!(failed, Err(error) if error.message == format!("Node n stays cordoned{told}"))

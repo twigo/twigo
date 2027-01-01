@@ -1,7 +1,7 @@
 //! The actions of an extension over a core and an API server that keeps what
 //! it is sent.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -11,6 +11,7 @@ use http::{Method, Request, Response, StatusCode};
 use http_body_util::{BodyExt, Full};
 use serde_json::{Value, json};
 use tokio::sync::mpsc::UnboundedReceiver;
+use tokio::sync::watch;
 use twigo_cache::fake::{Fake, Group};
 use twigo_ipc::{
     ActionForm, ActionRef, ActionRequest, Environment, ErrorCode, Execute, FormField, Friction,
@@ -120,6 +121,9 @@ struct Server {
     before: Arc<Mutex<Option<Hook>>>,
     /// The writes under way, and the most there were.
     under_way: Arc<(AtomicUsize, AtomicUsize)>,
+    /// The requests that wait for their answer, by method and object:
+    /// `PATCH web`.
+    held: Arc<watch::Sender<HashSet<String>>>,
 }
 
 impl Server {
@@ -223,6 +227,27 @@ impl Server {
         *self.before.lock().unwrap() = Some(Box::new(hook));
     }
 
+    /// Has a `method` of each of `names`, and of no other, wait from now on.
+    fn hold(&self, method: &str, names: &[String]) {
+        let held = names.iter().map(|name| format!("{method} {name}"));
+        self.held.send_replace(held.collect());
+    }
+
+    fn release(&self, request: &str) {
+        self.held.send_modify(|held| {
+            held.remove(request);
+        });
+    }
+
+    async fn until_waiting(&self, count: usize) {
+        until("the requests wait", || self.held.receiver_count() == count).await;
+    }
+
+    fn delete(&self, name: &str) {
+        self.fake
+            .delete_from("example.com", "widgets", Some("shop"), name);
+    }
+
     fn write(&self, taken: &Taken, method: &Method, path: &str) -> (StatusCode, Value) {
         let refusal = |code: StatusCode, reason: &str, message: &str| {
             let status = json!({
@@ -308,7 +333,14 @@ impl Server {
         request: Request<kube::client::Body>,
     ) -> Result<Response<twigo_cache::fake::Body>, tower::BoxError> {
         let path = request.uri().path().to_owned();
+        let object = path.rsplit('/').next().unwrap_or_default();
+        let asked = format!("{} {object}", request.method());
+        let mut held = self.held.subscribe();
+        let answered = async move {
+            held.wait_for(|held| !held.contains(&asked)).await.unwrap();
+        };
         if request.method() == Method::GET || path.ends_with("selfsubjectaccessreviews") {
+            answered.await;
             return self.fake.answer(request).await;
         }
         let method = request.method().clone();
@@ -326,6 +358,7 @@ impl Server {
             most.fetch_max(now.fetch_add(1, SeqCst) + 1, SeqCst);
             let takes = if path.ends_with("/w0") { 20 } else { 2 };
             tokio::time::sleep(Duration::from_millis(takes)).await;
+            answered.await;
             now.fetch_sub(1, SeqCst);
             let answer = self.write(&taken, &method, &path);
             self.taken.lock().unwrap().push(taken);
@@ -479,23 +512,64 @@ fn widget(name: &str) -> ResourceRef {
     target("example.com", "widgets", Some("shop"), name)
 }
 
-async fn ended(events: &mut UnboundedReceiver<OperationEvent>) -> Result<String, IpcError> {
+async fn last(events: &mut UnboundedReceiver<OperationEvent>) -> OperationEvent {
     loop {
         match next(events).await {
             OperationEvent::Running { .. } => {}
-            OperationEvent::Done { text, undo_until } => {
-                assert_eq!(undo_until, None);
-                return Ok(text);
-            }
-            OperationEvent::Failed { error } => return Err(error),
-            other => panic!("{other:?}"),
+            last => return last,
         }
     }
 }
 
+async fn ended(events: &mut UnboundedReceiver<OperationEvent>) -> Result<String, IpcError> {
+    match last(events).await {
+        OperationEvent::Done { text, undo_until } => {
+            assert_eq!(undo_until, None);
+            Ok(text)
+        }
+        OperationEvent::Failed { error, .. } => Err(error),
+        other => panic!("{other:?}"),
+    }
+}
+
+async fn ended_short(events: &mut UnboundedReceiver<OperationEvent>) -> (String, Vec<String>) {
+    let (text, done) = match last(events).await {
+        OperationEvent::Stopped { text, done } => (text, done),
+        OperationEvent::Failed { error, done } => (error.message, done),
+        other => panic!("{other:?}"),
+    };
+    let names = done.into_iter().map(|done| {
+        assert_eq!(done, widget(&done.name));
+        done.name
+    });
+    (text, names.collect())
+}
+
+async fn stopped(events: &mut UnboundedReceiver<OperationEvent>) -> String {
+    match last(events).await {
+        OperationEvent::Stopped { text, .. } => text,
+        other => panic!("{other:?}"),
+    }
+}
+
+/// What the run tells next while a stop still keeps something back.
+async fn sending(events: &mut UnboundedReceiver<OperationEvent>) -> String {
+    match next(events).await {
+        OperationEvent::Running {
+            text,
+            sending: true,
+        } => text,
+        other => panic!("{other:?}"),
+    }
+}
+
+/// What it tells next once a stop only ends the wait.
 async fn running(events: &mut UnboundedReceiver<OperationEvent>) -> String {
     match next(events).await {
-        OperationEvent::Running { text } => text,
+        OperationEvent::Running {
+            text,
+            sending: false,
+        } => text,
         other => panic!("{other:?}"),
     }
 }
@@ -847,7 +921,7 @@ async fn several_are_written_each_for_itself_and_one_that_fails_leaves_the_other
     assert_eq!(
         plan.consequences,
         [
-            "What it does not hold goes.",
+            "Widgets extension: What it does not hold goes.",
             "Gone already, so not in this: gone."
         ]
     );
@@ -877,6 +951,9 @@ async fn several_are_written_each_for_itself_and_one_that_fails_leaves_the_other
     kit.server.taken();
     kit.server.widget("late", json!({ "operation": {} }));
     let mut events = kit.start(&plan).await;
+    for _ in 0..3 {
+        sending(&mut events).await;
+    }
     assert_eq!(running(&mut events).await, "Sync: 2 of 3 widgets under way");
     assert_eq!(kit.server.sent().len(), 2);
     kit.server
@@ -886,15 +963,15 @@ async fn several_are_written_each_for_itself_and_one_that_fails_leaves_the_other
         "api",
         json!({ "status": { "phase": "Failed", "message": "no such revision" } }),
     );
-    let error = ended(&mut events).await.unwrap_err();
-    assert_eq!(error.code, ErrorCode::ActionObjectChanged);
+    let (text, done) = ended_short(&mut events).await;
     for told in [
         "Sync: 1 of 3 widgets finished",
         "; Widget late changed since Twigo asked",
         "widget api: no such revision",
     ] {
-        assert!(error.message.contains(told), "{}", error.message);
+        assert!(text.contains(told), "{text}");
     }
+    assert_eq!(done, ["web"]);
 }
 
 #[tokio::test]
@@ -956,36 +1033,177 @@ async fn an_object_that_goes_while_it_is_followed_ends_it_and_a_stop_leaves_what
     let plan = kit.plan("sync", &["web"], json!({})).await.unwrap();
     let mut events = kit.start(&plan).await;
     running(&mut events).await;
-    kit.server
-        .fake
-        .delete_from("example.com", "widgets", Some("shop"), "web");
-    assert_eq!(code(ended(&mut events).await), ErrorCode::TargetGone);
+    kit.server.delete("web");
+    let OperationEvent::Failed { error, done } = last(&mut events).await else {
+        panic!("it cannot tell how it ended");
+    };
+    assert_eq!((error.code, done), (ErrorCode::TargetGone, vec![]));
 
+    let stopped = OperationEvent::Stopped {
+        text: "Sync: stopped following widget web; what was sent stands".to_owned(),
+        done: vec![widget("web")],
+    };
     let kit = Kit::new().await;
     let plan = kit.plan("sync", &["web"], json!({})).await.unwrap();
     let mut events = kit.start(&plan).await;
     running(&mut events).await;
     kit.core.command_cancel(&kit.window, plan.id);
-    let stopped = OperationEvent::Stopped {
-        text: "Sync: stopped following widget web; what was sent stands".to_owned(),
-    };
     assert_eq!(next(&mut events).await, stopped);
     assert_eq!(kit.server.web()["operation"]["by"], "ada");
-}
 
-#[tokio::test]
-async fn a_stop_of_a_run_that_sent_nothing_leaves_it_the_failure_it_is() {
     for _ in 0..8 {
         let kit = Kit::new().await;
         let plan = kit.plan("sync", &["web"], json!({})).await.unwrap();
-        kit.server.widget("web", json!({ "operation": {} }));
         let mut events = kit.start(&plan).await;
+        running(&mut events).await;
+        kit.server.hold("GET", &["web".to_owned()]);
+        kit.server.delete("web");
+        kit.server.until_waiting(1).await;
         kit.core.command_cancel(&kit.window, plan.id);
-        let error = match next(&mut events).await {
-            OperationEvent::Failed { error } => error,
-            other => panic!("{other:?}"),
-        };
-        assert_eq!(error.code, ErrorCode::ActionObjectChanged);
+        assert_eq!(next(&mut events).await, stopped);
+    }
+}
+
+#[tokio::test]
+async fn a_stopped_follow_leaves_to_do_only_what_ended_badly() {
+    let kit = Kit::new().await;
+    for name in ["api", "late"] {
+        kit.server.widget(name, json!({}));
+    }
+    let names = ["web", "api", "late"];
+    let plan = kit.plan("sync", &names, json!({})).await.unwrap();
+    let mut events = kit.start(&plan).await;
+    for _ in names {
+        sending(&mut events).await;
+    }
+    assert_eq!(running(&mut events).await, "Sync: 3 of 3 widgets under way");
+    kit.server
+        .widget("web", json!({ "status": { "phase": "Synced" } }));
+    assert_eq!(running(&mut events).await, "Sync: 2 of 3 widgets under way");
+    kit.server.widget(
+        "api",
+        json!({ "status": { "phase": "Failed", "message": "no such revision" } }),
+    );
+    assert_eq!(running(&mut events).await, "Sync: 1 of 3 widgets under way");
+    kit.core.command_cancel(&kit.window, plan.id);
+    let (text, done) = ended_short(&mut events).await;
+    assert_eq!(
+        text,
+        "Sync: stopped following 1 widget; what was sent stands; widget api: no such revision"
+    );
+    assert_eq!(done, ["web", "late"]);
+}
+
+#[tokio::test]
+async fn what_a_stopped_create_left_is_made_by_the_next_and_nothing_twice() {
+    let kit = Kit::acting(json!({
+        "many": true,
+        "create": {
+            "apiVersion": "example.com/v1",
+            "kind": "WidgetBackup",
+            "metadata": { "generateName": "${object.metadata.name}-" },
+            "spec": { "widget": "${object.metadata.name}" },
+        },
+    }))
+    .await;
+    let names: Vec<String> = (0..MANY).map(|at| format!("w{at}")).collect();
+    for name in &names {
+        kit.server.widget(name, json!({}));
+    }
+    let plan = async |names: &[String]| {
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        let plan = kit.plan("act", &names, json!({})).await.unwrap();
+        kit.server.taken();
+        plan
+    };
+    let backed_up = || {
+        let sent = kit.server.sent().into_iter();
+        let widgets = sent.map(|taken| taken.body["spec"]["widget"].as_str().unwrap().to_owned());
+        let mut widgets: Vec<String> = widgets.collect();
+        widgets.sort_by_key(|name| name[1..].parse::<usize>().unwrap());
+        widgets
+    };
+    let first = plan(&names).await;
+    kit.server.hold("POST", &["widgetbackups".to_owned()]);
+    let mut events = kit.start(&first).await;
+    kit.server.until_waiting(AT_ONCE).await;
+    kit.core.command_cancel(&kit.window, first.id);
+    kit.server.hold("POST", &[]);
+    let (text, done) = ended_short(&mut events).await;
+    assert_eq!(
+        text,
+        format!("Act: stopped; it created {AT_ONCE} of {MANY} widget backups")
+    );
+    assert_eq!(done, names[..AT_ONCE]);
+    assert_eq!(backed_up(), done);
+
+    let left: Vec<String> = (names.iter())
+        .filter(|name| !done.contains(name))
+        .cloned()
+        .collect();
+    let second = plan(&left).await;
+    kit.run(&second).await.unwrap();
+    assert_eq!(backed_up(), names[AT_ONCE..]);
+}
+
+#[tokio::test]
+async fn a_follow_whose_extension_says_nothing_of_how_it_goes_is_told_and_can_be_stopped() {
+    let kit = Kit::acting(json!({
+        "patch": { "spec": { "size": 2 } },
+        "follow": { "done": "${false}" },
+    }))
+    .await;
+    let plan = kit.plan("act", &["web"], json!({})).await.unwrap();
+    let mut events = kit.start(&plan).await;
+    assert_eq!(running(&mut events).await, "Act: widget web");
+    kit.core.command_cancel(&kit.window, plan.id);
+    assert_eq!(
+        stopped(&mut events).await,
+        "Act: stopped following widget web; what was sent stands"
+    );
+}
+
+#[tokio::test]
+async fn a_stop_before_the_one_object_is_written_leaves_it_unwritten() {
+    for (action, told) in [
+        ("sync", "Sync: stopped; it changed 0 of 1 widget"),
+        (
+            "backup",
+            "Back Up: stopped; it created 0 of 1 widget backup",
+        ),
+    ] {
+        let kit = Kit::new().await;
+        let plan = kit.plan(action, &["web"], json!({})).await.unwrap();
+        kit.server.taken();
+        kit.server.hold("GET", &["web".to_owned()]);
+        let mut events = kit.start(&plan).await;
+        kit.server.until_waiting(1).await;
+        kit.core.command_cancel(&kit.window, plan.id);
+        kit.server.release("GET web");
+        assert_eq!(stopped(&mut events).await, told);
+        assert_eq!(kit.server.sent(), []);
+    }
+}
+
+#[tokio::test]
+async fn a_stop_once_all_were_sent_leaves_the_run_the_end_it_has() {
+    for _ in 0..8 {
+        for (action, refused) in [("sync", true), ("pause", false)] {
+            let kit = Kit::new().await;
+            let plan = kit.plan(action, &["web"], json!({})).await.unwrap();
+            kit.server.hold("PATCH", &["web".to_owned()]);
+            let mut events = kit.start(&plan).await;
+            kit.server.until_waiting(1).await;
+            if refused {
+                kit.server.delete("web");
+            }
+            kit.core.command_cancel(&kit.window, plan.id);
+            kit.server.release("PATCH web");
+            match ended(&mut events).await {
+                Err(error) if refused => assert_eq!(error.code, ErrorCode::ServerNotFound),
+                ended => assert_eq!(ended.unwrap(), "Pause: changed widget web"),
+            }
+        }
     }
 }
 
@@ -1201,19 +1419,138 @@ async fn a_computed_namespace_is_one_that_a_server_can_have() {
     }
 }
 
-#[tokio::test]
-async fn many_objects_are_dry_run_and_written_a_few_at_a_time() {
-    let names: Vec<String> = (0..3 * AT_ONCE).map(|at| format!("w{at}")).collect();
-    let names: Vec<&str> = names.iter().map(String::as_str).collect();
-    let kit = Kit::acting(json!({ "many": true, "patch": { "spec": { "size": 2 } } })).await;
+const MANY: usize = 3 * AT_ONCE;
+
+/// An action planned over [`MANY`] widgets, `w0` and on, with the fields of
+/// `action` beside its patch.
+async fn planned_over_many(mut action: Value) -> (Kit, Vec<String>, Plan) {
+    action["many"] = json!(true);
+    action["patch"] = json!({ "spec": { "size": 2 } });
+    let kit = Kit::acting(action).await;
+    let names: Vec<String> = (0..MANY).map(|at| format!("w{at}")).collect();
     for name in &names {
         kit.server.widget(name, json!({}));
     }
-    let plan = kit.plan("act", &names, json!({})).await.unwrap();
+    let asked: Vec<&str> = names.iter().map(String::as_str).collect();
+    let plan = kit.plan("act", &asked, json!({})).await.unwrap();
     assert!(kit.server.most_at_once() <= AT_ONCE);
-    kit.run(&plan).await.unwrap();
+    kit.server.taken();
+    (kit, names, plan)
+}
+
+#[tokio::test]
+async fn many_objects_are_dry_run_and_written_a_few_at_a_time_and_each_answer_is_counted() {
+    let (kit, names, plan) = planned_over_many(json!({})).await;
+    let mut events = kit.start(&plan).await;
+    for changed in 0..MANY {
+        let told = format!("Act: changed {changed} of {MANY} widgets");
+        assert_eq!(sending(&mut events).await, told);
+    }
+    let done = OperationEvent::Done {
+        text: format!("Act: changed {MANY} widgets"),
+        undo_until: None,
+    };
+    assert_eq!(next(&mut events).await, done);
     assert!(kit.server.most_at_once() <= AT_ONCE);
     assert_eq!(kit.server.sent().len(), names.len());
+}
+
+#[tokio::test]
+async fn an_answer_counts_as_it_comes_and_the_failures_are_said_in_the_plan_s_order() {
+    let (kit, names, plan) = planned_over_many(json!({})).await;
+    kit.server.hold("PATCH", &names);
+    let mut events = kit.start(&plan).await;
+    let told =
+        |changed: usize, failed: &str| format!("Act: changed {changed} of {MANY} widgets{failed}");
+    assert_eq!(sending(&mut events).await, told(0, ""));
+    kit.server.until_waiting(AT_ONCE).await;
+    kit.server.delete("w2");
+    kit.server.delete("w5");
+    for (name, changed, failed) in [
+        ("w5", 0, "; 1 failed"),
+        ("w2", 0, "; 2 failed"),
+        ("w1", 1, "; 2 failed"),
+    ] {
+        kit.server.release(&format!("PATCH {name}"));
+        assert_eq!(sending(&mut events).await, told(changed, failed));
+    }
+    kit.server.hold("PATCH", &names[..1]);
+    for changed in 2..MANY - 2 {
+        assert_eq!(sending(&mut events).await, told(changed, "; 2 failed"));
+    }
+    kit.server.release("PATCH w0");
+    let (text, done) = ended_short(&mut events).await;
+    assert_eq!(
+        text,
+        told(MANY - 2, "; widget w2: not found; widget w5: not found")
+    );
+    let mut stand = names;
+    stand.retain(|name| name != "w2" && name != "w5");
+    assert_eq!(done, stand);
+}
+
+#[tokio::test]
+async fn a_stop_lets_the_writes_under_way_answer_and_sends_no_other() {
+    for action in [json!({}), json!({ "follow": { "done": "${false}" } })] {
+        let (kit, names, plan) = planned_over_many(action).await;
+        let read = |from: usize| -> usize {
+            let paths = names[from..].iter().map(|name| format!("{WIDGETS}/{name}"));
+            paths.map(|path| kit.server.fake.count(&path)).sum()
+        };
+        let before = read(AT_ONCE);
+        kit.server.hold("PATCH", &names);
+        let mut events = kit.start(&plan).await;
+        kit.server.until_waiting(AT_ONCE).await;
+        kit.server.delete("w2");
+        kit.server.widget("w5", json!({ "status": { "seen": 1 } }));
+        kit.core.command_cancel(&kit.window, plan.id);
+        kit.server.hold("PATCH", &[]);
+        let told = format!("Act: stopped; it changed 6 of {MANY} widgets; widget w2: not found");
+        let (text, done) = ended_short(&mut events).await;
+        assert_eq!(text, told);
+        assert_eq!(done, ["w0", "w1", "w3", "w4", "w6", "w7"]);
+        assert_eq!(kit.server.sent().len(), AT_ONCE);
+        assert_eq!(read(AT_ONCE), before);
+        assert_eq!(kit.server.fake.watching(), 0);
+    }
+}
+
+#[tokio::test]
+async fn a_stop_while_the_objects_are_read_writes_none_and_calls_none_failed() {
+    let (kit, names, plan) = planned_over_many(json!({})).await;
+    kit.server.hold("GET", &names);
+    let mut events = kit.start(&plan).await;
+    kit.server.until_waiting(AT_ONCE).await;
+    kit.server.delete("w2");
+    kit.server.widget("w5", json!({ "spec": { "size": 9 } }));
+    kit.core.command_cancel(&kit.window, plan.id);
+    kit.server.hold("GET", &[]);
+    assert_eq!(
+        stopped(&mut events).await,
+        format!("Act: stopped; it changed 0 of {MANY} widgets")
+    );
+    assert_eq!(kit.server.sent(), []);
+}
+
+#[tokio::test]
+async fn notes_that_differ_are_each_signed_with_their_object() {
+    let note = "${object.spec.size > 1 ? 'Of size ' + string(object.spec.size) + '.' : ''}";
+    let action = json!({ "many": true, "patch": { "spec": { "paused": true } }, "note": note });
+    let kit = Kit::acting(action).await;
+    for (name, size) in [("api", 2), ("late", 3)] {
+        kit.server.widget(name, json!({ "spec": { "size": size } }));
+    }
+    let said = async |names: &[&str]| kit.plan("act", names, json!({})).await.unwrap();
+    assert_eq!(
+        said(&["api", "web", "late"]).await.consequences,
+        [
+            "Widgets extension, api: Of size 2.",
+            "Widgets extension, late: Of size 3."
+        ]
+    );
+    let alone = said(&["api"]).await.consequences;
+    assert_eq!(alone, ["Widgets extension: Of size 2."]);
+    assert_eq!(said(&["web"]).await.consequences, Vec::<String>::new());
 }
 
 #[tokio::test]
@@ -1226,9 +1563,7 @@ async fn of_many_objects_each_change_and_each_failure_is_said_of_its_own() {
     let plan = kit.plan("act", &names, json!({})).await.unwrap();
     let changed = changes(&plan).iter().map(|change| &*change.object.name);
     assert_eq!(changed.collect::<Vec<_>>(), names);
-    kit.server
-        .fake
-        .delete_from("example.com", "widgets", Some("shop"), "w2");
+    kit.server.delete("w2");
     let error = kit.run(&plan).await.unwrap_err().message;
     assert!(
         error.starts_with("Act: changed 3 of 4 widgets; widget w2: "),
@@ -1523,4 +1858,52 @@ fn an_object_is_as_new_as_a_write_by_number_and_else_only_as_the_same_word() {
     assert!(!is_since("999", "1000"));
     assert!(is_since("a1", "a1"));
     assert!(!is_since("a2", "a1"));
+}
+
+#[tokio::test]
+async fn a_stop_keeps_back_the_writes_that_wait_for_a_stream() {
+    const STREAMS: usize = 28;
+    let (kit, names, plan) = planned_over_many(json!({})).await;
+    let slow = ["slow".to_owned()];
+    let reads = || -> usize {
+        let paths = names.iter().map(|name| format!("{WIDGETS}/{name}"));
+        paths.map(|path| kit.server.fake.count(&path)).sum()
+    };
+    let before = reads();
+    kit.server.hold("GET", &[&names[..], &slow[..]].concat());
+    let mut events = kit.start(&plan).await;
+    kit.server.until_waiting(AT_ONCE).await;
+    let clients = kit.core.clients("kind-a").await.unwrap();
+    let usage = clients.usage();
+    let others = [0; STREAMS].map(|_| {
+        let clients = Arc::clone(&clients);
+        tokio::spawn(async move {
+            let path = "/apis/example.com/v1/namespaces/shop/gadgets/slow";
+            let request = Request::get(path).body(Vec::new()).unwrap();
+            let _ = clients.api.request_text(request).await;
+        })
+    });
+    until("other requests wait behind the run's reads", || {
+        usage.borrow().requests.queued == AT_ONCE
+    })
+    .await;
+    kit.server.hold("GET", &slow);
+    until("the run's writes wait behind the other requests", || {
+        reads() == before + AT_ONCE
+            && kit.server.held.receiver_count() == STREAMS
+            && usage.borrow().requests.queued == AT_ONCE
+    })
+    .await;
+
+    kit.core.command_cancel(&kit.window, plan.id);
+    assert_eq!(
+        stopped(&mut events).await,
+        "Act: stopped; it changed 0 of 24 widgets"
+    );
+    kit.server.hold("GET", &[]);
+    for other in others {
+        other.await.unwrap();
+    }
+    assert_eq!(kit.server.sent(), []);
+    assert_eq!(reads(), before + AT_ONCE);
 }

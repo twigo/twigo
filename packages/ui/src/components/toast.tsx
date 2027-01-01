@@ -80,7 +80,9 @@ export function Toast({
         <Icon aria-hidden className={cn("size-3.5", text)} />
       </span>
       <span className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)] justify-items-start gap-1 leading-5">
-        <span className="wrap-anywhere text-content">{message}</span>
+        <span className="max-h-[40vh] overflow-y-auto scroll-shade wrap-anywhere text-content">
+          {message}
+        </span>
         {actions.length > 0 && (
           <span className="-ml-1.5 flex flex-wrap gap-x-1">
             {actions.map(({ label, run }) => (

@@ -7,6 +7,7 @@ use kube::core::Status;
 use rustls::CertificateError;
 use tower::timeout::error::Elapsed;
 use twigo_ipc::{Blocked, ErrorCode, ErrorKind, IpcError, ServerCause, ServerStatus};
+use twigo_policy::Stopped;
 
 use crate::client::dial::{ProxyRefused, ProxyUnreachable, Unresolved};
 use crate::credentials::{CredentialError, OidcError, RunError};
@@ -36,6 +37,9 @@ pub fn request(error: &kube::Error) -> IpcError {
         }
         kube::Error::Service(inner) if find::<OidcError>(&**inner).is_some() => {
             (ErrorCode::CredentialsOidcRefresh, error.to_string())
+        }
+        kube::Error::Service(inner) if let Some(stopped) = find::<Stopped>(&**inner) => {
+            (ErrorCode::ActionStopped, stopped.to_string())
         }
         kube::Error::Service(inner) => transport(&**inner),
         kube::Error::HyperError(inner) => transport(inner),
@@ -577,6 +581,11 @@ mod tests {
                 "a request the gate stopped",
                 service(blocked.into()),
                 Class::Blocked,
+            ),
+            (
+                "a request the run's stop held back",
+                service(Stopped.into()),
+                Class::Refused,
             ),
         ];
         for (what, error, class) in table {
