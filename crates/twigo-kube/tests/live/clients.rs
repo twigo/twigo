@@ -393,7 +393,7 @@ async fn streams_nobody_reads_do_not_hold_up_a_request_on_the_connection() {
         clients.api.send(request.map(Into::into))
     };
     let mut unread = Vec::new();
-    for _ in 0..16 {
+    for _ in 0..4 {
         let list = get(format!("/api/v1/namespaces/{ns}/configmaps"));
         unread.push(list.await.unwrap());
     }
@@ -409,7 +409,7 @@ async fn streams_nobody_reads_do_not_hold_up_a_request_on_the_connection() {
             .unwrap()
     })
     .await;
-    let body = answered.expect("/version's body within 5 s while 16 lists are unread");
+    let body = answered.expect("/version's body within 5 s while 4 lists are unread");
     assert!(body.to_bytes().starts_with(b"{"));
 
     for list in unread {

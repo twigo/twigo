@@ -177,7 +177,8 @@ A cold `api` client opens one TCP and TLS connection per concurrent first reques
   hyper releases window as a stream's body is read.
   Its defaults are 2 MiB per stream and 5 MiB per connection, so one unread stream cannot stall the others, but three can: the third freezes them, whose headers come and whose bodies do not.
   Measured on kind 1.36.4, 2026-11-20, with `streams_nobody_reads_do_not_hold_up_a_request_on_the_connection` (then `cargo test -p twigo-kube --test clients_live streams_nobody_reads -- --ignored`, now `cargo test -p twigo-kube --features live --test live clients::streams_nobody_reads -- --ignored`) run with local edits, not committed, of `crates/twigo-kube/src/client.rs`, built without its two window settings so that hyper's defaults stand, and of the test's loop, opening 1, 2, 3, 4 and 16 unread lists of 3 MiB in place of its sixteen: with one or two `/version` answered with its body, with three, four or sixteen it got none within 5 s.
-  The committed test, with the window of 3.2 set, gets `/version`'s body with sixteen unread lists.
+  The committed test, with the window of 3.2 set, gets `/version`'s body with four unread lists.
+  More may wait for the server itself: a list holds its seats of API Priority and Fairness until its body is written, and 1.37 counts them by the list's size, up to 8 of the 49 that kind's user has, so seven unread lists of 3 MiB took them all (kind 1.37.0, 2027-01-01).
   So 3.2 sets the connection window to every stream the counter admits at the stream window.
   The hub reads every stream as it arrives and coalesces in memory, so backpressure never reaches the socket.
 - **Proxies that terminate TLS** may negotiate HTTP/1.1.
