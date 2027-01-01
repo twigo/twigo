@@ -1414,11 +1414,12 @@ async fn a_drain_leaves_a_pod_that_came_on_its_node_after_the_plan_and_finished_
 }
 
 #[tokio::test]
-async fn a_drain_that_a_budget_holds_back_says_that_a_stop_keeps_the_rest_from_going() {
+async fn a_drain_that_a_budget_holds_back_can_be_stopped_and_says_what_was_refused_before() {
     let server = Script::new(|line, _| match line {
         NODE_READ | CORDON => (200, NODE.to_owned()),
         _ if line.starts_with("GET /api/v1/pods?") => {
-            let pods = ["web-1", "web-2"].map(|name| drained_pod(name, "ReplicaSet", "Running"));
+            let pods =
+                ["web-1", "web-2", "web-3"].map(|name| drained_pod(name, "ReplicaSet", "Running"));
             (
                 200,
                 format!(
@@ -1431,6 +1432,10 @@ async fn a_drain_that_a_budget_holds_back_says_that_a_stop_keeps_the_rest_from_g
         _ if line.ends_with("/pods/web-2/eviction") => (
             429,
             r#"{"kind":"Status","apiVersion":"v1","code":429}"#.to_owned(),
+        ),
+        _ if line.ends_with("/pods/web-3/eviction") => (
+            403,
+            r#"{"kind":"Status","apiVersion":"v1","code":403,"message":"no"}"#.to_owned(),
         ),
         _ if line.ends_with("/pods/web-2") => (200, drained_pod("web-2", "ReplicaSet", "Running")),
         _ => (404, NOT_FOUND.to_owned()),
@@ -1448,8 +1453,12 @@ async fn a_drain_that_a_budget_holds_back_says_that_a_stop_keeps_the_rest_from_g
         typed: None,
     };
     core.command_execute(&window, execute, send).await.unwrap();
-    until("the budget holds a pod back", || {
+    until("one is refused and the budget holds one back", || {
         told.lock().unwrap().len() == 2
+            && server
+                .lines()
+                .iter()
+                .any(|line| line.ends_with("/web-3/eviction"))
     })
     .await;
     core.command_cancel(&window, plan.id);
@@ -1461,11 +1470,13 @@ async fn a_drain_that_a_budget_holds_back_says_that_a_stop_keeps_the_rest_from_g
     assert_eq!(
         *told.lock().unwrap(),
         [
-            sending("Evicting 2 pods from node n"),
+            sending("Evicting 3 pods from node n"),
             sending("A disruption budget holds pod a/web-2 back; asking again in 5 s"),
-            OperationEvent::Stopped {
-                text: "Stopped draining node n, which stays cordoned; it evicted 1 of 2 pods"
-                    .to_owned(),
+            OperationEvent::Failed {
+                error: IpcError::new(
+                    ErrorCode::ServerForbidden,
+                    "Stopped draining node n, which stays cordoned; it evicted 1 of 3 pods; evicting pod a/web-3 failed: no",
+                ),
                 done: Vec::new(),
             },
         ]

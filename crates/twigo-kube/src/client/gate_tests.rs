@@ -790,16 +790,18 @@ async fn a_stop_ends_the_write_that_dials_and_those_that_wait_for_its_connection
 
 #[tokio::test]
 async fn a_write_that_goes_out_in_the_poll_that_hears_the_stop_is_waited_for() {
-    let server = Server::default();
-    let policy = Policy::open();
-    let (stop, stopping) = watch::channel(false);
-    let pipe = server.pipe().dialling(move || {
-        stop.send_replace(true);
-        Ok(())
-    });
-    let clients = over(pipe, policy.gate("c", Actor::Ui), Options::default());
-    let run = planned(&clients, &policy, &[("POST", CONFIGMAPS)]).until(stopping);
-    let answer = answered(send(&run.api, "POST", CONFIGMAPS)).await;
-    assert_eq!(answer.unwrap(), "{}");
-    assert_eq!(server.seen(), [format!("POST {CONFIGMAPS}")]);
+    for _ in 0..100 {
+        let server = Server::default();
+        let policy = Policy::open();
+        let (stop, stopping) = watch::channel(false);
+        let pipe = server.pipe().dialling(move || {
+            stop.send_replace(true);
+            Ok(())
+        });
+        let clients = over(pipe, policy.gate("c", Actor::Ui), Options::default());
+        let run = planned(&clients, &policy, &[("POST", CONFIGMAPS)]).until(stopping);
+        let answer = answered(send(&run.api, "POST", CONFIGMAPS)).await;
+        assert_eq!(answer.unwrap(), "{}");
+        assert_eq!(server.seen(), [format!("POST {CONFIGMAPS}")]);
+    }
 }

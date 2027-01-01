@@ -5,7 +5,7 @@ import {
   type OperationEvent,
   type ResourceRef,
 } from "@twigo/protocol";
-import { createFake, plan } from "@twigo/protocol/testing";
+import { createFake, type FakeBackend, plan } from "@twigo/protocol/testing";
 import { testWorkbench } from "@twigo/workbench/fake";
 import { ListStatuses } from "./list/listStatus";
 import { Selection } from "./selection";
@@ -27,10 +27,12 @@ const ERROR = {
 };
 
 async function marksAfter(
-  outcome: Parameters<ReturnType<typeof createFake>["action"]>[1],
+  outcome: Parameters<FakeBackend["action"]>[1],
+  script?: (fake: FakeBackend) => void,
 ): Promise<string[]> {
   const fake = createFake();
   fake.action(plan({ friction: { kind: "atOnce" } }), outcome);
+  script?.(fake);
   const workbench = await testWorkbench(fake);
   const selection = new Selection();
   const statuses = new ListStatuses();
@@ -82,7 +84,7 @@ test.each<[string, OperationEvent]>([
   },
 );
 
-test("an action that is done takes every mark off, and one that was refused before it sent takes none", async () => {
+test("an action that is done takes every mark off, and one that did nothing or that the gate refused takes none", async () => {
   expect(
     await marksAfter([
       { state: "done", text: "Deleted 4 pods", undoUntil: null },
@@ -92,4 +94,18 @@ test("an action that is done takes every mark off, and one that was refused befo
   expect(
     await marksAfter([{ state: "failed", error: ERROR, done: [] }]),
   ).toEqual(ROWS);
+  const refused = await marksAfter(undefined, (fake) => {
+    fake.refuse("command_plan", "policy.blocked", "prod-eu is read-only", {
+      blocked: {
+        context: "prod-eu",
+        mode: "read-only",
+        source: { kind: "environment", environment: "production" },
+        class: "write",
+        reason: "mode",
+        verb: "delete",
+        target: "pods in shop",
+      },
+    });
+  });
+  expect(refused).toEqual(ROWS);
 });
