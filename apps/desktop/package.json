@@ -21,7 +21,7 @@
     "@twigo/ui": "workspace:*",
     "@twigo/workbench": "workspace:*",
     "dompurify": "^3.5.2",
-    "lucide-react": "^1.96.0",
+    "lucide-react": "^1.97.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },
